@@ -135,8 +135,8 @@ const numericTypes = new Set(['number', 'count', 'duration', 'money', 'percent',
 const addedTypes = new Set(['count', 'duration', 'money']);
 const readingTypes = new Set(['percent', 'rating']);
 const dateTypes = new Set(['date', 'date-time', 'month']);
-const maxQueries = 24;
-const maxNumbers = 48;
+const maxQueries = 48;
+const maxNumbers = 96;
 const placeholderId = '00000000-0000-4000-8000-000000000000';
 
 function shiftDay(day: string, days: number): string {

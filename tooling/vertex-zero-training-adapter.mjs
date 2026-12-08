@@ -64,7 +64,7 @@ function resolveModels(requestedModel) {
     typeof requestedModel === 'string' && /^gemini-[\w.-]+$/.test(requestedModel.trim())
       ? requestedModel.trim()
       : '';
-  const fallbacks = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const fallbacks = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-3.1-pro-preview'];
   if (!forceEnvModel && inputModel && inputModel !== composerModel) {
     return [...new Set([inputModel, envModel, ...fallbacks].filter(Boolean))];
   }
@@ -221,8 +221,8 @@ try {
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const remaining = totalBudgetMs - (Date.now() - startedAt);
       if (remaining < 2_000) break;
-      const reserveForFallback = hasNextFallback ? 5_000 : 0;
-      const perCallCap = isProModel ? 34_000 : 13_000;
+      const reserveForFallback = hasNextFallback ? 8_000 : 0;
+      const perCallCap = isProModel ? 34_000 : 18_000;
       const timeoutMs = Math.max(2_500, Math.min(perCallCap, remaining - reserveForFallback));
       try {
         res = await fetch(endpoint, {

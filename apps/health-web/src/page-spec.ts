@@ -329,7 +329,7 @@ const columnSchema = z.array(z.strictObject({
   field: fieldIdentifier,
   label: z.string().trim().min(1).max(100).optional(),
   format: z.enum(['text', 'number', 'date', 'currency', 'bar', 'heat', 'spark', 'pill', 'delta']).optional()
-})).min(1).max(8).transform(columns => columns.map(column => ({
+})).min(1).max(16).transform(columns => columns.map(column => ({
   field: column.field,
   label: column.label?.trim() ? column.label.trim() : column.field,
   format: column.format ?? 'text' as const
@@ -491,7 +491,7 @@ export const pageComponentSchema = z.unknown().transform((input, ctx): PageCompo
 
 export const pageSpecSchema = z.strictObject({
   schemaVersion: z.literal(1), title: label,
-  queries: z.array(querySchema).max(32), components: z.array(pageComponentSchema).min(1).max(64)
+  queries: z.array(querySchema).max(48), components: z.array(pageComponentSchema).min(1).max(64)
 });
 export type PageSpec = z.infer<typeof pageSpecSchema>;
 
@@ -647,7 +647,7 @@ export function validatePageSpec(input: unknown, options?: PageCheckOptions): Pa
 
 const loosePage = z.object({
   title: label,
-    queries: z.array(querySchema).min(1).max(32),
+    queries: z.array(querySchema).min(1).max(48),
     components: z.array(z.record(z.string(), z.unknown())).min(1).max(64)
 });
 

@@ -86,7 +86,7 @@ export const trackerField = z.strictObject({
 export const trackerContract = z.strictObject({
   name: z.string().trim().min(1).max(40),
   timeField: fieldName,
-  fields: z.array(trackerField).min(1).max(20)
+  fields: z.array(trackerField).min(1).max(32)
 }).superRefine((contract, ctx) => {
   const names = contract.fields.map(field => field.name);
   if (new Set(names).size !== names.length) ctx.addIssue({ code: 'custom', message: 'field names must be unique' });

@@ -104,10 +104,10 @@ export const tableSettings = z.strictObject({
   labelField: fieldRef.optional(),
   /** A short group name so the table list can sit under a heading. */
   section: z.string().trim().min(1).max(40).optional(),
-  blocks: z.array(settingsBlock).max(24).default([]),
-  calculations: z.array(settingsCalculation).max(32).default([]),
+  blocks: z.array(settingsBlock).max(32).default([]),
+  calculations: z.array(settingsCalculation).max(64).default([]),
   fills: z.array(settingsFill).max(8).optional(),
-  connectors: z.array(settingsConnector).max(16).optional()
+  connectors: z.array(settingsConnector).max(32).optional()
 });
 export type TableSettings = z.infer<typeof tableSettings>;
 

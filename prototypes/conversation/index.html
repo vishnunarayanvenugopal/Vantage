@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vantage · Conversation prototype</title>
+  <link rel="stylesheet" href="workspace.css">
+  <script type="module" src="workspace.js"></script>
+</head>
+<body>
+  <header class="shell">
+    <div class="brand"><span class="mark" aria-hidden="true">✳</span> Vantage</div>
+    <div class="shell-actions">
+      <button type="button" id="profile">Profile settings</button>
+      <button type="button" id="session">Sign out</button>
+    </div>
+  </header>
+  <main id="workspace" data-mode="idle">
+    <section id="dashboard" aria-labelledby="view-title">
+      <p class="eyebrow">INTERACTION PROTOTYPE · SAMPLE DATA</p>
+      <h1 id="view-title">Your daily space</h1>
+      <p id="view-detail" class="muted">Ask a question or choose an example to see how the workspace responds.</p>
+      <form id="composer">
+        <label class="sr-only" for="prompt">Message Vantage</label>
+        <textarea id="prompt" placeholder="Ask Vantage anything…" rows="1" maxlength="4000" required></textarea>
+        <button class="send" type="submit">Send <span aria-hidden="true">↑</span></button>
+        <button class="mic-small" type="button" id="mic-start" aria-label="Start voice demo">
+          <span class="mic-icon" aria-hidden="true"></span>
+        </button>
+      </form>
+      <div id="examples" class="examples" aria-label="Example prompts">
+        <button type="button">Show my last 7 days of weight</button>
+        <button type="button">Show my food history</button>
+        <button type="button">Log my weight as 82.4 kg today</button>
+      </div>
+      <div id="cards" class="cards"></div>
+    </section>
+    <section id="conversation" class="conversation" aria-label="Conversation" hidden>
+      <div class="history-glass">
+        <ol id="messages" class="messages" tabindex="0" aria-label="Conversation history" aria-live="polite"></ol>
+      </div>
+      <div id="dock"></div>
+      <div id="voice" class="voice" aria-label="Voice demo" hidden>
+        <div class="transcript-panel">
+          <p class="eyebrow" id="transcript-label">VOICE DEMO · LIVE TRANSCRIPT</p>
+          <p class="transcript" id="transcript" tabindex="0" aria-labelledby="transcript-label"></p>
+        </div>
+        <p id="voice-status" class="muted" role="status">Listening · sends after a pause</p>
+        <div class="voice-controls">
+          <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="orb">
+            <button id="mic-stop" type="button" aria-label="Stop microphone"><span class="mic-icon" aria-hidden="true"></span></button>
+          </div>
+          <button class="voice-next" id="voice-next" type="button" hidden>Play another sample</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="profile-dialog">
+    <form method="dialog">
+      <h2>Profile settings</h2>
+      <p class="muted">Sample profile · conversation prototype</p>
+      <button class="send">Close</button>
+    </form>
+  </dialog>
+  <section class="signed-out" id="signed-out" hidden>
+    <h1>You’re signed out</h1>
+    <button class="send" id="sign-in" type="button">Sign in to demo</button>
+  </section>
+  <template id="card">
+    <article class="card"><h2></h2><div class="metric"></div><p class="muted"></p></article>
+  </template>
+</body>
+</html>

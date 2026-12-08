@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Vantage — Meals, Weight &amp; 3D Muscle Training by Chat</title>
+  <meta name="description" content="Track meals, weight, and muscle training just by texting or talking like WhatsApp. Instant macro targets, physique trends, 3D Muscle Effort Map, and expandable custom trackers in an isolated zero-training workspace.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.svg">
+  <link rel="stylesheet" href="/landing.css?v=2">
+  <script type="module" src="/auth0-google.js"></script>
+  <script type="module" src="/landing.js?v=2"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <span>Vantage</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#examples">Dashboards</a>
+        <a href="#features">Features</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#privacy">Privacy</a>
+      </nav>
+      <div class="nav-cta">
+        <a id="landing-nav-signin" href="/login" class="btn btn-secondary btn-sm">Sign in</a>
+      </div>
+    </div>
+  </header>
+  <p id="status" class="auth-banner container" role="status" hidden></p>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow-pill"><span class="eyebrow-dot" aria-hidden="true"></span> Private by Design · Food, Physique &amp; Training</p>
+          <h1 id="hero-title">Track meals, weight, and muscle training — just text like WhatsApp.</h1>
+          <p class="hero-sub">
+            Log home-cooked meals, daily weigh-ins, and lifts by text, voice, or photo. Watch macro targets, recomp trends, and your 3D Muscle Effort Map update automatically — with zero spreadsheet bloat, and expandable to any custom life or finance tracker anytime.
+          </p>
+          <div class="hero-actions">
+            <a href="/?login=google" data-google-login class="btn btn-primary">
+              <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.02h3.88c2.27-2.09 3.54-5.17 3.54-8.89Z"/>
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.02c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.27v3.12A12 12 0 0 0 12 24Z"/>
+                <path fill="#FBBC05" d="M5.28 14.27A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.27V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4.01-3.12Z"/>
+                <path fill="#EA4335" d="M12 4.78c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4.01 3.12C6.23 6.89 8.88 4.78 12 4.78Z"/>
+              </svg>
+              Continue with Google
+            </a>
+            <a href="#examples" class="btn btn-secondary">Explore Dashboards</a>
+          </div>
+          <ul class="hero-trust" aria-label="Workspace guarantees">
+            <li>
+              <svg class="trust-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              Isolated per-user workspace
+            </li>
+            <li>
+              <svg class="trust-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              Offline resilient queue
+            </li>
+            <li>
+              <svg class="trust-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              1-tap undo on every entry
+            </li>
+          </ul>
+        </div>
+
+        <aside class="hero-preview" aria-label="Example Food, Lift and Physique Recomp preview">
+          <div class="preview-bar">
+            <div class="preview-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="preview-label">Food · Lift · Recomp</span>
+            <span class="preview-badge">Synced · Private</span>
+          </div>
+
+          <div class="chat-stack">
+            <div class="chat-bubble chat-user">
+              <span class="chat-meta">You · just now</span>
+              2 chapatis, 150g grilled chicken, and bench press 65kg trained until burn
+            </div>
+            <div class="chat-bubble chat-assistant">
+              <span class="chat-meta">Vantage · staged for your yes</span>
+              Logged 53g protein to Food intake and lit Chest, Front delts &amp; Triceps on your 3D Muscle Map.
+              <div class="chat-confirm">
+                <span>Saved with 1-tap undo</span>
+                <span class="chat-pill">3D Map &amp; Macros updated</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mini-dashboard">
+            <div class="mini-dash-head">
+              <div>
+                <p class="mini-dash-title">7-Day Recomp · 84.5 kg (-0.6 kg)</p>
+                <p class="mini-dash-kpi">164g / 170g Protein</p>
+              </div>
+              <span class="mini-dash-delta">Recomp on track</span>
+            </div>
+            <div class="mini-bars" aria-hidden="true">
+              <div class="mini-bar-col"><span class="mini-bar bar-h-42"></span><span class="mini-bar-day">M</span></div>
+              <div class="mini-bar-col"><span class="mini-bar bar-h-58"></span><span class="mini-bar-day">T</span></div>
+              <div class="mini-bar-col"><span class="mini-bar bar-h-50"></span><span class="mini-bar-day">W</span></div>
+              <div class="mini-bar-col"><span class="mini-bar bar-h-74"></span><span class="mini-bar-day">T</span></div>
+              <div class="mini-bar-col"><span class="mini-bar bar-h-66"></span><span class="mini-bar-day">F</span></div>
+              <div class="mini-bar-col"><span class="mini-bar bar-h-82"></span><span class="mini-bar-day">S</span></div>
+              <div class="mini-bar-col"><span class="mini-bar bar-h-96"></span><span class="mini-bar-day">S</span></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="examples" class="section section-alt showcase-section" aria-labelledby="showcase-title">
+      <div class="container">
+        <div class="showcase-head">
+          <div class="section-head">
+            <p class="section-eyebrow">Live Dashboard Examples</p>
+            <h2 id="showcase-title">Slide through Food, Weight, and 3D Muscle dashboards built from chat.</h2>
+            <p class="section-lead">Start with 3D Muscle Training, Physique &amp; Weight, or Food &amp; Smart Macros—then expand into habits, blood pressure, or CDSL investments in the same private workspace.</p>
+          </div>
+          <div class="showcase-controls" aria-label="Dashboard carousel controls">
+            <button id="showcase-prev" type="button" class="showcase-arrow" aria-label="Previous dashboard">←</button>
+            <button id="showcase-next" type="button" class="showcase-arrow" aria-label="Next dashboard">→</button>
+          </div>
+        </div>
+
+        <div class="showcase-tabs" role="tablist" aria-label="Example dashboards">
+          <button type="button" role="tab" class="showcase-tab is-active" aria-selected="true">3D Muscle Training</button>
+          <button type="button" role="tab" class="showcase-tab" aria-selected="false">Physique &amp; Weight</button>
+          <button type="button" role="tab" class="showcase-tab" aria-selected="false">Food &amp; Macros</button>
+          <button type="button" role="tab" class="showcase-tab" aria-selected="false">Bonus Private Vault</button>
+        </div>
+
+        <div id="showcase-track" class="showcase-track" tabindex="0" aria-label="Swipeable dashboard examples">
+          <!-- Slide 1: Muscle Training & 3D Effort Map -->
+          <article class="showcase-slide">
+            <div class="showcase-card showcase-card-muscle">
+              <div class="sc-top">
+                <div>
+                  <span class="sc-badge">3D Muscle Effort Map · Natural Lift Log</span>
+                  <h3>Muscle Training &amp; 3D Effort Map</h3>
+                </div>
+                <div class="sc-filters" aria-hidden="true">
+                  <span class="sc-pill">Today</span>
+                  <span class="sc-pill is-on">7 days</span>
+                  <span class="sc-pill">30 days</span>
+                </div>
+              </div>
+
+              <div class="sc-status-pills" aria-label="Muscle coverage summary">
+                <span class="sc-status-pill sc-status-trained">6 muscles trained</span>
+                <span class="sc-status-pill sc-status-left">12 left out</span>
+                <span class="sc-effort-legend" aria-hidden="true">
+                  <span class="sc-swatch sc-swatch-porcelain"></span>Untrained
+                  <span class="sc-swatch sc-swatch-coral"></span>Moderate
+                  <span class="sc-swatch sc-swatch-vermilion"></span>High / Very high
+                </span>
+              </div>
+
+              <div class="sc-kpis">
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Top Load</span>
+                  <strong class="sc-kpi-val">65 kg</strong>
+                  <span class="sc-kpi-sub sc-up">Bench Press · +5 kg PR</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Muscles Lit</span>
+                  <strong class="sc-kpi-val">6 / 18</strong>
+                  <span class="sc-kpi-sub">12 left out this week</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Peak Effort</span>
+                  <strong class="sc-kpi-val">Very high</strong>
+                  <span class="sc-kpi-sub sc-effort-txt">Trained until burn</span>
+                </div>
+              </div>
+
+              <div class="sc-body-grid">
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>3D Muscle Effort Heat</span>
+                    <span class="sc-muted">Porcelain → Coral → Vermilion</span>
+                  </div>
+                  <div class="sc-meters">
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Chest · High</span><strong>88%</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-88 sc-effort-high"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Lats · Very high</span><strong>96%</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-96 sc-effort-very-high"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Shoulders · Moderate</span><strong>58%</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-58 sc-effort-moderate"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Legs · Untrained</span><strong>0%</strong></div>
+                      <div class="sc-meter-track sc-track-porcelain"><span class="sc-meter-fill sc-fill-8 sc-effort-porcelain"></span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>Top Load Progression (kg)</span>
+                    <span class="sc-muted">Peak 65 kg</span>
+                  </div>
+                  <div class="sc-bars" aria-hidden="true">
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-coral sc-h-52"></span><span>W1</span></div>
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-coral sc-h-66"></span><span>W2</span></div>
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-coral sc-h-72"></span><span>W3</span></div>
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-coral sc-h-78"></span><span>W4</span></div>
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-vermilion sc-h-86"></span><span>W5</span></div>
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-vermilion sc-h-92"></span><span>W6</span></div>
+                    <div class="sc-bar-col"><span class="sc-bar sc-bar-vermilion sc-h-96"></span><span>Now</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sc-chat-footer">
+                <span class="sc-chat-user">“bench press 65kg trained until burn, lat pulldown 55kg fully tired”</span>
+                <span class="sc-chat-arrow" aria-hidden="true">→</span>
+                <span class="sc-chat-reply">Lit Chest, Front delts &amp; Lats on 3D Map · Top Load 65 kg</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Slide 2: Physique & Weight Dashboard -->
+          <article class="showcase-slide">
+            <div class="showcase-card showcase-card-physique">
+              <div class="sc-top">
+                <div>
+                  <span class="sc-badge">Physique Trends · Optional Apple Health Sync</span>
+                  <h3>Physique &amp; Weight Dashboard</h3>
+                </div>
+                <div class="sc-filters" aria-hidden="true">
+                  <span class="sc-pill">7 days</span>
+                  <span class="sc-pill is-on">30 days</span>
+                  <span class="sc-pill">90 days</span>
+                </div>
+              </div>
+
+              <div class="sc-kpis">
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Latest Weight</span>
+                  <strong class="sc-kpi-val">84.5 kg</strong>
+                  <span class="sc-kpi-sub sc-up">-0.4 kg this week</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Resting Burn</span>
+                  <strong class="sc-kpi-val">1,799 kcal</strong>
+                  <span class="sc-kpi-sub">Formula auto-updated</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Active Burn</span>
+                  <strong class="sc-kpi-val">620 kcal</strong>
+                  <span class="sc-kpi-sub sc-up">Apple Health optional sync</span>
+                </div>
+              </div>
+
+              <div class="sc-body-grid">
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>30-Day Weight Trend (kg)</span>
+                    <span class="sc-muted">7-day rolling avg</span>
+                  </div>
+                  <svg class="sc-line-svg" viewBox="0 0 360 120" role="img" aria-label="Weight trend line decreasing smoothly from 86.2 to 84.5 kg">
+                    <defs>
+                      <linearGradient id="scWeightGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#818cf8" stop-opacity="0.38"/>
+                        <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M10 24 L65 30 L120 42 L175 40 L230 56 L285 68 L350 76 L350 112 L10 112 Z" fill="url(#scWeightGrad)"/>
+                    <path d="M10 24 L65 30 L120 42 L175 40 L230 56 L285 68 L350 76" fill="none" stroke="#818cf8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="10" cy="24" r="4" fill="#c7d2fe"/>
+                    <circle cx="120" cy="42" r="4" fill="#c7d2fe"/>
+                    <circle cx="230" cy="56" r="4" fill="#c7d2fe"/>
+                    <circle cx="350" cy="76" r="5" fill="#34d399"/>
+                  </svg>
+                </div>
+
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>Recent Weigh-Ins</span>
+                    <span class="sc-muted">Weight table</span>
+                  </div>
+                  <div class="sc-table">
+                    <div class="sc-tr sc-th"><span>Date</span><span>Weight</span><span>Delta</span></div>
+                    <div class="sc-tr"><span>Today</span><strong>84.5 kg</strong><span class="sc-up">-0.1</span></div>
+                    <div class="sc-tr"><span>Yesterday</span><strong>84.6 kg</strong><span class="sc-up">-0.3</span></div>
+                    <div class="sc-tr"><span>3 days ago</span><strong>84.9 kg</strong><span class="sc-muted">0.0</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sc-chat-footer">
+                <span class="sc-chat-user">“add a weight graph to my physique dashboard”</span>
+                <span class="sc-chat-arrow" aria-hidden="true">→</span>
+                <span class="sc-chat-reply">Added Weight trend block obeying top date filter</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Slide 3: Food & Smart Macro Tracker -->
+          <article class="showcase-slide">
+            <div class="showcase-card showcase-card-food">
+              <div class="sc-top">
+                <div>
+                  <span class="sc-badge">Indian &amp; Global Meals · Photo-to-Log + AI Lookup</span>
+                  <h3>Food &amp; Smart Macro Tracker</h3>
+                </div>
+                <div class="sc-filters" aria-hidden="true">
+                  <span class="sc-pill is-on">Today</span>
+                  <span class="sc-pill">7 days</span>
+                  <span class="sc-pill">30 days</span>
+                </div>
+              </div>
+
+              <div class="sc-kpis">
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Calories Logged</span>
+                  <strong class="sc-kpi-val">1,840 / 2,200 kcal</strong>
+                  <span class="sc-kpi-sub">Photo-to-Log + AI lookup</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Daily Protein</span>
+                  <strong class="sc-kpi-val">164 g</strong>
+                  <span class="sc-kpi-sub sc-up">96% of 170 g target</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Net Deficit</span>
+                  <strong class="sc-kpi-val">-560 kcal</strong>
+                  <span class="sc-kpi-sub sc-up">On track for recomp</span>
+                </div>
+              </div>
+
+              <div class="sc-body-grid">
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>Macro Targets</span>
+                    <span class="sc-muted">Auto nutrition lookup</span>
+                  </div>
+                  <div class="sc-meters">
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Protein</span><strong>164 / 170 g</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-96 sc-fill-emerald"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Carbs</span><strong>172 / 210 g</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-82"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Fat</span><strong>52 / 65 g</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-80 sc-fill-teal"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Fiber</span><strong>26 / 32 g</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-81 sc-fill-amber"></span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>Home-Cooked &amp; Global Log</span>
+                    <span class="sc-muted">Verified portions</span>
+                  </div>
+                  <div class="sc-table">
+                    <div class="sc-tr sc-th"><span>Meal</span><span>Protein</span><span>Energy</span></div>
+                    <div class="sc-tr"><span>2 chapatis &amp; dal</span><strong>14 g</strong><span class="sc-muted">390 kcal</span></div>
+                    <div class="sc-tr"><span>150g grilled chicken</span><strong>46 g</strong><span class="sc-muted">248 kcal</span></div>
+                    <div class="sc-tr"><span>1 scoop whey</span><strong>24 g</strong><span class="sc-muted">120 kcal</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sc-chat-footer">
+                <span class="sc-chat-user">“2 chapatis, 1 bowl dal, 150g chicken, 1 scoop whey”</span>
+                <span class="sc-chat-arrow" aria-hidden="true">→</span>
+                <span class="sc-chat-reply">Auto-looked up Indian &amp; global macros · 1,840 kcal logged</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Slide 4: Bonus Private Vault (Custom Trackers & CDSL) -->
+          <article class="showcase-slide">
+            <div class="showcase-card showcase-card-finance">
+              <div class="sc-top">
+                <div>
+                  <span class="sc-badge">Included Bonus Vault · Same Private Workspace</span>
+                  <h3>Bonus Private Vault: Custom Trackers &amp; CDSL</h3>
+                  <p class="sc-subtitle">Included Bonus Vault: Track habits, blood pressure, or CDSL investments in the same private workspace.</p>
+                </div>
+                <div class="sc-filters" aria-hidden="true">
+                  <span class="sc-pill">Habits &amp; BP</span>
+                  <span class="sc-pill is-on">YTD</span>
+                  <span class="sc-pill">All time</span>
+                </div>
+              </div>
+
+              <div class="sc-kpis">
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">CDSL Portfolio</span>
+                  <strong class="sc-kpi-val">₹14.82 L</strong>
+                  <span class="sc-kpi-sub sc-up">14 holdings · +19.4%</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Blood Pressure</span>
+                  <strong class="sc-kpi-val">118 / 76</strong>
+                  <span class="sc-kpi-sub">mmHg · 7-day avg</span>
+                </div>
+                <div class="sc-kpi">
+                  <span class="sc-kpi-label">Daily Habits</span>
+                  <strong class="sc-kpi-val">6 / 7 days</strong>
+                  <span class="sc-kpi-sub sc-up">Reading &amp; deep work</span>
+                </div>
+              </div>
+
+              <div class="sc-body-grid">
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>CDSL Holdings &amp; Allocation</span>
+                    <span class="sc-muted">Idempotent import</span>
+                  </div>
+                  <div class="sc-table">
+                    <div class="sc-tr sc-th"><span>Instrument</span><span>Value</span><span>Return</span></div>
+                    <div class="sc-tr"><span>Nifty 50 Index</span><strong>₹6.10 L</strong><span class="sc-up">+22.1%</span></div>
+                    <div class="sc-tr"><span>Flexi Cap Direct</span><strong>₹4.85 L</strong><span class="sc-up">+18.4%</span></div>
+                    <div class="sc-tr"><span>Debt &amp; Gold ETF</span><strong>₹3.87 L</strong><span class="sc-up">+14.2%</span></div>
+                  </div>
+                </div>
+
+                <div class="sc-panel">
+                  <div class="sc-panel-head">
+                    <span>Custom Life &amp; Health Tables</span>
+                    <span class="sc-muted">Zero-training AI</span>
+                  </div>
+                  <div class="sc-meters">
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Blood Pressure checks</span><strong>6 / 7 days</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-86 sc-fill-emerald"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Reading &amp; Focus streak</span><strong>6 / 7 days</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-86"></span></div>
+                    </div>
+                    <div class="sc-meter-row">
+                      <div class="sc-meter-meta"><span>Monthly SIP funded</span><strong>₹45,000</strong></div>
+                      <div class="sc-meter-track"><span class="sc-meter-fill sc-fill-100 sc-fill-teal"></span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sc-chat-footer">
+                <span class="sc-chat-user">“import CDSL holdings CSV and log BP 118/76”</span>
+                <span class="sc-chat-arrow" aria-hidden="true">→</span>
+                <span class="sc-chat-reply">14 holdings &amp; Blood Pressure updated · zero duplicates</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="showcase-dots" aria-label="Slide pagination">
+          <button type="button" class="showcase-dot is-active" aria-label="Show 3D Muscle Training dashboard" aria-current="true"></button>
+          <button type="button" class="showcase-dot" aria-label="Show Physique &amp; Weight dashboard"></button>
+          <button type="button" class="showcase-dot" aria-label="Show Food &amp; Macros dashboard"></button>
+          <button type="button" class="showcase-dot" aria-label="Show Bonus Private Vault dashboard"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-eyebrow">Features</p>
+          <h2>Built for meals, weight, and muscle training—expandable to everything else.</h2>
+          <p class="section-lead">No rigid forms or manual calorie-database hunting. Text or talk naturally, get crisp visual feedback in seconds, and add any custom table whenever you want.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </div>
+            <h3>Text, Voice &amp; Photo like WhatsApp</h3>
+            <p>Log Indian and global meals, body weight, or lifts in messy natural language, Voice-to-Log, or Photo-to-Log. An offline resilient queue holds entries when signal drops, with 1-tap undo on every change.</p>
+            <div class="feature-tags">
+              <span class="tag">Voice &amp; Photo-to-Log</span>
+              <span class="tag">Offline queue</span>
+              <span class="tag">1-tap undo</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            </div>
+            <h3>3D Muscle Map &amp; Recomp Visuals</h3>
+            <p>Watch trained muscles light up from Porcelain-White to Deep Vermilion, track Top Load progression, and slice weight, macro, or custom table trends across custom date ranges and 4 curated themes.</p>
+            <div class="feature-tags">
+              <span class="tag">3D Muscle Effort Map</span>
+              <span class="tag">Adaptive charts</span>
+              <span class="tag">4 themes</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="m16 6-4 4-4-4"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 17.5h.01"/><path d="M11 17.5h.01"/></svg>
+            </div>
+            <h3>Optional Connectors &amp; Bonus Vault</h3>
+            <p>Keep logging pure, or connect Apple Health, Google Health Connect, Alexa Voice, and CDSL statements. Spin up custom tables for habits, blood pressure, or net worth in the same workspace.</p>
+            <div class="feature-tags">
+              <span class="tag">Apple Health &amp; Alexa</span>
+              <span class="tag">Health Connect</span>
+              <span class="tag">CDSL &amp; custom tables</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <h3>100% Private &amp; Zero-Training</h3>
+            <p>Every account runs in an isolated per-user workspace. Back up snapshots to your own BYO Google Drive, and get Zero-Training Vertex AI guarantees on Vantage Pro—your data never trains models.</p>
+            <div class="feature-tags">
+              <span class="tag">Isolated workspaces</span>
+              <span class="tag">BYO Google Drive</span>
+              <span class="tag">Zero-Training AI</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing" class="section section-alt">
+      <div class="container">
+        <div class="section-head section-head-centered">
+          <p class="section-eyebrow">Pricing &amp; Early Access</p>
+          <h2>Simple plans, zero hidden lock-in.</h2>
+          <p class="section-lead">Start free with 25 starter AI turns and unlimited manual tracking, or unlock full Vantage Pro automation — currently free with no credit card wall during Family &amp; Early Access Beta.</p>
+        </div>
+
+        <div class="pricing-grid">
+          <article class="pricing-card">
+            <div class="pricing-top">
+              <h3 class="pricing-tier">Starter</h3>
+            </div>
+            <div class="pricing-price">
+              <span class="price-amount">Free</span>
+              <span class="price-period">forever</span>
+            </div>
+            <p class="pricing-desc">Private food, physique, and muscle dashboards with zero card required.</p>
+            <ul class="pricing-list">
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>25 starter AI turns + unlimited manual logging &amp; dashboards</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Body Building, Physique &amp; Food starter templates</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Voice-to-Log &amp; 30-day session persistence</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Private Early Access</span>
+              </li>
+            </ul>
+            <a href="/?login=google" data-google-login class="btn btn-secondary btn-block">Continue with Google</a>
+          </article>
+
+          <article class="pricing-card pricing-card-pro">
+            <div class="pricing-top">
+              <h3 class="pricing-tier">Vantage Pro</h3>
+              <span class="popular-badge">Most Popular</span>
+            </div>
+            <div class="pricing-price">
+              <span class="price-amount">₹299</span>
+              <span class="price-period">/ month</span>
+              <span class="price-alt">₹1,499 / 90-Day Recomp Sprint (or ₹2,499 / yr)</span>
+              <span class="price-beta-note">Free during Family &amp; Early Access Beta</span>
+            </div>
+            <p class="pricing-desc">Unlimited Zero-Training Vertex AI, Photo-to-Log, 3D Muscle coaching insights, and connected sync.</p>
+            <ul class="pricing-list">
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Unlimited Zero-Training Vertex AI</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Photo-to-Log meal &amp; nutrition lookup</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>3D Muscle Effort Map + Weekly Coaching Insights</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Apple Health / Health Connect / Alexa Voice / CDSL connectors</span>
+              </li>
+              <li>
+                <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>BYO Google Drive backups</span>
+              </li>
+            </ul>
+            <a href="/?login=google" data-google-login class="btn btn-primary btn-block">
+              <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.02h3.88c2.27-2.09 3.54-5.17 3.54-8.89Z"/>
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.02c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.27v3.12A12 12 0 0 0 12 24Z"/>
+                <path fill="#FBBC05" d="M5.28 14.27A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.27V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4.01-3.12Z"/>
+                <path fill="#EA4335" d="M12 4.78c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4.01 3.12C6.23 6.89 8.88 4.78 12 4.78Z"/>
+              </svg>
+              Continue with Google
+            </a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-eyebrow">Privacy &amp; Support</p>
+          <h2>Transparent privacy, clear boundaries, and direct control.</h2>
+          <p class="section-lead">Built to meet strict App Store and personal data standards from day one.</p>
+        </div>
+
+        <div class="privacy-grid">
+          <article class="privacy-card">
+            <h3>Privacy Policy Summary</h3>
+            <ul class="privacy-points">
+              <li><strong>Minimal collection:</strong> Only your sign-in identity (via Google or workspace username) and the records or statements you explicitly add or authorize.</li>
+              <li><strong>Zero ads or brokers:</strong> Vantage never sells, rents, or shares personal records with advertisers or third-party data brokers.</li>
+              <li><strong>AI consent &amp; Zero-Training:</strong> AI chat is opt-in; manual tables and charts work without it. Pro uses Zero-Training Vertex AI.</li>
+              <li><strong>Export &amp; deletion:</strong> Export your data or permanently delete your entire workspace and active sessions anytime from Workspace Settings.</li>
+            </ul>
+          </article>
+
+          <article class="privacy-card">
+            <h3>Non-Medical &amp; Non-Advisory Disclaimer</h3>
+            <p>
+              Vantage is a general-purpose personal self-tracking and data visualisation tool. It is <strong>not</strong> a medical device, clinical service, healthcare provider, or registered financial advisor.
+            </p>
+            <p>
+              Any metrics, charts, calculations, or imported summaries from Apple Health, Google Health Connect, or portfolio statements are for personal organisation only and do not constitute medical diagnosis, treatment, or financial advice.
+            </p>
+          </article>
+
+          <article class="privacy-card">
+            <h3>Support &amp; Account Help</h3>
+            <p>
+              Need an invite, help connecting a data source, or assistance with an account export or deletion request? Reach our team directly:
+            </p>
+            <p>
+              Email: <a class="support-link" href="mailto:support@vantage.example.com">support@vantage.example.com</a>
+            </p>
+            <p>
+              Existing members can also manage AI consent, backups, exports, and permanent account deletion inside <strong>Workspace Settings</strong> after signing in.
+            </p>
+            <div class="support-actions">
+              <a href="/" class="btn btn-secondary btn-sm">Sign in to Workspace</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="cta-banner">
+          <div>
+            <h2>Ready for a calmer, private workspace?</h2>
+            <p>Sign in with Google or your workspace credentials to start logging in seconds.</p>
+          </div>
+          <div class="cta-banner-actions">
+            <a href="/?login=google" class="btn btn-white">Continue with Google</a>
+            <a href="/" class="btn btn-outline-light">Sign in</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Vantage — Private Data Visualisation &amp; Tracking</span>
+      <div class="footer-links">
+        <a href="#features">Features</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#privacy">Privacy &amp; Support</a>
+        <a href="/">Sign in</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

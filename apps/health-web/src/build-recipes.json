@@ -1,0 +1,44 @@
+{
+  "raw-weight": {
+    "recipeId": "raw-weight",
+    "requestedCapability": "health.weight.daily-observations",
+    "summary": "Owner-scoped raw daily weight observations with a chart that preserves missing days.",
+    "jobs": [
+      { "role": "backend", "kind": "BUILD_BACKEND_LEGO_V1", "variant": "raw-weight" },
+      { "role": "ui", "kind": "BUILD_UI_LEGO_V1", "variant": "raw-weight" }
+    ],
+    "phrases": ["\\b(raw|individual)\\b.{0,40}\\b(weigh|weight)|\\b(weigh-?ins?|daily observations?)\\b"]
+  },
+  "weight-volatility": {
+    "recipeId": "weight-volatility",
+    "requestedCapability": "health.weight.volatility",
+    "summary": "Observed weight variability, with missing days excluded from arithmetic.",
+    "jobs": [{ "role": "backend", "kind": "BUILD_BACKEND_LEGO_V1" }],
+    "phrases": ["(?=[\\s\\S]*\\b(volatility|variability|fluctuation)\\b)(?=[\\s\\S]*\\bweight\\b)"]
+  },
+  "weight-heatmap": {
+    "recipeId": "weight-heatmap",
+    "requestedCapability": "ui.calendar-heatmap",
+    "summary": "A calendar heatmap with explicit missing-day cells.",
+    "jobs": [{ "role": "ui", "kind": "BUILD_UI_LEGO_V1" }],
+    "phrases": ["(?=[\\s\\S]*\\b(heatmap|calendar view)\\b)(?=[\\s\\S]*\\bweight\\b)"]
+  },
+  "weight-consistency": {
+    "recipeId": "weight-consistency",
+    "requestedCapability": "composite.weight-consistency",
+    "summary": "A typed heatmap and volatility composition. Dependencies must be available before registration.",
+    "jobs": [{ "role": "composite", "kind": "BUILD_COMPOSITE_V1" }],
+    "phrases": ["(?=[\\s\\S]*\\b(composite|combined|consistency)\\b)(?=[\\s\\S]*\\b(heatmap|volatility|variability)\\b)"]
+  },
+  "finance-concentration": {
+    "recipeId": "finance-concentration",
+    "requestedCapability": "composite.spend-concentration",
+    "summary": "Per-currency spending concentration from recorded monthly category totals, shown as an accessible category panel.",
+    "jobs": [
+      { "role": "backend", "kind": "BUILD_BACKEND_LEGO_V1", "variant": "finance-concentration" },
+      { "role": "ui", "kind": "BUILD_UI_LEGO_V1", "variant": "finance-concentration" },
+      { "role": "composite", "kind": "BUILD_COMPOSITE_V1", "variant": "finance-concentration" }
+    ],
+    "phrases": ["(?=[\\s\\S]*\\b(spend|spending|finance)\\b)(?=[\\s\\S]*\\b(concentration|top categor(?:y|ies)|category share)\\b)"]
+  }
+}

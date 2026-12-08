@@ -1,0 +1,13 @@
+{
+  "name": "Vantage",
+  "short_name": "Vantage",
+  "description": "Data visualisation and tracking",
+  "start_url": "/personal-dashboard",
+  "display": "standalone",
+  "background_color": "#f6f5fb",
+  "theme_color": "#5b4fd6",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/apple-touch-icon.svg", "sizes": "180x180", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

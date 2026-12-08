@@ -1,0 +1,15 @@
+{
+  "version": "phase-0.2-policy-v1",
+  "image": "node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a",
+  "uids": {"builder": 10001, "candidate": 10002, "verifier": 10003},
+  "memoryBytes": 100663296, "nanoCpus": 500000000, "pidsLimit": 32,
+  "wallTimeoutMs": 8000, "outputLimitBytes": 65536, "scratchBytes": 65536,
+  "allowedChanges": ["src/food.mjs", "tests/builder.mjs"],
+  "approvedManifest": {
+    "id": "health.food", "version": "1.1.0", "contractVersion": 1,
+    "requires": ["nutrition.calculate"], "reads": ["food.catalog", "food.entries.own"],
+    "writes": ["food.entries.own"], "networkEgress": [], "secrets": [], "subprocesses": false
+  },
+  "evidenceLifetimeMs": 300000,
+  "releasePolicy": "verified-candidate-still-needs-human-review"
+}

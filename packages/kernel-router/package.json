@@ -1,0 +1,12 @@
+{
+  "name": "@life-os/kernel-router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@life-os/kernel-contracts": "workspace:*",
+    "@life-os/kernel-registry": "workspace:*",
+    "zod": "4.1.12"
+  }
+}

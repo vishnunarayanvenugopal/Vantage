@@ -1,0 +1,264 @@
+{
+  "starters": [
+    {
+      "name": "Meals",
+      "description": "What was eaten each day: the item, how much, and its energy, protein, fat and carbs.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "name", "label": "Name", "type": "text", "required": true },
+        { "name": "amount", "label": "Amount", "type": "number", "required": true },
+        { "name": "unit", "label": "Unit", "type": "text", "required": true },
+        { "name": "energy_kcal", "label": "Energy", "type": "number", "required": false },
+        { "name": "protein_g", "label": "Protein", "type": "number", "required": false },
+        { "name": "fat_g", "label": "Fat", "type": "number", "required": false },
+        { "name": "carbs_g", "label": "Carbs", "type": "number", "required": false },
+        { "name": "fiber_g", "label": "Fiber", "type": "number", "required": false }
+      ],
+      "import": {
+        "source": { "store": "food-entries" },
+        "keyPrefix": "meal",
+        "needsFields": ["on_date", "name", "amount", "unit"],
+        "addMissingFields": ["protein_g", "fat_g", "carbs_g", "fiber_g"],
+        "refreshCopied": true,
+        "when": "stored",
+        "values": [
+          { "field": "on_date", "from": "localDate", "as": "day", "required": true },
+          { "field": "name", "from": "snapshot.reference.name", "as": "trimmed", "required": true },
+          { "field": "amount", "from": "snapshot.quantity.amount", "as": "number", "min": 0, "max": 1000000, "required": true },
+          { "field": "unit", "from": "snapshot.quantity.unit", "as": "trimmed", "required": true },
+          { "field": "energy_kcal", "from": "snapshot.nutrients.energyKcal", "as": "number", "min": 0, "max": 1000000 },
+          { "field": "protein_g", "from": "snapshot.nutrients.proteinG", "as": "number", "min": 0, "max": 1000000 },
+          { "field": "fat_g", "from": "snapshot.nutrients.fatG", "as": "number", "min": 0, "max": 1000000 },
+          { "field": "carbs_g", "from": "snapshot.nutrients.carbsG", "as": "number", "min": 0, "max": 1000000 },
+          { "field": "fiber_g", "from": "snapshot.nutrients.fiberG", "as": "number", "min": 0, "max": 1000000 }
+        ]
+      }
+    },
+    {
+      "name": "Weight",
+      "description": "One body weight reading per day. The other body measures are optional and can be left blank.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "weight", "label": "Weight", "type": "number", "unit": "kg", "required": true },
+        { "name": "visceral_fat", "label": "Visceral fat", "type": "number" },
+        { "name": "body_fat", "label": "Body fat", "type": "number", "unit": "kg" },
+        { "name": "body_fat_pct", "label": "Body fat percentage", "type": "percent", "unit": "%" },
+        { "name": "muscle_pct", "label": "Muscle mass percentage", "type": "percent", "unit": "%" },
+        { "name": "lean_body_mass", "label": "Lean body mass", "type": "number", "unit": "kg" }
+      ],
+      "import": {
+        "source": { "store": "weight-measurements" },
+        "keyPrefix": "weigh-in",
+        "needsFields": ["on_date", "weight"],
+        "when": "stored",
+        "values": [
+          { "field": "on_date", "from": "localDate", "as": "day", "required": true },
+          { "field": "weight", "from": "weightKg", "as": "number", "min": 0, "max": 1000000, "required": true }
+        ]
+      }
+    },
+    {
+      "name": "Spending",
+      "description": "Money in and out: date, kind, group, category, description, amount, account and status.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "kind", "label": "Kind", "type": "choice", "required": true, "choices": ["expense", "income", "transfer", "investment"] },
+        { "name": "group", "label": "Group", "type": "text", "required": true },
+        { "name": "category", "label": "Category", "type": "text", "required": true },
+        { "name": "description", "label": "Description", "type": "text", "required": true },
+        { "name": "amount", "label": "Amount", "type": "number", "required": true },
+        { "name": "account", "label": "Account", "type": "text", "required": true },
+        { "name": "status", "label": "Status", "type": "choice", "required": true, "choices": ["posted", "pending", "void"] }
+      ],
+      "import": {
+        "source": { "store": "journal", "domain": "finance", "list": "transactions" },
+        "keyPrefix": "spend",
+        "needsFields": ["on_date", "kind", "amount", "status"],
+        "when": { "noonUtcOn": "on_date" },
+        "values": [
+          { "field": "on_date", "from": "date", "as": "day", "required": true },
+          { "field": "kind", "from": "kind", "as": "as-is", "required": true },
+          { "field": "group", "from": "group", "as": "as-is", "required": true },
+          { "field": "category", "from": "category", "as": "as-is", "required": true },
+          { "field": "description", "from": "description", "as": "clipped", "required": true },
+          { "field": "amount", "from": "amountMinor", "as": "hundredths", "min": 0, "max": 1000000, "required": true },
+          { "field": "account", "from": "account", "as": "as-is", "required": true },
+          { "field": "status", "from": "status", "as": "as-is", "required": true }
+        ]
+      }
+    },
+    {
+      "name": "Budgets",
+      "description": "A monthly limit for each group and category.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "month", "label": "Month", "type": "month", "required": true },
+        { "name": "group", "label": "Group", "type": "text", "required": true },
+        { "name": "category", "label": "Category", "type": "text", "required": true },
+        { "name": "limit", "label": "Limit", "type": "number", "required": true }
+      ],
+      "import": {
+        "source": { "store": "journal", "domain": "finance", "list": "budgets" },
+        "keyPrefix": "budget",
+        "needsFields": ["on_date", "month", "limit"],
+        "when": { "noonUtcOn": "on_date" },
+        "values": [
+          { "field": "on_date", "from": "month", "as": "month-start", "required": true },
+          { "field": "month", "from": "month", "as": "month", "required": true },
+          { "field": "group", "from": "group", "as": "as-is", "required": true },
+          { "field": "category", "from": "category", "as": "as-is", "required": true },
+          { "field": "limit", "from": "limitMinor", "as": "hundredths", "min": 0, "max": 1000000, "required": true }
+        ]
+      }
+    },
+    {
+      "name": "Investments",
+      "description": "Any investment: name, group, units, amount invested, and the latest price.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "name", "label": "Name", "type": "text", "required": true },
+        { "name": "bucket", "label": "Bucket", "type": "text", "required": false },
+        { "name": "units", "label": "Units", "type": "number", "required": true },
+        { "name": "invested", "label": "Invested", "type": "number", "required": false },
+        { "name": "nav", "label": "NAV", "type": "number", "required": false }
+      ],
+      "import": {
+        "source": { "store": "journal", "domain": "finance", "list": "holdings" },
+        "keyPrefix": "holding",
+        "needsFields": ["on_date", "name", "units"],
+        "when": { "noonUtcOn": "on_date" },
+        "values": [
+          { "field": "on_date", "from": "navAsOf", "as": "day", "required": true },
+          { "field": "name", "from": "name", "as": "clipped", "required": true },
+          { "field": "units", "from": "units", "as": "number", "max": 1000000, "required": true },
+          { "field": "bucket", "from": "bucket", "as": "clipped" },
+          { "field": "invested", "from": "investedMinor", "as": "hundredths", "min": 0, "max": 1000000 },
+          { "field": "nav", "from": "navMicros", "as": "number", "max": 1000000 }
+        ]
+      }
+    },
+    {
+      "name": "Career",
+      "description": "Skills, projects and opportunities, each with a status and a next step.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "area", "label": "Area", "type": "choice", "required": true, "choices": ["skills", "projects", "opportunities"] },
+        { "name": "title", "label": "Title", "type": "text", "required": true },
+        { "name": "status", "label": "Status", "type": "choice", "required": true, "choices": ["Planned", "In progress", "Done", "Paused"] },
+        { "name": "next", "label": "Next", "type": "text", "required": false }
+      ],
+      "import": {
+        "source": { "store": "journal", "domain": "career", "list": "records" },
+        "keyPrefix": "career",
+        "needsFields": ["on_date", "area", "title", "status"],
+        "when": { "noonUtcOn": "on_date" },
+        "values": [
+          { "field": "on_date", "from": "date", "as": "day", "required": true },
+          { "field": "area", "from": "area", "as": "as-is", "required": true },
+          { "field": "title", "from": "title", "as": "clipped", "required": true },
+          { "field": "status", "from": "status", "as": "as-is", "required": true },
+          { "field": "next", "from": "next", "as": "clipped" }
+        ]
+      }
+    },
+    {
+      "name": "Workouts",
+      "description": "One exercise set or one run. Leave any column blank when that session did not have it.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "at_time", "label": "Time", "type": "time" },
+        { "name": "activity", "label": "Activity", "type": "text", "required": true },
+        { "name": "muscle_group", "label": "Muscle group", "type": "choice", "choices": ["Chest", "Back", "Shoulders", "Biceps", "Triceps", "Quadriceps", "Hamstrings", "Glutes"] },
+        { "name": "reps", "label": "Reps", "type": "count" },
+        { "name": "load_kg", "label": "Load", "type": "number", "unit": "kg" },
+        { "name": "minutes", "label": "Duration", "type": "duration", "unit": "min" },
+        { "name": "run_minutes", "label": "Running duration", "type": "duration", "unit": "min" },
+        { "name": "incline_minutes", "label": "Incline duration", "type": "duration", "unit": "min" },
+        { "name": "distance_km", "label": "Distance", "type": "number", "unit": "km" },
+        { "name": "kcal", "label": "Active calories", "type": "number", "unit": "kcal" },
+        { "name": "avg_hr", "label": "Average heart rate", "type": "number", "unit": "bpm" },
+        { "name": "max_hr", "label": "Maximum heart rate", "type": "number", "unit": "bpm" },
+        { "name": "incline_pct", "label": "Incline", "type": "number", "unit": "%" }
+      ]
+    },
+    {
+      "name": "Body training",
+      "description": "One working set. Direct muscle is the target; indirect is assistance. Load is stored in kilograms.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "session", "label": "Session", "type": "text", "required": true },
+        { "name": "exercise", "label": "Exercise", "type": "text", "required": true },
+        { "name": "set_n", "label": "Set", "type": "count", "required": true },
+        { "name": "reps", "label": "Reps", "type": "count", "required": true },
+        { "name": "load_kg", "label": "Load", "type": "number", "unit": "kg", "required": true },
+        { "name": "load_unit", "label": "Entered as", "type": "choice", "choices": ["kg", "lbs"] },
+        { "name": "volume_kg", "label": "Volume", "type": "number", "unit": "kg" },
+        { "name": "done", "label": "Done", "type": "boolean" },
+        { "name": "rpe", "label": "RPE", "type": "number" },
+        { "name": "rest_sec", "label": "Rest", "type": "count", "unit": "s" },
+        { "name": "muscle", "label": "Muscle", "type": "choice", "choices": [
+          "Upper chest", "Middle chest", "Lower chest",
+          "Front delts", "Side delts", "Rear delts",
+          "Biceps", "Triceps", "Forearms",
+          "Lats", "Traps", "Rhomboids", "Lower back",
+          "Abs", "Obliques",
+          "Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors"
+        ], "required": true },
+        { "name": "involvement", "label": "Involvement", "type": "choice", "choices": ["direct", "indirect"] },
+        { "name": "side", "label": "Side", "type": "choice", "choices": ["both", "left", "right"] },
+        { "name": "notes", "label": "Notes", "type": "text" }
+      ]
+    },
+    {
+      "name": "Daily routine",
+      "description": "The same steps, in order, checked off each day. Leave Done blank until that step is finished.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "step", "label": "Step", "type": "count", "required": true },
+        { "name": "activity", "label": "Activity", "type": "text", "required": true },
+        { "name": "done", "label": "Done", "type": "boolean" }
+      ]
+    },
+    {
+      "name": "Insurance",
+      "description": "One policy. Leave a column blank when you do not have that figure.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "provider", "label": "Provider", "type": "text", "required": true },
+        { "name": "policy", "label": "Policy", "type": "text", "required": true },
+        { "name": "cover", "label": "Cover", "type": "number" },
+        { "name": "premium", "label": "Premium", "type": "number" },
+        { "name": "renewal", "label": "Renewal", "type": "date" },
+        { "name": "status", "label": "Status", "type": "choice", "choices": ["Active", "Lapsed"] },
+        { "name": "note", "label": "Note", "type": "text" }
+      ]
+    },
+    {
+      "name": "Cards",
+      "description": "One card. Store the last four digits only, never the full number.",
+      "timeField": "on_date",
+      "fields": [
+        { "name": "on_date", "label": "Date", "type": "date", "required": true },
+        { "name": "name", "label": "Name", "type": "text", "required": true },
+        { "name": "kind", "label": "Kind", "type": "choice", "choices": ["Credit", "Debit"] },
+        { "name": "last_four", "label": "Last four", "type": "text" },
+        { "name": "limit", "label": "Limit", "type": "number" },
+        { "name": "bill_day", "label": "Bill day", "type": "count" },
+        { "name": "due_day", "label": "Due day", "type": "count" },
+        { "name": "expiry", "label": "Expiry", "type": "month" },
+        { "name": "annual_fee", "label": "Annual fee", "type": "number" },
+        { "name": "status", "label": "Status", "type": "choice", "choices": ["Active", "Closed"] }
+      ]
+    }
+  ]
+}

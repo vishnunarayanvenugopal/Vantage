@@ -1,0 +1,22 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {inputsFingerprint} from '../../phase02-inputs.mjs';
+import {capture,hash,snapshot,type Snapshot} from './snapshot.js';
+import {analyze} from './plan.js';
+const dir='evidence/phase-0.3';
+const summary=JSON.parse(readFileSync(`${dir}/summary.json`,'utf8')) as {gate:string;inputSourceDigest:string;knownAffectedSuiteRecall:{selected:number;total:number};missedSeededFailedAssertions:number;scenarios:number;results:{name:string}[]};
+const local=JSON.parse(readFileSync(`${dir}/local-checks.json`,'utf8')) as {inputDigest:string;commands:{command:string;exitCode:number;log:string}[]};
+assert.equal(local.inputDigest,inputsFingerprint(),'code changed after local checks');
+assert(local.commands.every(c=>c.exitCode===0),'local checks failed');assert.equal(summary.gate,'PASS');assert.equal(summary.knownAffectedSuiteRecall.selected,summary.knownAffectedSuiteRecall.total);assert.equal(summary.missedSeededFailedAssertions,0);
+const source=capture(process.cwd());assert.equal(source.id,summary.inputSourceDigest,'code/docs changed since comparison; rerun demo:impact');
+for(const item of summary.results){const comparison=JSON.parse(readFileSync(`${dir}/${item.name}.comparison.json`,'utf8'));assert(comparison.outcomeCorrect);assert.deepEqual(comparison.targeted.failedAssertions,comparison.full.failedAssertions);}
+const protectedRegression=JSON.parse(readFileSync(`${dir}/protected-regression/summary.json`,'utf8'));assert.equal(protectedRegression.gate,'PASS');assert.equal(protectedRegression.scenarios,21);
+const signatureCheck=spawnSync(process.execPath,['--import','tsx','tooling/verify-phase02-evidence.ts',`${dir}/protected-regression`],{encoding:'utf8',timeout:30000});writeFileSync(`${dir}/protected-signatures.log`,`${signatureCheck.stdout}${signatureCheck.stderr}`);assert.equal(signatureCheck.status,0,'protected regression signatures invalid');
+const base=JSON.parse(readFileSync(`${dir}/base-snapshot.json`,'utf8')) as Snapshot,head=JSON.parse(readFileSync(`${dir}/head-snapshot.json`,'utf8')) as Snapshot;
+assert.equal(snapshot(base.files,base.origin,base.unknowns).id,base.id);assert.equal(snapshot(head.files,head.origin,head.unknowns).id,head.id);
+const recomputed=analyze(base,head),stored=JSON.parse(readFileSync(`${dir}/impact-report.json`,'utf8'));
+assert.equal(recomputed.analyzerDigest,stored.analyzerDigest,'trusted analyzer drift');assert.equal(recomputed.graphDigest,stored.graphDigest);assert.deepEqual(recomputed.selectedTests,stored.selectedTests);
+const receipt={generatedAt:new Date().toISOString(),gate:'PASS',sourceDigest:source.id,sourceFiles:Object.keys(source.files).length,comparisonScenarios:summary.scenarios,knownAffectedSuiteRecall:summary.knownAffectedSuiteRecall,missedSeededFailedAssertions:0,protectedContainerScenarios:protectedRegression.scenarios,protectedEvidenceChecks:protectedRegression.evidenceForgeryChallenges.length,commands:local.commands,sourceCommit:null,trust:'local signed-cache/trusted test-container experiment; not external CI or release authority'};
+writeFileSync(`${dir}/source-inventory.json`,JSON.stringify({sourceDigest:source.id,files:Object.entries(source.files).map(([path,content])=>({path,digest:hash(content)}))},null,2));
+writeFileSync(`${dir}/commands.json`,JSON.stringify(receipt,null,2));console.log(JSON.stringify(receipt,null,2));

@@ -1,0 +1,8 @@
+{$VANTAGE_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:4180 {
+    flush_interval -1
+    header_up X-Forwarded-Proto {scheme}
+    header_up X-Forwarded-Host {host}
+  }
+}

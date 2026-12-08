@@ -1,0 +1,265 @@
+{
+  "schemaVersion": 1,
+  "title": "Goals and ambitions",
+  "queries": [
+    {
+      "id": "next-actions",
+      "source": "tables.query@1",
+      "params": {
+        "name": "Actions",
+        "request": "{\"table\":\"Actions\",\"where\":[{\"field\":\"status\",\"comparison\":\"not-equals\",\"value\":\"Done\"}],\"orderBy\":{\"field\":\"due_date\",\"direction\":\"asc\"},\"limit\":12}"
+      }
+    },
+    {
+      "id": "active-ambitions",
+      "source": "tables.query@1",
+      "params": {
+        "name": "Goals and projects",
+        "request": "{\"table\":\"Goals and projects\",\"where\":[{\"field\":\"status\",\"comparison\":\"equals\",\"value\":\"Active\"},{\"field\":\"kind\",\"comparison\":\"equals\",\"value\":\"Goal\"}],\"orderBy\":{\"field\":\"target_date\",\"direction\":\"asc\"},\"limit\":6}"
+      }
+    },
+    {
+      "id": "momentum-28d",
+      "source": "health.tracker.series@1",
+      "params": {
+        "name": "Actions",
+        "days": 28,
+        "field": "minutes",
+        "filter": {
+          "field": "status",
+          "equals": "Done"
+        },
+        "shape": [
+          "by-day"
+        ]
+      }
+    },
+    {
+      "id": "shipped-count",
+      "source": "tables.query@1",
+      "params": {
+        "name": "Milestones",
+        "request": "{\"table\":\"Milestones\",\"where\":[{\"field\":\"kind\",\"comparison\":\"equals\",\"value\":\"Evidence\"}],\"measures\":[{\"name\":\"count\"}]}"
+      }
+    },
+    {
+      "id": "shipped-wins",
+      "source": "tables.query@1",
+      "params": {
+        "name": "Milestones",
+        "request": "{\"table\":\"Milestones\",\"where\":[{\"field\":\"kind\",\"comparison\":\"equals\",\"value\":\"Evidence\"}],\"orderBy\":{\"field\":\"on_date\",\"direction\":\"desc\"},\"limit\":8}"
+      }
+    },
+    {
+      "id": "dreams-horizon",
+      "source": "tables.query@1",
+      "params": {
+        "name": "Dreams",
+        "request": "{\"table\":\"Dreams\",\"limit\":8}"
+      }
+    },
+    {
+      "id": "milestone-board",
+      "source": "tables.query@1",
+      "params": {
+        "name": "Milestones",
+        "request": "{\"table\":\"Milestones\",\"orderBy\":{\"field\":\"on_date\",\"direction\":\"asc\"},\"limit\":40}"
+      }
+    }
+  ],
+  "components": [
+    {
+      "id": "heading",
+      "lego": "ui.heading@1",
+      "text": "Goals and ambitions",
+      "placement": {
+        "row": 1,
+        "column": 1,
+        "span": 12,
+        "mobileSpan": 12,
+        "size": "full"
+      }
+    },
+    {
+      "id": "focus-now",
+      "lego": "ui.focus-now@1",
+      "title": "Right now",
+      "query": "next-actions",
+      "labelField": "name",
+      "groupField": "parent",
+      "durationField": "minutes",
+      "statusField": "status",
+      "options": {
+        "subtitle": "Give this two calm minutes. Stop or keep going when the timer ends.",
+        "emptyText": "Nothing waiting right now. Enjoy the clear space.",
+        "starterSeconds": 120
+      },
+      "placement": {
+        "row": 2,
+        "column": 1,
+        "span": 12,
+        "mobileSpan": 12,
+        "size": "full"
+      }
+    },
+    {
+      "id": "active-ambitions",
+      "lego": "ui.table@1",
+      "title": "Active ambitions",
+      "query": "active-ambitions",
+      "columns": [
+        {
+          "field": "name",
+          "label": "Ambition",
+          "format": "text"
+        },
+        {
+          "field": "success",
+          "label": "What good looks like",
+          "format": "text"
+        },
+        {
+          "field": "target_date",
+          "label": "Target",
+          "format": "date"
+        }
+      ],
+      "options": {
+        "density": "compact"
+      },
+      "placement": {
+        "row": 3,
+        "column": 1,
+        "span": 8,
+        "mobileSpan": 12,
+        "size": "two-thirds"
+      }
+    },
+    {
+      "id": "shipped-kpi",
+      "lego": "ui.count@1",
+      "title": "Shipped proof",
+      "query": "shipped-count",
+      "valueField": "count",
+      "aggregation": "sum",
+      "unit": "shipped",
+      "placement": {
+        "row": 3,
+        "column": 9,
+        "span": 4,
+        "mobileSpan": 12,
+        "size": "third"
+      }
+    },
+    {
+      "id": "calm-rhythm",
+      "lego": "ui.calendar@1",
+      "title": "Show-up rhythm (28 days)",
+      "query": "momentum-28d",
+      "xField": "localDate",
+      "yField": "minutes",
+      "unit": "min",
+      "options": {
+        "emptyText": "Finished focus minutes softly light up days here — zero punishing streaks."
+      },
+      "placement": {
+        "row": 4,
+        "column": 1,
+        "span": 6,
+        "mobileSpan": 12,
+        "size": "half"
+      }
+    },
+    {
+      "id": "shipped-wins",
+      "lego": "ui.table@1",
+      "title": "Shipped wins",
+      "query": "shipped-wins",
+      "columns": [
+        {
+          "field": "name",
+          "label": "Proof",
+          "format": "text"
+        },
+        {
+          "field": "parent",
+          "label": "Ambition",
+          "format": "pill"
+        },
+        {
+          "field": "on_date",
+          "label": "Date",
+          "format": "date"
+        },
+        {
+          "field": "notes",
+          "label": "Link / note",
+          "format": "text"
+        }
+      ],
+      "options": {
+        "density": "compact"
+      },
+      "placement": {
+        "row": 4,
+        "column": 7,
+        "span": 6,
+        "mobileSpan": 12,
+        "size": "half"
+      }
+    },
+    {
+      "id": "dreams-summary",
+      "lego": "ui.table@1",
+      "title": "Connected dreams",
+      "query": "dreams-horizon",
+      "columns": [
+        {
+          "field": "name",
+          "label": "Dream",
+          "format": "text"
+        },
+        {
+          "field": "description",
+          "label": "Vision",
+          "format": "text"
+        },
+        {
+          "field": "status",
+          "label": "Status",
+          "format": "pill"
+        }
+      ],
+      "options": {
+        "density": "compact"
+      },
+      "placement": {
+        "row": 5,
+        "column": 1,
+        "span": 12,
+        "mobileSpan": 12,
+        "size": "full"
+      }
+    },
+    {
+      "id": "execution-matrix",
+      "lego": "ui.matrix@1",
+      "title": "Milestone map",
+      "query": "milestone-board",
+      "rowField": "parent",
+      "columnField": "kind",
+      "labelField": "name",
+      "options": {
+        "axisOrder": "; Learning, Validation, Achievement, Evidence",
+        "emptyText": "Milestones appear here grouped by ambition and stage."
+      },
+      "placement": {
+        "row": 6,
+        "column": 1,
+        "span": 12,
+        "mobileSpan": 12,
+        "size": "full"
+      }
+    }
+  ]
+}

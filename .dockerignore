@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+dist
+output
+.playwright-cli
+.phase-*
+.pnpm-store
+.env*
+docs
+evidence
+handoffs
+life-os-codex-handoff
+README.md
+AGENTS.md
+*.pem
+*.key

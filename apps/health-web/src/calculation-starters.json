@@ -1,0 +1,400 @@
+{
+  "groups": [
+    {
+      "id": "protein-target",
+      "title": "Protein target",
+      "unit": "g/day",
+      "explain": "A range of 1.6 to 2.2 g of protein per kg of body weight. This is an estimate.",
+      "worked": "weight × 1.6 to weight × 2.2. This is an estimate."
+    },
+    {
+      "id": "water-target",
+      "title": "Water target",
+      "unit": "ml/day",
+      "explain": "A range of 30 to 35 ml of water per kg of body weight. This is an estimate.",
+      "worked": "weight × 30 to weight × 35. This is an estimate."
+    },
+    {
+      "id": "energy-from-macros",
+      "title": "Energy from macros",
+      "unit": "kcal",
+      "explain": "Protein and carbohydrate at 4 kcal/g and fat at 9 kcal/g, then the gap versus a stated total. This is an estimate.",
+      "worked": "(protein×4) + (carbs×4) + (fat×9), then minus the stated total. This is an estimate."
+    },
+    {
+      "id": "remaining-budget",
+      "title": "Remaining budget",
+      "unit": "value",
+      "explain": "Limit minus the total so far, and that remainder spread over the days left. This is an estimate.",
+      "worked": "(limit − total so far) / days left. This is an estimate."
+    }
+  ],
+  "entries": [
+    {
+      "id": "bmi",
+      "title": "Body mass index",
+      "unit": "kg/m2",
+      "expression": "round(weightKg / ((heightCm / 100) * (heightCm / 100)), 1)",
+      "inputs": [
+        { "name": "weightKg", "unit": "kg", "from": "number", "range": { "min": 20, "max": 400, "unit": "kg" } },
+        { "name": "heightCm", "unit": "cm", "from": "profile", "profile": "heightCm", "range": { "min": 50, "max": 250, "unit": "cm" } }
+      ],
+      "explain": "Weight divided by height in metres squared. This is an estimate, not a health diagnosis.",
+      "worked": "weight / (height in metres)^2. This is an estimate."
+    },
+    {
+      "id": "bmr-mifflin",
+      "title": "Resting energy (Mifflin-St Jeor)",
+      "unit": "kcal/day",
+      "expression": "round(10 * weightKg + 6.25 * heightCm - 5 * ageYears + gender)",
+      "inputs": [
+        { "name": "weightKg", "unit": "kg", "from": "number", "range": { "min": 20, "max": 400, "unit": "kg" } },
+        { "name": "heightCm", "unit": "cm", "from": "profile", "profile": "heightCm", "range": { "min": 50, "max": 250, "unit": "cm" } },
+        { "name": "ageYears", "unit": "years", "from": "profile", "profile": "age", "range": { "min": 5, "max": 120, "unit": "years" } },
+        { "name": "gender", "unit": "male or female", "from": "profile", "profile": "gender", "options": { "male": 5, "female": -161 }, "optionsHint": "male or female for this formula" }
+      ],
+      "explain": "Mifflin-St Jeor resting energy for male or female as stored on the profile. This is an estimate.",
+      "worked": "10×weight + 6.25×height − 5×age, then + 5 for male or − 161 for female. This is an estimate.",
+      "source": "https://pubmed.ncbi.nlm.nih.gov/2305711/"
+    },
+    {
+      "id": "daily-energy-need",
+      "title": "Daily energy need",
+      "unit": "kcal/day",
+      "expression": "round(bmrKcal * activity)",
+      "inputs": [
+        { "name": "bmrKcal", "unit": "kcal", "from": "number" },
+        {
+          "name": "activity", "unit": "factor", "from": "number", "profile": "activity",
+          "options": { "sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725, "very": 1.9 },
+          "orNumber": true,
+          "range": { "min": 1.1, "max": 2.5 }
+        }
+      ],
+      "explain": "Resting energy times an activity factor (about 1.2 to 1.9). This is an estimate.",
+      "worked": "resting energy × activity factor. This is an estimate."
+    },
+    {
+      "id": "activity-from-active-kcal",
+      "title": "Activity factor from active kcal",
+      "unit": "factor",
+      "expression": "round(max(1.35, min(1.725, 1.35 + max(0, min(activeKcal, 700) - 300) / 400 * 0.2 + max(0, min(activeKcal, 10000) - 700) / 300 * 0.175)), 3)",
+      "inputs": [
+        {
+          "name": "activeKcal",
+          "unit": "kcal",
+          "from": "number",
+          "range": { "min": 0, "max": 5000, "unit": "kcal" }
+        }
+      ],
+      "explain": "Turns logged workout or active calories into a day factor: about 300 kcal → 1.35, 700 → 1.55, 1000 or more → 1.725 (capped).",
+      "worked": "Piecewise ramp from 1.35 at 300 kcal active, 1.55 at 700, 1.725 from 1000 upward."
+    },
+    {
+      "id": "energy-target",
+      "title": "Energy target",
+      "unit": "kcal/day",
+      "expression": "max(round(needKcal + (goalRateKgPerWeek * kcalPerKg) / 7), floorKcal)",
+      "inputs": [
+        { "name": "needKcal", "unit": "kcal", "from": "number" },
+        { "name": "goalRateKgPerWeek", "unit": "kg/week", "from": "number", "range": { "min": -1.5, "max": 1.5, "unit": "kg/week" } },
+        { "name": "kcalPerKg", "unit": "kcal/kg", "constant": 7700 },
+        { "name": "floorKcal", "unit": "kcal/day", "constant": 1200 }
+      ],
+      "checks": [
+        {
+          "mustBe": "notNegative",
+          "of": "needKcal + (goalRateKgPerWeek * kcalPerKg) / 7 - floorKcal",
+          "then": "note",
+          "warning": "Energy target was kept at 1200 kcal per day. This is an estimate.",
+          "worked": "need + (weekly kg × 7700 / 7), kept at 1200 kcal because the result was lower. This is an estimate."
+        }
+      ],
+      "explain": "Shifts daily energy by 7700 kcal per kg of weekly change, and never goes below 1200 kcal. This is an estimate.",
+      "worked": "need + (weekly kg × 7700 / 7). This is an estimate."
+    },
+    {
+      "id": "protein-target-low",
+      "group": "protein-target",
+      "part": "low",
+      "title": "Protein target, low end",
+      "unit": "g/day",
+      "expression": "round(weightKg * lowPerKg, 1)",
+      "inputs": [
+        { "name": "weightKg", "unit": "kg", "from": "number", "range": { "min": 20, "max": 400, "unit": "kg" } },
+        { "name": "lowPerKg", "unit": "g/kg", "constant": 1.6 }
+      ],
+      "explain": "1.6 g of protein per kg of body weight. This is an estimate.",
+      "worked": "weight × 1.6. This is an estimate."
+    },
+    {
+      "id": "protein-target-high",
+      "group": "protein-target",
+      "part": "high",
+      "title": "Protein target, high end",
+      "unit": "g/day",
+      "expression": "round(weightKg * highPerKg, 1)",
+      "inputs": [
+        { "name": "weightKg", "unit": "kg", "from": "number", "range": { "min": 20, "max": 400, "unit": "kg" } },
+        { "name": "highPerKg", "unit": "g/kg", "constant": 2.2 }
+      ],
+      "explain": "2.2 g of protein per kg of body weight. This is an estimate.",
+      "worked": "weight × 2.2. This is an estimate."
+    },
+    {
+      "id": "water-target-low",
+      "group": "water-target",
+      "part": "low",
+      "title": "Water target, low end",
+      "unit": "ml/day",
+      "expression": "round(weightKg * lowPerKg, 1)",
+      "inputs": [
+        { "name": "weightKg", "unit": "kg", "from": "number", "range": { "min": 20, "max": 400, "unit": "kg" } },
+        { "name": "lowPerKg", "unit": "ml/kg", "constant": 30 }
+      ],
+      "explain": "30 ml of water per kg of body weight. This is an estimate.",
+      "worked": "weight × 30. This is an estimate."
+    },
+    {
+      "id": "water-target-high",
+      "group": "water-target",
+      "part": "high",
+      "title": "Water target, high end",
+      "unit": "ml/day",
+      "expression": "round(weightKg * highPerKg, 1)",
+      "inputs": [
+        { "name": "weightKg", "unit": "kg", "from": "number", "range": { "min": 20, "max": 400, "unit": "kg" } },
+        { "name": "highPerKg", "unit": "ml/kg", "constant": 35 }
+      ],
+      "explain": "35 ml of water per kg of body weight. This is an estimate.",
+      "worked": "weight × 35. This is an estimate."
+    },
+    {
+      "id": "energy-from-macros-kcal",
+      "group": "energy-from-macros",
+      "part": "kcal",
+      "title": "Energy from macros",
+      "unit": "kcal",
+      "expression": "round((proteinG * proteinKcalPerG) + (carbsG * carbsKcalPerG) + (fatG * fatKcalPerG))",
+      "inputs": [
+        { "name": "proteinG", "unit": "g", "from": "number" },
+        { "name": "carbsG", "unit": "g", "from": "number" },
+        { "name": "fatG", "unit": "g", "from": "number" },
+        { "name": "proteinKcalPerG", "unit": "kcal/g", "constant": 4 },
+        { "name": "carbsKcalPerG", "unit": "kcal/g", "constant": 4 },
+        { "name": "fatKcalPerG", "unit": "kcal/g", "constant": 9 }
+      ],
+      "explain": "Protein and carbohydrate at 4 kcal/g and fat at 9 kcal/g. This is an estimate.",
+      "worked": "(protein×4) + (carbs×4) + (fat×9). This is an estimate."
+    },
+    {
+      "id": "energy-from-macros-difference",
+      "group": "energy-from-macros",
+      "part": "difference",
+      "title": "Energy from macros against a stated total",
+      "unit": "kcal",
+      "expression": "round((proteinG * proteinKcalPerG) + (carbsG * carbsKcalPerG) + (fatG * fatKcalPerG)) - statedKcal",
+      "inputs": [
+        { "name": "proteinG", "unit": "g", "from": "number" },
+        { "name": "carbsG", "unit": "g", "from": "number" },
+        { "name": "fatG", "unit": "g", "from": "number" },
+        { "name": "statedKcal", "unit": "kcal", "from": "number" },
+        { "name": "proteinKcalPerG", "unit": "kcal/g", "constant": 4 },
+        { "name": "carbsKcalPerG", "unit": "kcal/g", "constant": 4 },
+        { "name": "fatKcalPerG", "unit": "kcal/g", "constant": 9 }
+      ],
+      "explain": "Energy from protein, carbohydrate and fat, minus a stated total. This is an estimate.",
+      "worked": "(protein×4) + (carbs×4) + (fat×9), then minus the stated total. This is an estimate."
+    },
+    {
+      "id": "trend-average",
+      "title": "Moving average",
+      "unit": "value",
+      "expression": "round(series, 1)",
+      "inputs": [
+        { "name": "series", "unit": "points", "from": "table", "aggregate": "average", "last": "window" },
+        { "name": "window", "unit": "points", "from": "number" }
+      ],
+      "checks": [
+        { "mustBe": "whole", "of": "window", "warning": "window must be a whole number of at least 1. This is an estimate." },
+        { "mustBe": "positive", "of": "window", "warning": "window must be a whole number of at least 1. This is an estimate." }
+      ],
+      "explain": "Average of the latest window of points. This is an estimate of the recent level.",
+      "worked": "average of the latest {window} points. This is an estimate."
+    },
+    {
+      "id": "weekly-rate",
+      "title": "Weekly rate of change",
+      "unit": "per week",
+      "expression": "round(series, 1)",
+      "inputs": [
+        {
+          "name": "series", "unit": "dated points", "from": "table", "aggregate": "changePerWeek", "atLeast": 2,
+          "otherwise": "The series dates do not span a week. This is an estimate."
+        }
+      ],
+      "explain": "Change from the first point to the last, spread across the weeks between them. This is an estimate.",
+      "worked": "(last − first) / weeks between them. This is an estimate."
+    },
+    {
+      "id": "eta-to-goal",
+      "title": "Date to reach a goal",
+      "unit": "days",
+      "resultAs": { "daysAfter": "asOf", "unit": "date" },
+      "expression": "round((goal - latest) / weeklyRate * 7)",
+      "inputs": [
+        { "name": "latest", "unit": "value", "from": "number" },
+        { "name": "goal", "unit": "value", "from": "number" },
+        { "name": "weeklyRate", "unit": "per week", "from": "number" },
+        { "name": "asOf", "unit": "date", "from": "table", "kind": "date" }
+      ],
+      "checks": [
+        { "mustBe": "notZero", "of": "goal - latest", "result": 0, "worked": "The latest value is already the goal. This is an estimate." },
+        { "mustBe": "notZero", "of": "weeklyRate", "result": "not moving toward it", "worked": "The weekly rate is not moving toward the goal. This is an estimate." },
+        { "mustBe": "positive", "of": "(goal - latest) / weeklyRate", "result": "not moving toward it", "worked": "The weekly rate is not moving toward the goal. This is an estimate." }
+      ],
+      "explain": "Projects a date from the weekly rate, or says the series is not moving toward the goal. This is an estimate.",
+      "worked": "as-of date plus weeks until the goal at the weekly rate. This is an estimate."
+    },
+    {
+      "id": "projected-month-end",
+      "title": "Projected month-end total",
+      "unit": "value",
+      "expression": "round(totalSoFar / dayOfMonth * daysInMonth, 1)",
+      "inputs": [
+        { "name": "totalSoFar", "unit": "value", "from": "number" },
+        { "name": "dayOfMonth", "unit": "day", "from": "number" },
+        { "name": "daysInMonth", "unit": "days", "from": "number" }
+      ],
+      "checks": [
+        { "mustBe": "whole", "of": "dayOfMonth", "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate." },
+        { "mustBe": "whole", "of": "daysInMonth", "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate." },
+        {
+          "mustBe": "notNegative",
+          "of": "min(dayOfMonth - 1, 31 - dayOfMonth, daysInMonth - 28, 31 - daysInMonth, daysInMonth - dayOfMonth)",
+          "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate."
+        }
+      ],
+      "explain": "Scales the total so far by how much of the month has passed. This is an estimate.",
+      "worked": "total so far / day of month × days in month. This is an estimate."
+    },
+    {
+      "id": "remaining-budget-remaining",
+      "group": "remaining-budget",
+      "part": "remaining",
+      "title": "Remaining of a limit",
+      "unit": "value",
+      "expression": "round(limit - totalSoFar, 1)",
+      "inputs": [
+        { "name": "limit", "unit": "value", "from": "number" },
+        { "name": "totalSoFar", "unit": "value", "from": "number" }
+      ],
+      "explain": "Limit minus the total so far. This is an estimate.",
+      "worked": "limit − total so far. This is an estimate."
+    },
+    {
+      "id": "remaining-budget-per-day",
+      "group": "remaining-budget",
+      "part": "perDay",
+      "title": "Remaining of a limit per day left",
+      "unit": "value",
+      "expression": "round(round(limit - totalSoFar, 1) / daysLeft, 1)",
+      "inputs": [
+        { "name": "limit", "unit": "value", "from": "number" },
+        { "name": "totalSoFar", "unit": "value", "from": "number" },
+        { "name": "daysLeft", "unit": "days", "from": "number" }
+      ],
+      "checks": [
+        { "mustBe": "whole", "of": "daysLeft", "warning": "daysLeft must be a whole number of 0 or more. This is an estimate." },
+        { "mustBe": "notNegative", "of": "daysLeft", "warning": "daysLeft must be a whole number of 0 or more. This is an estimate." },
+        {
+          "mustBe": "positive", "of": "daysLeft", "result": null,
+          "warning": "No days left, so there is no per-day allowance. This is an estimate.",
+          "worked": "limit − total so far. No days left, so there is no per-day allowance. This is an estimate."
+        }
+      ],
+      "explain": "Limit minus the total so far, spread over the days left. This is an estimate.",
+      "worked": "(limit − total so far) / days left. This is an estimate."
+    },
+    {
+      "id": "share-of-total",
+      "title": "Share of a total",
+      "unit": "share",
+      "expression": "round(total / sum * 100, 1)",
+      "inputs": [
+        { "name": "groups", "unit": "group totals", "from": "table", "kind": "groups", "each": "total", "sum": "sum" }
+      ],
+      "checks": [
+        { "mustBe": "notZero", "of": "sum", "warning": "The group totals sum to 0, so shares were not calculated. This is an estimate." }
+      ],
+      "explain": "Each group as a share of the sum, and the largest group. This is an estimate of contribution.",
+      "worked": "each total / sum of totals. Top contributor is {top}. This is an estimate."
+    },
+    {
+      "id": "completion-rate",
+      "title": "Completion rate",
+      "unit": "percent",
+      "expression": "round(done / expected * 100, 1)",
+      "inputs": [
+        { "name": "done", "unit": "count", "from": "number" },
+        { "name": "expected", "unit": "count", "from": "number" }
+      ],
+      "checks": [
+        { "mustBe": "positive", "of": "expected", "warning": "expected must be greater than 0. This is an estimate." }
+      ],
+      "explain": "Done count divided by the expected count, as a percent. This is an estimate.",
+      "worked": "done / expected × 100. This is an estimate."
+    },
+    {
+      "id": "streak",
+      "title": "Streak of days",
+      "unit": "days",
+      "expression": "series",
+      "inputs": [
+        { "name": "series", "unit": "days", "from": "table", "aggregate": "dayRun" }
+      ],
+      "explain": "How many dated points in a row end at the latest day. A missing day breaks it. This is an estimate.",
+      "worked": "count of consecutive days ending on {latestDay}. This is an estimate."
+    },
+    {
+      "id": "pace-to-finish",
+      "title": "Days to finish",
+      "unit": "days",
+      "expression": "round(remaining / ratePerDay, 1)",
+      "inputs": [
+        { "name": "remaining", "unit": "value", "from": "number" },
+        { "name": "ratePerDay", "unit": "per day", "from": "number" }
+      ],
+      "checks": [
+        { "mustBe": "positive", "of": "ratePerDay", "result": "not moving toward it", "worked": "The rate is not reducing the remaining amount. This is an estimate." },
+        { "mustBe": "notNegative", "of": "remaining", "result": "not moving toward it", "worked": "The rate is not reducing the remaining amount. This is an estimate." }
+      ],
+      "explain": "Remaining amount divided by the daily rate. This is an estimate.",
+      "worked": "remaining / rate per day. This is an estimate."
+    },
+    {
+      "id": "energy-deficit",
+      "title": "Energy deficit",
+      "unit": "kcal/day",
+      "expression": "round(targetKcal - eatenKcal)",
+      "inputs": [
+        { "name": "targetKcal", "unit": "kcal", "from": "number" },
+        { "name": "eatenKcal", "unit": "kcal", "from": "number" }
+      ],
+      "explain": "Target energy minus energy eaten. A positive number is a deficit. This is an estimate.",
+      "worked": "target − eaten. This is an estimate."
+    },
+    {
+      "id": "energy-balance",
+      "title": "Energy balance",
+      "unit": "kcal",
+      "expression": "round(eatenKcal - burnedKcal)",
+      "inputs": [
+        { "name": "eatenKcal", "unit": "kcal", "from": "number" },
+        { "name": "burnedKcal", "unit": "kcal", "from": "number" }
+      ],
+      "explain": "Energy eaten minus energy burned. A negative number is a deficit. This is an estimate.",
+      "worked": "eaten − burned. This is an estimate."
+    }
+  ]
+}

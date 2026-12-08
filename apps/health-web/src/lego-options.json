@@ -1,0 +1,558 @@
+[
+  {
+    "name": "subtitle",
+    "type": "text",
+    "describe": "Second line under the title."
+  },
+  {
+    "name": "icon",
+    "type": "icon",
+    "describe": "Icon shown beside the title or the number."
+  },
+  {
+    "name": "tone",
+    "type": "choice",
+    "describe": "Which theme colour the lego leans on.",
+    "values": [
+      "accent",
+      "good",
+      "warn",
+      "danger",
+      "neutral"
+    ]
+  },
+  {
+    "name": "height",
+    "type": "choice",
+    "describe": "How tall the card is.",
+    "values": [
+      "short",
+      "regular",
+      "tall"
+    ]
+  },
+  {
+    "name": "section",
+    "type": "text",
+    "describe": "Section id that shares one date range across its cards."
+  },
+  {
+    "name": "editHost",
+    "type": "flag",
+    "describe": "Shows the formula edit control for this card."
+  },
+  {
+    "name": "periodHost",
+    "type": "flag",
+    "describe": "Legacy flag. The page range control replaces per-card dates."
+  },
+  {
+    "name": "accent",
+    "type": "choice",
+    "describe": "Restrained colour for a grouped metric.",
+    "values": ["neutral", "protein", "carbs", "fat", "fiber", "active", "rest"]
+  },
+  {
+    "name": "viewPeriod",
+    "type": "choice",
+    "describe": "Whether the summary uses one day, a rolling average, or a custom date range.",
+    "values": [
+      "day",
+      "rolling-7",
+      "rolling-30",
+      "range"
+    ]
+  },
+  {
+    "name": "rangeFrom",
+    "type": "text",
+    "describe": "Start date YYYY-MM-DD when viewPeriod is range."
+  },
+  {
+    "name": "rangeTo",
+    "type": "text",
+    "describe": "End date YYYY-MM-DD when viewPeriod is range."
+  },
+  {
+    "name": "emptyText",
+    "type": "text",
+    "describe": "What to say when there are no rows. Missing is never shown as zero."
+  },
+  {
+    "name": "footnote",
+    "type": "text",
+    "describe": "Small note under the picture."
+  },
+  {
+    "name": "tapAsk",
+    "type": "template",
+    "describe": "Message sent to the chat when a mark is tapped, for example \"Tell me about {x}\"."
+  },
+  {
+    "name": "animate",
+    "type": "choice",
+    "describe": "Draw-in motion. Always off when the device asks for reduced motion.",
+    "values": [
+      "none",
+      "draw"
+    ]
+  },
+  {
+    "name": "textSize",
+    "type": "choice",
+    "describe": "Size of the words.",
+    "values": [
+      "small",
+      "regular",
+      "large",
+      "display"
+    ]
+  },
+  {
+    "name": "align",
+    "type": "choice",
+    "describe": "Where the words sit.",
+    "values": [
+      "start",
+      "center"
+    ]
+  },
+  {
+    "name": "format",
+    "type": "choice",
+    "describe": "How a number is written.",
+    "values": [
+      "number",
+      "integer",
+      "decimal1",
+      "decimal2",
+      "compact",
+      "percent",
+      "currency",
+      "duration"
+    ]
+  },
+  {
+    "name": "aggregation",
+    "type": "choice",
+    "describe": "How many rows become one number.",
+    "values": [
+      "latest",
+      "sum",
+      "average",
+      "min",
+      "max",
+      "count",
+      "median"
+    ]
+  },
+  {
+    "name": "delta",
+    "type": "choice",
+    "describe": "Show the change against the comparison period.",
+    "values": [
+      "none",
+      "absolute",
+      "percent"
+    ]
+  },
+  {
+    "name": "deltaGood",
+    "type": "choice",
+    "describe": "Which direction is coloured as good.",
+    "values": [
+      "up",
+      "down",
+      "none"
+    ]
+  },
+  {
+    "name": "spark",
+    "type": "choice",
+    "describe": "Tiny trend behind or beside a number.",
+    "values": [
+      "none",
+      "line",
+      "bars"
+    ]
+  },
+  {
+    "name": "xAxis",
+    "type": "choice",
+    "describe": "Bottom axis.",
+    "values": [
+      "auto",
+      "labels",
+      "hidden"
+    ]
+  },
+  {
+    "name": "yAxis",
+    "type": "choice",
+    "describe": "Side axis with ticks.",
+    "values": [
+      "auto",
+      "hidden"
+    ]
+  },
+  {
+    "name": "yStart",
+    "type": "choice",
+    "describe": "Start the side axis at zero or just below the lowest value.",
+    "values": [
+      "zero",
+      "data"
+    ]
+  },
+  {
+    "name": "grid",
+    "type": "choice",
+    "describe": "Guide lines.",
+    "values": [
+      "none",
+      "horizontal",
+      "both"
+    ]
+  },
+  {
+    "name": "yMin",
+    "type": "number",
+    "describe": "Fixed lowest value on the side axis."
+  },
+  {
+    "name": "yMax",
+    "type": "number",
+    "describe": "Fixed highest value on the side axis."
+  },
+  {
+    "name": "palette",
+    "type": "choice",
+    "describe": "Which set of colours the marks use.",
+    "values": [
+      "accent",
+      "categorical",
+      "sequential",
+      "diverging",
+      "good-bad"
+    ]
+  },
+  {
+    "name": "legend",
+    "type": "choice",
+    "describe": "Where the key for colours sits.",
+    "values": [
+      "none",
+      "top",
+      "right",
+      "inline"
+    ]
+  },
+  {
+    "name": "seriesLimit",
+    "type": "number",
+    "describe": "Most lines or colour groups drawn. The rest are folded into \"Other\"."
+  },
+  {
+    "name": "stack",
+    "type": "choice",
+    "describe": "Put groups side by side, on top of each other, or as shares of 100%.",
+    "values": [
+      "none",
+      "stacked",
+      "percent"
+    ]
+  },
+  {
+    "name": "curve",
+    "type": "choice",
+    "describe": "Shape of a line between points.",
+    "values": [
+      "straight",
+      "smooth",
+      "step"
+    ]
+  },
+  {
+    "name": "points",
+    "type": "choice",
+    "describe": "Which points get a dot.",
+    "values": [
+      "none",
+      "all",
+      "last",
+      "extremes"
+    ]
+  },
+  {
+    "name": "labels",
+    "type": "choice",
+    "describe": "Which marks get their value written on them.",
+    "values": [
+      "none",
+      "last",
+      "extremes",
+      "all"
+    ]
+  },
+  {
+    "name": "fill",
+    "type": "choice",
+    "describe": "Shading under a line or inside a shape.",
+    "values": [
+      "none",
+      "soft",
+      "solid"
+    ]
+  },
+  {
+    "name": "highlight",
+    "type": "choice",
+    "describe": "One mark drawn in the accent colour, the rest muted.",
+    "values": [
+      "none",
+      "last",
+      "max",
+      "min",
+      "today"
+    ]
+  },
+  {
+    "name": "sort",
+    "type": "choice",
+    "describe": "Order of the marks.",
+    "values": [
+      "none",
+      "value-desc",
+      "value-asc",
+      "label"
+    ]
+  },
+  {
+    "name": "limit",
+    "type": "number",
+    "describe": "Most marks or rows shown."
+  },
+  {
+    "name": "others",
+    "type": "flag",
+    "describe": "Fold everything past the limit into one \"Other\" mark."
+  },
+  {
+    "name": "reference",
+    "type": "choice",
+    "describe": "A dashed line to read the marks against.",
+    "values": [
+      "none",
+      "target",
+      "average",
+      "median",
+      "previous"
+    ]
+  },
+  {
+    "name": "band",
+    "type": "choice",
+    "describe": "A shaded range behind the marks.",
+    "values": [
+      "none",
+      "min-max",
+      "target-range"
+    ]
+  },
+  {
+    "name": "zones",
+    "type": "choice",
+    "describe": "Coloured ranges on a dial or a bar.",
+    "values": [
+      "none",
+      "low-mid-high",
+      "under-over"
+    ]
+  },
+  {
+    "name": "compare",
+    "type": "choice",
+    "describe": "Second set of values to compare with.",
+    "values": [
+      "none",
+      "previous-period",
+      "same-days-last-month"
+    ]
+  },
+  {
+    "name": "missing",
+    "type": "choice",
+    "describe": "How a day with no row is drawn. There is no \"zero\" choice on purpose.",
+    "values": [
+      "gap",
+      "connect",
+      "mark"
+    ]
+  },
+  {
+    "name": "trend",
+    "type": "choice",
+    "describe": "Straight best-fit line through the points.",
+    "values": [
+      "none",
+      "linear"
+    ]
+  },
+  {
+    "name": "scale",
+    "type": "choice",
+    "describe": "How a value turns into a cell colour.",
+    "values": [
+      "sequential",
+      "diverging",
+      "binary",
+      "steps"
+    ]
+  },
+  {
+    "name": "weekStart",
+    "type": "choice",
+    "describe": "First day of the week.",
+    "values": [
+      "monday",
+      "sunday"
+    ]
+  },
+  {
+    "name": "cellLabel",
+    "type": "choice",
+    "describe": "What is written inside a cell.",
+    "values": [
+      "none",
+      "value",
+      "day"
+    ]
+  },
+  {
+    "name": "centre",
+    "type": "choice",
+    "describe": "What is written in the middle.",
+    "values": [
+      "none",
+      "total",
+      "top-share",
+      "value",
+      "percent",
+      "remaining"
+    ]
+  },
+  {
+    "name": "density",
+    "type": "choice",
+    "describe": "Row height.",
+    "values": [
+      "compact",
+      "regular"
+    ]
+  },
+  {
+    "name": "totals",
+    "type": "choice",
+    "describe": "Extra row at the bottom.",
+    "values": [
+      "none",
+      "sum",
+      "average"
+    ]
+  },
+  {
+    "name": "sortable",
+    "type": "flag",
+    "describe": "Tapping a column heading sorts by it."
+  },
+  {
+    "name": "rowLimit",
+    "type": "number",
+    "describe": "Rows shown before paging."
+  },
+  {
+    "name": "paging",
+    "type": "flag",
+    "describe": "Show next and previous for long tables."
+  },
+  {
+    "name": "columns",
+    "type": "choice",
+    "describe": "How many cards sit in a row.",
+    "values": [
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  {
+    "name": "formFields",
+    "type": "choice",
+    "describe": "Ask for the first field of a tracker or all of them.",
+    "values": [
+      "first",
+      "all"
+    ]
+  },
+  {
+    "name": "tooltip",
+    "type": "choice",
+    "describe": "What a hover or tap on a mark shows.",
+    "values": [
+      "none",
+      "value",
+      "row"
+    ]
+  },
+  {
+    "name": "rangeChips",
+    "type": "choice",
+    "describe": "Buttons that change the period without asking the chat.",
+    "values": [
+      "none",
+      "7-14-30",
+      "30-90-365"
+    ]
+  },
+  {
+    "name": "figure",
+    "type": "choice",
+    "describe": "Which body outline the region map uses.",
+    "values": ["male", "female"]
+  },
+  {
+    "name": "picture",
+    "type": "text",
+    "describe": "Address of a picture whose named shapes are coloured from the rows."
+  },
+  {
+    "name": "mapTable",
+    "type": "text",
+    "describe": "Table that links a row label to the shapes it should colour, with a weight on each link."
+  },
+  {
+    "name": "linkField",
+    "type": "text",
+    "describe": "Text field on the linked table. A related row is one whose text equals the selected card."
+  },
+  {
+    "name": "axisOrder",
+    "type": "text",
+    "describe": "Row names, a semicolon, then column names. Commas separate names. Listed names stay when no row uses them."
+  },
+  {
+    "name": "weeklyTarget",
+    "type": "number",
+    "describe": "Weighted hits per seven days that count as enough for a shape."
+  },
+  {
+    "name": "muscleTargets",
+    "type": "record",
+    "describe": "Target hits per seven days for individual named shapes."
+  },
+  {
+    "name": "starterSeconds",
+    "type": "number",
+    "describe": "Countdown seconds for the quick-start button."
+  }
+]

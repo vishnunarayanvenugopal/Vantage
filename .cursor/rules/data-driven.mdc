@@ -1,0 +1,51 @@
+---
+description: Vantage is a generic data visualisation platform. Code knows shapes; stored data knows subjects. Applies to every change.
+alwaysApply: true
+---
+
+# Code knows shapes. Data knows subjects.
+
+Full document: `governance/data-driven-design.md`. Read it before changing anything under `apps/health-web`.
+
+Vantage lets a person create any table, change it, set goals, link tables, and get charts built from their own data. Food, weight and money are examples a person may record. The code must not know them.
+
+## Never
+
+- Put a table name, field name, subject word, subject unit or formula constant in a condition, list, map, regular expression, default or prompt.
+- Decide what the code does from a list of English words.
+- Guess meaning from a field's name or position. Use its type, its unit and the stored record.
+- Write a formula as a function. A formula is a stored arithmetic expression with named inputs.
+- Let the model work out a number that is shown. The model gives the formula and the configuration. The engine works out the number.
+- Guess or default a missing value. Name it and ask.
+- Store, change, delete or undo anything without the person's yes.
+- Call the web or the model when saving a row or drawing a view.
+- Add a column for a thing the person named. It is a row value.
+- Weaken `tests/no-subject-in-generic-code.test.ts` or add to its exception list.
+
+## Always
+
+- New behaviour for one table becomes a setting for every table: add it to the schema in `table-settings.ts`, have chat propose it, store it after yes.
+- A link between tables is a calculation whose inputs read more than one table. A goal across tables is a goal on such a calculation.
+- A new formula goes in `calculation-starters.json` or is looked up, with its source address.
+- A new drawing is a block in `blocks.json` and `public/legos/`. It takes rows and options only.
+- A new outside source of values is registered in `field-fill.ts`. Only the source's own file may know its subject.
+- One engine for calculations: `calculation-run.ts`. Share it; do not write a second one.
+- Tests use a table that is not about health or money, such as one with `on_date`, `pages`, `shelf`.
+
+## Check before finishing
+
+```
+corepack pnpm exec tsc --noEmit --pretty false --incremental false
+corepack pnpm exec vitest run tests/no-subject-in-generic-code.test.ts
+corepack pnpm verify:conversation
+```
+
+Run database tests one file at a time. Do not run a live-model suite, commit, push or release unless asked.
+
+## Test your change with these questions
+
+- Would it work for a table about reading or car fuel, with other field names?
+- Would it survive the person renaming a field?
+- Could the person have set this through chat?
+
+If not, the knowledge belongs in stored data.

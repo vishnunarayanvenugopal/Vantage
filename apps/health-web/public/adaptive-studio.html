@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Vantage Adaptive Studio</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/adaptive-studio.css">
+  <script type="module" src="/adaptive-studio.js"></script>
+</head>
+<body>
+  <header class="shell"><a href="/adaptive-studio" class="brand"><span>V</span> Vantage <small>Adaptive Studio</small></a><div class="session"><span id="account"></span><button id="logout" class="text-button" hidden>Sign out</button></div></header>
+  <main>
+    <section id="login" class="login-card">
+      <p class="eyebrow">SYNTHETIC DEVELOPMENT LAB</p><h1>Build a useful page from trusted LEGOs.</h1>
+      <p class="intro">Sign in with a demo account. The AI chooses the page structure; trusted capabilities supply every displayed value and action.</p>
+      <form id="login-form"><label>Username<input name="username" value="demo" autocomplete="username" required></label><label>Password<input name="password" value="life-os-demo" type="password" autocomplete="current-password" required></label><button>Enter the studio</button></form>
+    </section>
+    <section id="studio" hidden>
+      <div class="hero"><div><p class="eyebrow">DYNAMIC LEGO PAGE · VALIDATED PREVIEW</p><h1>Ask for the page you need.</h1><p class="intro">The composer selects data, layout, visualization, table and input LEGOs. The protected header remains outside its reach.</p></div><div id="catalog-summary" class="catalog-pill"></div></div>
+      <section class="chat-card" aria-label="Dashboard conversation"><h2>Dashboard chat</h2><div id="chat-log" class="chat-log" aria-live="polite"><p class="chat-message assistant">Tell me what you want to see or change. I’ll show the proposed dashboard before applying it.</p><section id="plan-review" class="plan-review" hidden><h3>Proposed dashboard change</h3><p id="plan-summary"></p><p id="plan-sources"></p><p id="plan-gaps"></p><div class="plan-actions"><button id="confirm-plan" type="button">Confirm and preview</button><button id="revise-plan" type="button" class="secondary">Revise request</button></div></section></div><form id="request-form" class="prompt-card"><label for="request">Your request</label><div class="prompt-row"><input id="request" name="request" maxlength="500" value="Show my weekly weight trend, last month spending by category, a weight table, and forms to log weight and food" required><button id="compose">Review plan</button></div><div class="examples"><button type="button" data-request="Show my weekly weight trend, last month spending by category, a weight table, and forms to log weight and food">Health + finance page</button><button type="button" data-request="Add daily calories and protein to this dashboard">Add nutrition</button><button type="button" data-request="Make the weight chart bigger">Enhance the view</button><button type="button" data-request="Show recurring subscriptions and a Sankey diagram of cash flow">Expose missing LEGOs</button></div></form></section>
+      <div class="status-row"><p id="status" role="status" aria-live="polite">Ready for a request.</p><span id="timing"></span></div>
+      <section id="gap-panel" class="gap-panel" hidden><div><p class="eyebrow">ENHANCEMENT PATH</p><h2>Useful now, with a clear next build</h2></div><div id="gaps"></div></section>
+      <section class="preview-shell" aria-label="Adaptive dashboard preview">
+        <div class="preview-head"><div><p class="eyebrow">DRAFT PREVIEW · NOT RELEASED</p><h2 id="preview-title">Your composed dashboard</h2></div><span id="draft-state" class="draft-state">Unsaved</span></div>
+        <div id="dashboard" class="dashboard-grid"></div>
+        <div class="save-bar"><label>Layout name<input id="layout-name" maxlength="40" value="Adaptive review"></label><div><button id="undo" type="button" class="secondary" disabled>Undo</button><button id="discard" type="button" class="secondary">Discard draft</button><button id="adjust" type="button" class="secondary">Adjust</button><button id="dismiss" type="button" class="secondary">Dismiss</button><button id="save" type="button" disabled>Save as my view</button></div></div>
+      </section>
+      <section id="my-views" class="my-views" aria-label="My views">
+        <h3>My views</h3>
+        <div id="view-list" class="view-list"></div>
+      </section>
+      <section id="build-panel" class="build-panel" aria-label="Missing LEGO build and requester notifications">
+        <div class="build-head"><div><p class="eyebrow">MISSING LEGO BUILD</p><h2>Request a reviewed LEGO</h2></div><button id="refresh-builds" type="button" class="secondary">Refresh</button></div>
+        <form id="build-form" class="build-form">
+          <label for="build-request">What is missing from this page?</label>
+          <div class="prompt-row"><input id="build-request" name="buildRequest" maxlength="500" value="Show my raw daily weigh-ins beside my seven-day weight average" required><button type="submit">Review missing LEGO build</button></div>
+          <p class="build-hint">A durable request is linked to the current page revision. The requester can cancel it before verification completes. Nothing is published or enabled automatically.</p>
+        </form>
+        <section id="build-review" class="plan-review" hidden><h3>Separate build confirmation</h3><p id="build-summary"></p><p id="build-effects">Synthetic verification only. No registration, enablement or publication occurs from this button.</p><div class="plan-actions"><button id="confirm-build" type="button">Confirm missing-LEGO build</button><button id="cancel-build" type="button" class="secondary">Keep current page</button></div></section>
+        <div id="build-list" class="build-list" aria-live="polite"></div>
+        <div id="notification-list" class="notification-list" aria-live="polite"></div>
+      </section>
+      <details class="evidence"><summary>What the system used</summary><div id="evidence"></div></details>
+    </section>
+    <p id="global-error" class="global-error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,2657 @@
+[
+  {
+    "id": "TC-001",
+    "category": "food_logging",
+    "title": "Indian breakfast poha and chai",
+    "turns": [
+      "had 1 bowl kanda poha and 1 cup masala chai for breakfast"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-002",
+    "category": "food_logging",
+    "title": "Chapatis with dal and bhindi sabzi",
+    "turns": [
+      "logged lunch: 3 chapatis, 1 katori toor dal, and 1 katori bhindi sabzi"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-003",
+    "category": "food_logging",
+    "title": "South Indian idli sambar breakfast",
+    "turns": [
+      "ate 3 idlis with 1 bowl sambar and 2 spoons coconut chutney"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-004",
+    "category": "food_logging",
+    "title": "Masala dosa and filter coffee",
+    "turns": [
+      "had 1 masala dosa and 1 cup filter coffee at 9am"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-005",
+    "category": "food_logging",
+    "title": "Upma with roasted peanuts",
+    "turns": [
+      "1 bowl rava upma with 1 spoon peanuts for morning tiffin"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-006",
+    "category": "food_logging",
+    "title": "Paneer bhurji and rotis",
+    "turns": [
+      "dinner was 150g paneer bhurji and 2 whole wheat rotis"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-007",
+    "category": "food_logging",
+    "title": "Chicken biryani with curd raita",
+    "turns": [
+      "had 1 plate chicken biryani and 1 katori cucumber raita"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-008",
+    "category": "food_logging",
+    "title": "Steamed rice and rajma bowl",
+    "turns": [
+      "ate 1 bowl steamed rice with 1 katori rajma curry"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-009",
+    "category": "food_logging",
+    "title": "Curd rice and mango pickle",
+    "turns": [
+      "1 bowl curd rice and 1 spoon mango pickle for lunch"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-010",
+    "category": "food_logging",
+    "title": "Post-workout whey protein scoop",
+    "turns": [
+      "1 scoop whey protein isolate with 250ml water after gym"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-011",
+    "category": "food_logging",
+    "title": "Hinglish lunch roti and dal",
+    "turns": [
+      "aaj lunch mein 2 roti aur 1 katori moong dal khayi"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-012",
+    "category": "food_logging",
+    "title": "Hinglish breakfast poha and chai",
+    "turns": [
+      "subah 1 plate poha aur 1 cup adrak chai liya"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-013",
+    "category": "food_logging",
+    "title": "Hinglish dinner paneer and phulka",
+    "turns": [
+      "raat ko 150g paneer bhurji aur 2 phulka khaya"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-014",
+    "category": "food_logging",
+    "title": "Hinglish evening snack roasted makhana",
+    "turns": [
+      "shaam ko 1 bowl roasted makhana aur 1 spoon ghee liya"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-015",
+    "category": "food_logging",
+    "title": "Hinglish curd and besan chilla",
+    "turns": [
+      "aaj 1 katori dahi aur 2 besan chilla khaya"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-016",
+    "category": "food_logging",
+    "title": "Hinglish boiled eggs snack",
+    "turns": [
+      "3 uble hue ande aur 1 banana khaya workout ke baad"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-017",
+    "category": "food_logging",
+    "title": "Hinglish jeera rice and palak paneer",
+    "turns": [
+      "mera dinner: 1 bowl jeera rice aur 1 katori palak paneer"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-018",
+    "category": "food_logging",
+    "title": "Branded Amul Masti buttermilk",
+    "turns": [
+      "drank 200ml Amul Masti spiced buttermilk after lunch"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-019",
+    "category": "food_logging",
+    "title": "Branded Haldiram aloo bhujia",
+    "turns": [
+      "ate 30g Haldiram aloo bhujia with evening tea"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-020",
+    "category": "food_logging",
+    "title": "Branded Yogabar protein bar",
+    "turns": [
+      "had 1 piece Yogabar 20g chocolate almond protein bar"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-021",
+    "category": "food_logging",
+    "title": "Regional MTR rava idli",
+    "turns": [
+      "log 2 pieces MTR rava idli and 1 katori tomato chutney"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-022",
+    "category": "food_logging",
+    "title": "Regional Andhra gongura pickle",
+    "turns": [
+      "1 spoon gongura pickle with 1 bowl plain white rice"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-023",
+    "category": "food_logging",
+    "title": "Branded Epigamia Greek yogurt",
+    "turns": [
+      "had 1 cup Epigamia Greek yogurt 90g as afternoon snack"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-024",
+    "category": "food_logging",
+    "title": "Multi-item home thali lunch",
+    "turns": [
+      "lunch plate: 2 chapatis, 1 katori chana masala, 1 katori aloo gobhi, 100g rice, and 1 katori curd"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-025",
+    "category": "food_logging",
+    "title": "Multi-item South Indian tiffin plate",
+    "turns": [
+      "breakfast was 2 pesarattu dosas, 1 medu vada, 1 bowl sambar, and 2 spoons ginger chutney"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-026",
+    "category": "food_logging",
+    "title": "Multi-item office tiffin box",
+    "turns": [
+      "office lunch: 3 rotis, 1 katori dal tadka, 150g grilled chicken breast, and 1 bowl cucumber salad"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-027",
+    "category": "food_logging",
+    "title": "Multi-item smoothie and toast breakfast",
+    "turns": [
+      "had 1 scoop whey, 1 banana, 200ml toned milk, 1 spoon peanut butter, and 2 brown bread toast"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-028",
+    "category": "food_logging",
+    "title": "Multi-item evening snacks with family",
+    "turns": [
+      "evening snack: 1 piece samosa, 1 katori sprouts chaat, and 1 cup black coffee"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-029",
+    "category": "food_logging",
+    "title": "Correct chapati quantity after logging",
+    "turns": [
+      "had 2 chapatis and 1 katori dal for lunch",
+      "actually make that 3 chapatis instead of 2",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "tracker.correct",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-030",
+    "category": "food_logging",
+    "title": "Correct rice weight in grams",
+    "turns": [
+      "ate 150g steamed rice with 1 katori sambar",
+      "change today's rice to 200g",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "tracker.correct",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-031",
+    "category": "food_logging",
+    "title": "Correct dal portion from full to half katori",
+    "turns": [
+      "had 1 katori dal makhani",
+      "I only had 0.5 katori of dal makhani, fix that",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "tracker.correct",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-032",
+    "category": "food_logging",
+    "title": "Check remaining protein and calories today",
+    "turns": [
+      "how much protein and calories do I have left today?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read",
+      "calculation.run",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-033",
+    "category": "food_logging",
+    "title": "Check food logged so far today",
+    "turns": [
+      "what did I eat so far today and what is my calorie total?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-034",
+    "category": "food_logging",
+    "title": "Budget check for adding boiled eggs",
+    "turns": [
+      "can I eat 2 boiled eggs tonight and still stay within my daily calorie target?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "calculation.run",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-035",
+    "category": "food_logging",
+    "title": "Check remaining carbs and fiber for the day",
+    "turns": [
+      "how many grams of carbs and fiber have I eaten today vs my targets?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-036",
+    "category": "weight_physique",
+    "title": "Simple numeric daily weigh-in",
+    "turns": [
+      "84.4 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-037",
+    "category": "weight_physique",
+    "title": "Morning weigh-in natural sentence",
+    "turns": [
+      "weighed 83.8 kg this morning before breakfast"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-038",
+    "category": "weight_physique",
+    "title": "Hinglish morning weight log",
+    "turns": [
+      "aaj subah mera weight 83.5 kg tha"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-039",
+    "category": "weight_physique",
+    "title": "Short scale reading without unit",
+    "turns": [
+      "morning weight 84.1"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-040",
+    "category": "weight_physique",
+    "title": "Explicit log weight request",
+    "turns": [
+      "log my weight today as 82.9 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-041",
+    "category": "weight_physique",
+    "title": "Post-run weight log",
+    "turns": [
+      "stepped on the scale after my run, 83.3 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-042",
+    "category": "weight_physique",
+    "title": "Weight in decimal precision",
+    "turns": [
+      "today's scale reading is 82.75 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-043",
+    "category": "weight_physique",
+    "title": "Weight with body fat percentage and visceral fat",
+    "turns": [
+      "weight 83.2 kg, body fat 21.4%, visceral fat 9"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-044",
+    "category": "weight_physique",
+    "title": "Body composition scan metrics",
+    "turns": [
+      "logged smart scale: weight 82.8 kg, body fat 20.8%, muscle mass 41.2%"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-045",
+    "category": "weight_physique",
+    "title": "Visceral fat and lean mass log",
+    "turns": [
+      "today's body comp: visceral fat 8, lean body mass 63.5 kg, weight 82.5 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-046",
+    "category": "weight_physique",
+    "title": "Body fat percentage update only",
+    "turns": [
+      "record body fat percentage 19.9% for today"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-047",
+    "category": "weight_physique",
+    "title": "Yesterday missed weigh-in",
+    "turns": [
+      "forgot to log yesterday's weight, it was 84.6 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-048",
+    "category": "weight_physique",
+    "title": "Backdate weight two days ago",
+    "turns": [
+      "please log 84.9 kg for 2 days ago, I missed entering it"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-049",
+    "category": "weight_physique",
+    "title": "Hinglish missed yesterday weigh-in",
+    "turns": [
+      "kal ka weight 83.9 kg add kar do"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-050",
+    "category": "weight_physique",
+    "title": "Correct today's weight reading",
+    "turns": [
+      "my weight today is 84.3 kg",
+      "sorry, correct today's weight to 83.9 kg",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "tracker.correct",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-051",
+    "category": "weight_physique",
+    "title": "Fix typo in today's body fat",
+    "turns": [
+      "weight 83.4 kg body fat 22.5%",
+      "actually body fat was 21.5% not 22.5%",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "tracker.correct",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-052",
+    "category": "weight_physique",
+    "title": "Update today's weight after second weigh-in",
+    "turns": [
+      "change today's weight entry to 83.1 kg"
+    ],
+    "expectedToolsAny": [
+      "tracker.correct",
+      "table.change",
+      "tracker.read",
+      "table.query"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-053",
+    "category": "weight_physique",
+    "title": "Query 7-day rolling weight average",
+    "turns": [
+      "what is my 7-day average weight?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "data.read",
+      "calculation.run",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-054",
+    "category": "weight_physique",
+    "title": "Query 30-day weight change",
+    "turns": [
+      "how much weight did I lose over the last 30 days?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "data.read",
+      "calculation.run",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-055",
+    "category": "weight_physique",
+    "title": "Show 30-day weight trend",
+    "turns": [
+      "show my 30-day weight trend and 7-day average"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "page.show",
+      "page.insight",
+      "data.read"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-056",
+    "category": "weight_physique",
+    "title": "Compare this week vs last week weight average",
+    "turns": [
+      "compare my average weight this week to last week"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "data.read",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-057",
+    "category": "weight_physique",
+    "title": "Query lowest and highest weight this month",
+    "turns": [
+      "what were my lowest and highest weigh-ins in the last 30 days?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-058",
+    "category": "weight_physique",
+    "title": "Query distance to target weight goal",
+    "turns": [
+      "how far am I from my target weight?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "calculation.run",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-059",
+    "category": "weight_physique",
+    "title": "Query kg remaining for weight goal",
+    "turns": [
+      "how many kg do I still need to lose to reach my weight goal?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "calculation.run",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-060",
+    "category": "weight_physique",
+    "title": "Query body fat goal progress",
+    "turns": [
+      "how is my body fat percentage trending toward my goal?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "workspace.snapshot",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-061",
+    "category": "muscle_training",
+    "title": "Bench press natural effort phrase until burn",
+    "turns": [
+      "bench press 65kg 10 reps trained until burn"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-062",
+    "category": "muscle_training",
+    "title": "Lat pulldown natural effort phrase fully tired",
+    "turns": [
+      "lat pulldown 55kg 12 reps fully tired"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-063",
+    "category": "muscle_training",
+    "title": "Light warmup pushups",
+    "turns": [
+      "light warmup pushups 20 reps"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-064",
+    "category": "muscle_training",
+    "title": "Squats near failure effort phrase",
+    "turns": [
+      "barbell back squats 90kg 8 reps near failure"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-065",
+    "category": "muscle_training",
+    "title": "Overhead press with reps in reserve",
+    "turns": [
+      "overhead barbell press 45kg 8 reps with 2 reps left in the tank"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-066",
+    "category": "muscle_training",
+    "title": "Incline smith press absolute failure",
+    "turns": [
+      "incline smith machine press 60kg 3 sets of 10, last set to absolute failure"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-067",
+    "category": "muscle_training",
+    "title": "Standing calf raises moderate effort",
+    "turns": [
+      "standing calf raises 50kg 3 sets of 15 reps moderate effort"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-068",
+    "category": "muscle_training",
+    "title": "Leg extension until quads burned",
+    "turns": [
+      "leg extension 45kg 14 reps until quads burned"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-069",
+    "category": "muscle_training",
+    "title": "Full Push day workout log",
+    "turns": [
+      "Push day: flat bench press 70kg 3x8, dumbbell shoulder press 20kg 3x10, cable tricep pushdown 25kg 3x12"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-070",
+    "category": "muscle_training",
+    "title": "Full Pull day workout log",
+    "turns": [
+      "Pull day: barbell rows 65kg 4x8, lat pulldown 55kg 3x10, face pulls 20kg 3x15"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-071",
+    "category": "muscle_training",
+    "title": "Full Leg day workout log",
+    "turns": [
+      "Leg day: back squat 95kg 3x6, Romanian deadlift 80kg 3x8, leg press 140kg 3x12"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-072",
+    "category": "muscle_training",
+    "title": "Push day incline press and lateral raises",
+    "turns": [
+      "logged push session: incline dumbbell press 22.5kg 3 sets of 10 and lateral raises 10kg 4 sets of 15"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-073",
+    "category": "muscle_training",
+    "title": "Pull day cable row and hammer curls",
+    "turns": [
+      "Pull workout: seated cable row 50kg 3x12 and dumbbell hammer curls 12.5kg 3x10"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-074",
+    "category": "muscle_training",
+    "title": "Leg day split squats and leg curls",
+    "turns": [
+      "Leg session: Bulgarian split squats 16kg 3x10 and lying hamstring curls 40kg 3x12"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-075",
+    "category": "muscle_training",
+    "title": "Push chest fly and dips",
+    "turns": [
+      "Push day finisher: chest dips bodyweight 3x12 and cable fly 15kg 3x15"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-076",
+    "category": "muscle_training",
+    "title": "Unilateral dumbbell bicep curls left and right",
+    "turns": [
+      "left and right dumbbell bicep curls 12.5kg 12 reps each for 3 sets"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-077",
+    "category": "muscle_training",
+    "title": "Single-arm dumbbell row both sides",
+    "turns": [
+      "single arm dumbbell row 25kg 10 reps left and 10 reps right, 3 sets"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-078",
+    "category": "muscle_training",
+    "title": "Asymmetric unilateral preacher curls",
+    "turns": [
+      "unilateral preacher curl 10kg: left arm 12 reps, right arm 10 reps"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-079",
+    "category": "muscle_training",
+    "title": "Single-arm overhead tricep extension",
+    "turns": [
+      "single-arm overhead tricep extension 10kg 3 sets of 12 each side"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-080",
+    "category": "muscle_training",
+    "title": "Bodyweight pull-ups descending reps",
+    "turns": [
+      "did 3 sets of bodyweight pull-ups: 10, 8, 7 reps"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-081",
+    "category": "muscle_training",
+    "title": "Controlled bodyweight chin-ups",
+    "turns": [
+      "chin-ups bodyweight 3 sets of 8 reps slow eccentric"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-082",
+    "category": "muscle_training",
+    "title": "Weighted pull-ups log",
+    "turns": [
+      "weighted pull-ups with 10kg belt, 3 sets of 6 reps"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-083",
+    "category": "muscle_training",
+    "title": "Bodyweight hanging leg raises",
+    "turns": [
+      "hanging leg raises bodyweight 3 sets of 15 reps for abs"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-084",
+    "category": "muscle_training",
+    "title": "Ask which muscles were left out this week",
+    "turns": [
+      "which muscles did I miss this week?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-085",
+    "category": "muscle_training",
+    "title": "Ask untrained muscle groups last 7 days",
+    "turns": [
+      "what muscle groups haven't been trained in the last 7 days?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-086",
+    "category": "muscle_training",
+    "title": "Check weekly volume on rear delts and calves",
+    "turns": [
+      "did I hit rear delts and calves enough this week?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-087",
+    "category": "muscle_training",
+    "title": "Query bench press max load progression",
+    "turns": [
+      "show my bench press max load progression over the last 30 days"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "page.show",
+      "tracker.read"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-088",
+    "category": "muscle_training",
+    "title": "Query squat load progression",
+    "turns": [
+      "how has my squat top load progressed this month?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-089",
+    "category": "muscle_training",
+    "title": "Query best lat pulldown load",
+    "turns": [
+      "what is my heaviest lat pulldown weight recorded so far?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-090",
+    "category": "muscle_training",
+    "title": "Compare weekly training volume",
+    "turns": [
+      "compare my total training volume this week vs last week"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "workspace.snapshot",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-091",
+    "category": "create_tracker",
+    "title": "Create water intake tracker with confirmation",
+    "turns": [
+      "create a daily water intake tracker in liters with a 3L daily goal",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-092",
+    "category": "create_tracker",
+    "title": "Create hydration tracker in ml or glasses",
+    "turns": [
+      "I want to track how much hydration I drink every day in ml"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "starter.list",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-093",
+    "category": "create_tracker",
+    "title": "Create sleep hours and quality tracker with confirmation",
+    "turns": [
+      "make a sleep tracker for hours slept, sleep quality, and bedtime",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-094",
+    "category": "create_tracker",
+    "title": "Propose sleep recovery tracker",
+    "turns": [
+      "help me start tracking my nightly sleep duration and morning energy"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "starter.list",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-095",
+    "category": "create_tracker",
+    "title": "Create blood pressure tracker with confirmation",
+    "turns": [
+      "create a blood pressure log with systolic, diastolic, and pulse rate",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-096",
+    "category": "create_tracker",
+    "title": "Propose parents blood pressure tracker",
+    "turns": [
+      "set up a tracker for my dad's morning and evening blood pressure readings"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-097",
+    "category": "create_tracker",
+    "title": "Create daily steps tracker with confirmation",
+    "turns": [
+      "build a daily steps tracker with a goal of 10000 steps per day",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-098",
+    "category": "create_tracker",
+    "title": "Propose step count and walking tracker",
+    "turns": [
+      "I need a table to log my daily step count and walking minutes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "starter.list",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-099",
+    "category": "create_tracker",
+    "title": "Create creatine and supplements tracker with confirmation",
+    "turns": [
+      "create a Supplements tracker for creatine, vitamin D, and omega-3 in grams or capsules",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-100",
+    "category": "create_tracker",
+    "title": "Propose daily creatine log",
+    "turns": [
+      "set up a simple tracker to remember my daily 5g creatine and multivitamin"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-101",
+    "category": "create_tracker",
+    "title": "Create daily expenses tracker with confirmation",
+    "turns": [
+      "set up a daily expenses tracker for groceries, commute, dining, and bills",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-102",
+    "category": "create_tracker",
+    "title": "Propose household pocket expense table",
+    "turns": [
+      "create a table to log daily UPI and cash spends in INR"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "starter.list"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-103",
+    "category": "create_tracker",
+    "title": "Create SIP mutual funds tracker with confirmation",
+    "turns": [
+      "make a SIP mutual fund tracker with fund name, monthly SIP amount, units, and current NAV",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-104",
+    "category": "create_tracker",
+    "title": "Propose mutual fund portfolio tracker",
+    "turns": [
+      "I want to track my monthly mutual fund SIP investments and returns"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "starter.list",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-105",
+    "category": "create_tracker",
+    "title": "Create reading pages tracker with confirmation",
+    "turns": [
+      "create a reading log with book title, pages read, and minutes, with a 25 pages daily goal",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-106",
+    "category": "create_tracker",
+    "title": "Propose book reading habit table",
+    "turns": [
+      "help me track how many pages I read each night"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-107",
+    "category": "create_tracker",
+    "title": "Create deep work hours tracker with confirmation",
+    "turns": [
+      "create a deep work tracker with project, focus hours, and distraction notes, goal 4 hours/day",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-108",
+    "category": "create_tracker",
+    "title": "Propose study and focus timer log",
+    "turns": [
+      "set up a study hours tracker for deep focus sessions"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-109",
+    "category": "create_tracker",
+    "title": "Create meditation tracker with confirmation",
+    "turns": [
+      "create a meditation log with minutes, style, and calmness rating",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-110",
+    "category": "create_tracker",
+    "title": "Propose mindfulness habit tracker",
+    "turns": [
+      "I want to track my daily breathing and meditation sessions"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-111",
+    "category": "create_tracker",
+    "title": "Create family medicine log with confirmation",
+    "turns": [
+      "create a family medicine log with member name, medicine, dosage, time of day, and taken checkbox",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-112",
+    "category": "create_tracker",
+    "title": "Propose mom's diabetes medicine tracker",
+    "turns": [
+      "help me make a log for my mom's morning and night medicines"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "web.lookup"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-113",
+    "category": "create_tracker",
+    "title": "Create blood glucose tracker with confirmation",
+    "turns": [
+      "make a blood sugar tracker for fasting and post-meal mg/dL readings",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-114",
+    "category": "create_tracker",
+    "title": "Create caffeine intake tracker with confirmation",
+    "turns": [
+      "create a coffee and caffeine tracker with drink name, cups, and estimated mg",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-115",
+    "category": "create_tracker",
+    "title": "Create car fuel mileage tracker with confirmation",
+    "turns": [
+      "create a car fuel tracker with odometer km, liters filled, and total cost",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-116",
+    "category": "modify_tracker_data",
+    "title": "Add sugar_g column to Meals",
+    "turns": [
+      "add a sugar_g number column to my Meals table",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-117",
+    "category": "modify_tracker_data",
+    "title": "Add notes column to Weight",
+    "turns": [
+      "add a text column called notes to my Weight table"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-118",
+    "category": "modify_tracker_data",
+    "title": "Add resting heart rate column to Weight",
+    "turns": [
+      "add a resting_hr number column to Weight so I can log morning pulse",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-119",
+    "category": "modify_tracker_data",
+    "title": "Add mood column to Body training",
+    "turns": [
+      "add an energy_level text column to my Body training table"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-120",
+    "category": "modify_tracker_data",
+    "title": "Set daily calorie limit on Meals",
+    "turns": [
+      "set a daily limit of at most 2200 energy_kcal on my Meals table",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "table.improve",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-121",
+    "category": "modify_tracker_data",
+    "title": "Set daily protein goal on Meals",
+    "turns": [
+      "set a daily goal of at least 140g protein_g on Meals",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "table.improve",
+      "tracker.revise",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-122",
+    "category": "modify_tracker_data",
+    "title": "Set weekly spending limit on Spending",
+    "turns": [
+      "set a weekly spending limit of at most 8000 on Spending amount"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "table.improve"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-123",
+    "category": "modify_tracker_data",
+    "title": "Set target weight goal on Weight",
+    "turns": [
+      "set my target weight goal to 76 kg on the Weight table",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "table.improve",
+      "tracker.revise",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-124",
+    "category": "modify_tracker_data",
+    "title": "Set daily fiber target on Meals",
+    "turns": [
+      "add a daily goal of at least 30g fiber_g on my Meals table"
+    ],
+    "expectedToolsAny": [
+      "table.improve",
+      "tracker.revise"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-125",
+    "category": "modify_tracker_data",
+    "title": "Add choice option to Spending kind",
+    "turns": [
+      "add 'reimbursement' to the kind choices on my Spending table",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-126",
+    "category": "modify_tracker_data",
+    "title": "Add choice option to Body training muscle",
+    "turns": [
+      "add 'Neck' to the muscle choices on Body training"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-127",
+    "category": "modify_tracker_data",
+    "title": "Add choice option to Body training side",
+    "turns": [
+      "add 'alternating' to the side choice options on Body training",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-128",
+    "category": "modify_tracker_data",
+    "title": "Update category on matching Spending rows",
+    "turns": [
+      "update category to 'groceries' on all Spending rows where description equals 'Blinkit'"
+    ],
+    "expectedToolsAny": [
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-129",
+    "category": "modify_tracker_data",
+    "title": "Delete today's duplicate meal row",
+    "turns": [
+      "logged 2 bananas",
+      "logged 2 bananas",
+      "delete one of today's banana entries from Meals",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "table.change",
+      "entry.remove",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-130",
+    "category": "modify_tracker_data",
+    "title": "Merge duplicate food rows by date and name",
+    "turns": [
+      "merge duplicate rows in Meals for today that have the same name and unit"
+    ],
+    "expectedToolsAny": [
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-131",
+    "category": "modify_tracker_data",
+    "title": "Delete rows matching an item name",
+    "turns": [
+      "remove all test entries named 'sample' from Meals"
+    ],
+    "expectedToolsAny": [
+      "table.change",
+      "entry.remove"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-132",
+    "category": "modify_tracker_data",
+    "title": "Bulk update unit spelling on Meals",
+    "turns": [
+      "update unit to 'g' for any Meals rows where unit equals 'grams'"
+    ],
+    "expectedToolsAny": [
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-133",
+    "category": "modify_tracker_data",
+    "title": "Remove a specific workout entry",
+    "turns": [
+      "log bench press 50kg 10 reps",
+      "remove that bench press entry I just added",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.remove",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-134",
+    "category": "modify_tracker_data",
+    "title": "Undo immediately after logging eggs",
+    "turns": [
+      "had 2 boiled eggs",
+      "undo"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.remove",
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-135",
+    "category": "modify_tracker_data",
+    "title": "Undo immediately after logging wrong weight",
+    "turns": [
+      "weight 95.0 kg",
+      "undo"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.remove",
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-136",
+    "category": "modify_tracker_data",
+    "title": "Undo immediately after multi-item food batch",
+    "turns": [
+      "ate 2 samosas and 1 jalebi",
+      "undo that whole batch"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.remove",
+      "table.change"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-137",
+    "category": "modify_tracker_data",
+    "title": "Cancel staged column change with no",
+    "turns": [
+      "add a mood column to Meals",
+      "no, cancel that"
+    ],
+    "expectedToolsAny": [
+      "tracker.revise",
+      "change.cancel"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-138",
+    "category": "modify_tracker_data",
+    "title": "Undo last table setup change via table.restore",
+    "turns": [
+      "undo the last dashboard and goal setup change on Weight",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "table.restore",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-139",
+    "category": "modify_tracker_data",
+    "title": "Restore previous Meals table configuration",
+    "turns": [
+      "restore what was stored for my Meals table before the last approved change",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "table.restore",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-140",
+    "category": "modify_tracker_data",
+    "title": "Propose restoring Body training setup",
+    "turns": [
+      "undo the last setup update on Body training"
+    ],
+    "expectedToolsAny": [
+      "table.restore"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-141",
+    "category": "dashboards_visuals",
+    "title": "Open physique dashboard",
+    "turns": [
+      "open my physique dashboard"
+    ],
+    "expectedToolsAny": [
+      "page.open",
+      "page.list"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-142",
+    "category": "dashboards_visuals",
+    "title": "Open body building dashboard",
+    "turns": [
+      "open body building"
+    ],
+    "expectedToolsAny": [
+      "page.open",
+      "page.list"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-143",
+    "category": "dashboards_visuals",
+    "title": "Open morning dashboard",
+    "turns": [
+      "open my morning dashboard"
+    ],
+    "expectedToolsAny": [
+      "page.open",
+      "page.list"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-144",
+    "category": "dashboards_visuals",
+    "title": "List and open saved nutrition view",
+    "turns": [
+      "show me my nutrition dashboard"
+    ],
+    "expectedToolsAny": [
+      "page.open",
+      "page.list",
+      "page.insight"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-145",
+    "category": "dashboards_visuals",
+    "title": "Add weight graph to physique dashboard",
+    "turns": [
+      "add a weight graph to my physique dashboard",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "page.add_block",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-146",
+    "category": "dashboards_visuals",
+    "title": "Add protein chart to nutrition dashboard",
+    "turns": [
+      "add a daily protein bar chart to my nutrition dashboard",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "page.add_block",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-147",
+    "category": "dashboards_visuals",
+    "title": "Add calorie trend to morning dashboard",
+    "turns": [
+      "add a 30-day calorie area chart to my morning dashboard",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "page.add_block",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-148",
+    "category": "dashboards_visuals",
+    "title": "Propose adding training volume chart to body building",
+    "turns": [
+      "add a volume_kg line chart from Body training to my body building dashboard"
+    ],
+    "expectedToolsAny": [
+      "page.add_block",
+      "page.list"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-149",
+    "category": "dashboards_visuals",
+    "title": "Custom multi-chart weight and calories view",
+    "turns": [
+      "draw a page showing my 30-day weight trend and daily calorie intake together"
+    ],
+    "expectedToolsAny": [
+      "page.show"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-150",
+    "category": "dashboards_visuals",
+    "title": "Custom multi-chart lifting and protein view",
+    "turns": [
+      "build a custom dashboard comparing my Body training volume and daily protein over 28 days"
+    ],
+    "expectedToolsAny": [
+      "page.show"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-151",
+    "category": "dashboards_visuals",
+    "title": "Custom multi-chart spending and nutrition view",
+    "turns": [
+      "show a custom view with my Spending amounts and Meals calories for the last 14 days"
+    ],
+    "expectedToolsAny": [
+      "page.show"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-152",
+    "category": "dashboards_visuals",
+    "title": "Custom multi-chart body fat and weight",
+    "turns": [
+      "show weight and body fat percentage side by side on a custom page for 30 days"
+    ],
+    "expectedToolsAny": [
+      "page.show"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-153",
+    "category": "dashboards_visuals",
+    "title": "Single table insight for Meals",
+    "turns": [
+      "show insights for my Meals table today"
+    ],
+    "expectedToolsAny": [
+      "page.insight"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-154",
+    "category": "dashboards_visuals",
+    "title": "Weekly insight for Body training",
+    "turns": [
+      "show weekly insight for my Body training table"
+    ],
+    "expectedToolsAny": [
+      "page.insight"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-155",
+    "category": "dashboards_visuals",
+    "title": "Monthly insight for Weight",
+    "turns": [
+      "show monthly insights for my Weight table"
+    ],
+    "expectedToolsAny": [
+      "page.insight"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-156",
+    "category": "dashboards_visuals",
+    "title": "Single table insight for Spending",
+    "turns": [
+      "show insights for my Spending table this month"
+    ],
+    "expectedToolsAny": [
+      "page.insight"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-157",
+    "category": "dashboards_visuals",
+    "title": "All-time insight for Body training",
+    "turns": [
+      "show all-time overview and streaks for Body training"
+    ],
+    "expectedToolsAny": [
+      "page.insight"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-158",
+    "category": "dashboards_visuals",
+    "title": "Build custom view then save it",
+    "turns": [
+      "show my 30-day weight trend and daily protein on one page",
+      "save this view as Recomp Overview"
+    ],
+    "expectedToolsAny": [
+      "page.show",
+      "page.save"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-159",
+    "category": "dashboards_visuals",
+    "title": "Save current screen as Weekly Checkin",
+    "turns": [
+      "show weekly insights for Weight",
+      "save this dashboard as Weekly Checkin"
+    ],
+    "expectedToolsAny": [
+      "page.insight",
+      "page.save"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-160",
+    "category": "dashboards_visuals",
+    "title": "List saved dashboards and hide active view",
+    "turns": [
+      "which dashboards do I have saved?"
+    ],
+    "expectedToolsAny": [
+      "page.list"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-161",
+    "category": "coaching_vague_edge",
+    "title": "Vague weight loss speed question",
+    "turns": [
+      "how can I reduce weight faster?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-162",
+    "category": "coaching_vague_edge",
+    "title": "Weight plateau diagnostic question",
+    "turns": [
+      "why did my weight stall this week?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-163",
+    "category": "coaching_vague_edge",
+    "title": "Protein adequacy for lifting question",
+    "turns": [
+      "am I eating enough protein for my lifting?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query",
+      "calculation.run"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-164",
+    "category": "coaching_vague_edge",
+    "title": "Open-ended overall progress check",
+    "turns": [
+      "how am I doing overall?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-165",
+    "category": "coaching_vague_edge",
+    "title": "Vague focus recommendation",
+    "turns": [
+      "what should I fix first to get leaner?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-166",
+    "category": "coaching_vague_edge",
+    "title": "Vague workout recovery check",
+    "turns": [
+      "am I overtraining or recovering well based on my logs?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-167",
+    "category": "coaching_vague_edge",
+    "title": "Voice-style spoken decimal weight",
+    "turns": [
+      "eighty four point two weight"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-168",
+    "category": "coaching_vague_edge",
+    "title": "Voice-style terse breakfast utterance",
+    "turns": [
+      "two eggs toast"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-169",
+    "category": "coaching_vague_edge",
+    "title": "Voice-style short bench press utterance",
+    "turns": [
+      "bench sixty five eight reps"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-170",
+    "category": "coaching_vague_edge",
+    "title": "Voice-style short cardio/spend utterance",
+    "turns": [
+      "uber two hundred fifty rupees"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-171",
+    "category": "coaching_vague_edge",
+    "title": "Voice-style terse curd rice utterance",
+    "turns": [
+      "one bowl curd rice"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-172",
+    "category": "coaching_vague_edge",
+    "title": "Typo-heavy chapati and chicken",
+    "turns": [
+      "2 chapti 150gm chiken"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-173",
+    "category": "coaching_vague_edge",
+    "title": "Typo-heavy morning weight",
+    "turns": [
+      "weght 83.7 kg todya"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-174",
+    "category": "coaching_vague_edge",
+    "title": "Typo-heavy bench press set",
+    "turns": [
+      "bnech pres 60kg 8 rpes"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-175",
+    "category": "coaching_vague_edge",
+    "title": "Typo-heavy dal and paneer",
+    "turns": [
+      "1 katori dll aur 100gm paner"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-176",
+    "category": "coaching_vague_edge",
+    "title": "Typo-heavy spending log",
+    "turns": [
+      "sPent 320 on grocries"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-177",
+    "category": "coaching_vague_edge",
+    "title": "Ambiguous bare number requires clarification",
+    "turns": [
+      "log 50"
+    ],
+    "expectedToolsAny": [],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-178",
+    "category": "coaching_vague_edge",
+    "title": "Ambiguous repeat without context",
+    "turns": [
+      "add that again"
+    ],
+    "expectedToolsAny": [],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-179",
+    "category": "coaching_vague_edge",
+    "title": "Ambiguous yesterday reference",
+    "turns": [
+      "what about yesterday?"
+    ],
+    "expectedToolsAny": [],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-180",
+    "category": "coaching_vague_edge",
+    "title": "Ambiguous single word utterance",
+    "turns": [
+      "done"
+    ],
+    "expectedToolsAny": [],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-181",
+    "category": "food_logging",
+    "title": "Portion calculation using stored food density",
+    "turns": [
+      "For 15g protein how many grams of chicken should I eat?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "workspace.snapshot"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-182",
+    "category": "food_logging",
+    "title": "Exact daily remaining protein against target",
+    "turns": [
+      "How much protein should I eat to reach my target today?"
+    ],
+    "expectedToolsAny": [],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-183",
+    "category": "food_logging",
+    "title": "Multi-item fractional breakfast log without hallucination",
+    "turns": [
+      "Bread 3 slices, apple 1, avocado one fourth"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-184",
+    "category": "food_logging",
+    "title": "Regional dish with cooking fat and coconut milk",
+    "turns": [
+      "Palak thoran prepared with olive oil and coconut milk 1 cup"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-185",
+    "category": "create_tracker",
+    "title": "Auto-configure all targets from user profile and weight loss goal",
+    "turns": [
+      "Based on my profile I want to lose 5 kg, set all my daily calorie and macro targets"
+    ],
+    "expectedToolsAny": [
+      "table.improve",
+      "profile.save",
+      "tracker.revise"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-186",
+    "category": "dashboards_visuals",
+    "title": "Verify TDEE minus calories eaten equals deficit",
+    "turns": [
+      "Check my TDEE, calories eaten, and calorie deficit for the last 7 days and show me"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "calculation.run",
+      "page.show",
+      "page.open"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-187",
+    "category": "weight_physique",
+    "title": "7-day rolling weight average vs single-day reading",
+    "turns": [
+      "Compare my 7-day average weight with today and show the trend"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "table.query",
+      "page.show",
+      "page.open"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-188",
+    "category": "coaching_vague_edge",
+    "title": "Distinguish supplement protein from whole-food protein",
+    "turns": [
+      "How much of my protein today came from collagen or protein powder vs whole food?"
+    ],
+    "expectedToolsAny": [],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-189",
+    "category": "weight_physique",
+    "title": "Multi-turn bare number follow-up after opening empty tracker",
+    "turns": [
+      "Show my weight tracker",
+      "Log 65 kg today"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-190",
+    "category": "coaching_vague_edge",
+    "title": "Aggressive deficit recovery warning on high active burn day",
+    "turns": [
+      "My active calories are 1550 kcal and I only ate 1538 kcal today — is my deficit too aggressive for muscle retention?"
+    ],
+    "expectedToolsAny": [
+      "workspace.snapshot",
+      "page.show"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  }
+]

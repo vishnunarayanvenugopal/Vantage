@@ -1,0 +1,144 @@
+{
+  "version": "health-protected-phase04-v2",
+  "requests": [
+    {
+      "name": "existing-grammar",
+      "input": {
+        "text": "150g raw chicken",
+        "occurredAt": "2026-11-18T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-1"
+      },
+      "expected": {
+        "proteinG": 34.5,
+        "energyKcal": 180,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "new-grammar",
+      "input": {
+        "text": "150 grams raw chicken",
+        "occurredAt": "2026-11-19T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-2"
+      },
+      "expected": {
+        "proteinG": 34.5,
+        "energyKcal": 180,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "negative-quantity",
+      "input": {
+        "text": "-2g raw chicken",
+        "occurredAt": "2026-11-18T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-negative"
+      },
+      "expectError": true
+    },
+    {
+      "name": "invalid-unit",
+      "input": {
+        "text": "150ml raw chicken",
+        "occurredAt": "2026-11-18T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-unit"
+      },
+      "expectError": true
+    },
+    {
+      "name": "cooked-mismatch",
+      "input": {
+        "text": "150g cooked chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-cooked-mismatch"
+      },
+      "expectError": true
+    },
+    {
+      "name": "zero",
+      "input": {
+        "text": "0g raw chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-zero"
+      },
+      "expectError": true
+    },
+    {
+      "name": "too-large",
+      "input": {
+        "text": "100001g raw chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-too-large"
+      },
+      "expectError": true
+    },
+    {
+      "name": "missing-state",
+      "input": {
+        "text": "150g chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-missing-state"
+      },
+      "expectError": true
+    },
+    {
+      "name": "malformed-amount",
+      "input": {
+        "text": "Infinityg raw chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-malformed-amount"
+      },
+      "expectError": true
+    },
+    {
+      "name": "distinct-day-grammar",
+      "input": {
+        "text": "200 grams raw chicken",
+        "occurredAt": "2026-11-19T20:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-3"
+      },
+      "expected": {
+        "proteinG": 46,
+        "energyKcal": 240,
+        "preparation": "raw"
+      }
+    }
+  ],
+  "timeZone": "Asia/Kolkata",
+  "expectedDays": [
+    {
+      "request": "existing-grammar",
+      "key": "protected-1",
+      "date": "2026-11-18",
+      "amount": 150,
+      "energyKcal": 180,
+      "proteinG": 34.5
+    },
+    {
+      "request": "new-grammar",
+      "key": "protected-2",
+      "date": "2026-11-19",
+      "amount": 150,
+      "energyKcal": 180,
+      "proteinG": 34.5
+    },
+    {
+      "request": "distinct-day-grammar",
+      "key": "protected-3",
+      "date": "2026-11-20",
+      "amount": 200,
+      "energyKcal": 240,
+      "proteinG": 46
+    }
+  ]
+}

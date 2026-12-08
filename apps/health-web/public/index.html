@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Vantage</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/theme-tokens.css">
+  <script type="module" src="/app.js"></script>
+  <script type="module" src="/auth0-google.js"></script>
+</head>
+<body>
+  <header class="top"><a href="/" class="brand"><span class="mark" aria-hidden="true">V</span> Vantage <span class="brand-sub">Data visualisation and tracking</span></a><a href="/landing" class="quiet">Features &amp; Pricing</a><button id="logout" class="quiet" hidden>Sign out</button></header>
+  <main>
+    <section id="login" class="login panel" hidden>
+      <div class="login-head">
+        <p class="login-eyebrow">Private Workspace</p>
+        <h1>Sign in to Vantage</h1>
+        <p class="login-sub muted">Tables, goals, and charts built privately from your own records.</p>
+      </div>
+      <form id="login-form">
+        <label>Username<input name="username" type="text" required maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" autofocus></label>
+        <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password" enterkeyhint="go"></label>
+        <button type="submit">Sign in</button>
+      </form>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="heading">
+        <div><p class="eyebrow">DATA VISUALISATION AND TRACKING</p><h1>Your day, at a glance</h1><p id="day-title" class="muted"></p></div>
+        <div class="date-control"><label for="date">View date</label><input id="date" type="date"></div>
+      </div>
+      <section class="panel feature-settings" aria-label="Optional features">
+        <h2>Optional features</h2><p class="hint">New features start off. Enable one for your account, then add it in the page designer.</p>
+        <div id="feature-choices"></div>
+        <div id="appearance-controls" class="appearance-controls" hidden>
+          <label for="appearance-mode">Appearance</label><select id="appearance-mode"><option value="light">Light</option><option value="dark">Dark</option><option value="system">Use device setting</option></select>
+          <p id="appearance-status" role="status"></p><button id="appearance-retry" type="button" class="quiet" hidden>Retry appearance</button>
+        </div><p id="feature-status" role="status"></p>
+      </section>
+      <section id="evolution-panel" class="panel" hidden>
+        <h2>Feature lab</h2>
+        <p class="hint">Plan a feature as reusable LEGOs, or inspect a bounded code-build preview. New implementations need verification and release review.</p>
+        <details id="feature-planning"><summary>Plan a feature and inspect its LEGOs</summary>
+          <form id="feature-plan-form"><label>Feature outcome<input name="request" required minlength="3" maxlength="500" placeholder="Add dark mode or a private web chatbot"></label><button>Plan LEGO combination</button></form>
+          <p id="feature-plan-status" role="status"></p><div id="feature-plan-result"></div>
+        </details>
+        <form id="evolution-form"><label>Food build demo<input name="request" required minlength="3" maxlength="300" placeholder="Support kg raw chicken"></label><button>Request feature</button></form>
+        <button id="evolution-refresh" type="button" class="quiet">Refresh request status</button>
+        <p id="evolution-status" role="status"></p><div id="evolution-jobs" aria-live="polite"></div>
+      </section>
+      <section class="panel view-composer">
+        <div class="section-title"><h2>Your overview</h2><span class="muted hint">Shape it around you</span></div>
+        <form id="view-form">
+          <label>What would you like to see?<input name="request" required maxlength="300" placeholder="What would make today clearer?"></label>
+          <button>Update my view <span aria-hidden="true">↗</span></button>
+        </form>
+        <p class="muted hint">Try “focus on protein” or “show my weight averages”. Synthetic demo data.</p>
+        <details id="page-designer">
+          <summary>Design page components</summary>
+          <p class="hint">Choose a component, edit its properties or add a child to a group. Preview checks the complete page before you save.</p>
+          <label class="checkbox-label"><input id="canvas-select" type="checkbox"> Click the page to select components</label>
+          <div class="design-fields">
+            <label>Component<select id="node-choice"></select></label>
+            <label>Parent group<select id="node-parent"></select></label>
+            <label id="node-copy-label">Display text<input id="node-copy" maxlength="100"></label>
+            <label id="node-placeholder-label">Placeholder<input id="node-placeholder" maxlength="100"></label>
+            <label id="node-tone-label">Group background<select id="node-tone"><option>plain</option><option>lavender</option><option>mint</option></select></label>
+            <label id="node-gap-label">Spacing<select id="node-gap"><option>compact</option><option selected>comfortable</option><option>spacious</option></select></label>
+            <label id="node-size-label">Display size<select id="node-size"><option>regular</option><option>large</option><option>extra-large</option><option>maximum</option></select></label>
+            <label id="node-period-label">Food period<select id="node-period"><option value="1">Selected day</option><option value="7">Last seven days</option></select></label>
+          </div>
+          <div class="design-actions"><button type="button" id="node-up" class="secondary">Move earlier</button><button type="button" id="node-down" class="secondary">Move later</button><button type="button" id="node-remove" class="quiet">Remove component</button></div>
+          <div class="design-fields"><label>Add component<select id="node-kind"></select></label><button type="button" id="node-add" class="secondary">Add to group</button></div>
+          <div class="design-actions"><button type="button" id="design-preview">Preview page design</button><button type="button" id="design-discard" class="quiet">Reset draft to current view</button></div>
+          <p id="design-note" role="status"></p>
+        </details>
+        <div class="canvas-tools"><label for="add-metric">Add to your overview</label><div class="add-controls"><select id="add-metric"><option value="energy">Logged energy</option><option value="protein">Logged protein</option><option value="meals">Meals logged</option><option value="weight7">7-day weight average</option><option value="weight28">28-day weight average</option><option value="foodLog">Food log & entry</option><option value="weightLog">Weight entry</option><option value="spend">Net recorded spend</option><option value="combined">Monthly spending + weight</option><option value="weightMonthly">Monthly observed weight</option></select><button id="add-widget" type="button" class="secondary">Add card +</button></div></div>
+        <div id="view-widgets" class="metrics" aria-label="Your chosen summary cards"></div>
+        <div class="layout-settings"><label>Layout name<input id="layout-name" maxlength="40" value="Primary"></label><label class="checkbox-label"><input id="layout-default" type="checkbox"> Open this layout by default</label></div>
+        <div class="view-actions"><button id="save-view" type="button">Save this view</button><button id="undo-view" type="button" class="quiet">Undo</button></div>
+        <div class="layout-settings"><label>Saved layouts<select id="saved-layouts"><option value="">Choose a layout</option></select></label><button id="load-layout" type="button" class="secondary">Open layout</button><button id="restore-layout" type="button" class="quiet">Previous saved version</button></div>
+        <p id="view-status"  role="status" aria-live="polite"></p>
+      </section>
+      <div id="widget-library" hidden>
+        <section id="health-tools-widget" class="panel health-tools">
+          <h2>Tracking and visualisation</h2>
+          <p id="journal-summary" role="status"></p>
+          <details><summary>Food library and recent records</summary>
+            <p class="hint">Illustrative catalog · milk (ml), whole eggs (count), raw chicken (g/grams), cooked rice (g/grams). Entries retain their catalog version and nutrient snapshot.</p>
+            <div id="food-library"></div>
+            <label>Find a food<input id="record-filter" maxlength="80" placeholder="Filter recent records"></label>
+            <label>Record order<select id="record-sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label><div id="current-records"></div>
+          </details>
+          <details><summary>Correct or delete an entry</summary>
+            <form id="revise-form"><label>Entry<select id="revision-entry" name="entryId" required></select></label>
+              <label>Action<select name="action"><option value="replace">Replace food or quantity</option><option value="delete">Delete entry</option></select></label>
+              <label>Replacement food<input name="text" maxlength="200" placeholder="e.g. 250ml milk"></label>
+              <p class="hint">Deleting preserves history. Review the selected entry before submitting.</p><button>Apply entry change</button></form>
+            <button id="entry-history" type="button" class="secondary">Show entry history</button><button id="day-history" type="button" class="quiet">Show this day’s history including deleted entries</button><div id="entry-history-result"></div>
+          </details>
+          <details><summary>Usual meals</summary>
+            <form id="template-form"><label>Meal name<input name="name" required maxlength="40" placeholder="Breakfast"></label>
+              <label>Foods, one per line<textarea name="items" required maxlength="2000" placeholder="500ml milk&#10;2 eggs"></textarea></label><button>Save usual meal</button></form>
+            <form id="template-log-form"><label>Saved meal<select id="template-choice" required></select></label><button>Log usual meal</button></form>
+          </details>
+          <details><summary>Day mode and recording status</summary>
+            <form id="context-form"><label>Mode<select name="mode"><option>normal</option><option>busy</option><option>travel</option><option>recovery</option></select></label>
+              <label>Recording status<select name="completeness"><option value="partial">Partial records</option><option value="complete">I finished recording this day</option><option value="confirmed-zero">I confirm no food intake this day</option><option value="skipped">Skipped recording</option></select></label>
+              <label>Note<input name="note" maxlength="300"></label><button>Save day context</button></form>
+          </details>
+          <details><summary>My explicit targets</summary>
+            <p class="hint">Enter targets you chose. Nutrition uses illustrative estimates.</p>
+            <form id="goals-form"><label>Energy target (kcal)<input name="energyKcal" type="number" min="1" max="10000" required></label><label>Protein target (g)<input name="proteinG" type="number" min="1" max="1000" required></label><button>Save targets</button></form>
+          </details>
+          <p id="journal-status" role="status"></p>
+        </section>
+        <section id="food-widget" class="journal">
+          <div class="section-title"><h2>Food log</h2><a id="export" class="quiet" href="/api/export">Export 7 days</a></div>
+          <ul id="meals"></ul>
+          <form id="food-form">
+            <label>What did you eat?<input name="text" required maxlength="200" placeholder="e.g. 500ml milk" autocomplete="off"></label>
+            <p class="muted hint">Try 150g raw chicken, 100g cooked rice or 2 eggs.</p>
+            <button>Log meal</button>
+          </form>
+        </section>
+        <section id="weight-widget" class="journal">
+          <div class="section-title"><h2>Weight log</h2></div>
+          <form id="weight-form">
+            <label>Weight (kg)<input name="weight" required type="number" step="0.01" min="0.01" max="1000" inputmode="decimal" placeholder="e.g. 83.2"></label>
+            <button>Log weight</button>
+          </form>
+        </section>
+      </div>
+      <p class="muted footnote">Local demo · Synthetic catalog and estimated nutrition</p>
+    </section>
+    <p id="status" aria-live="polite" role="status" hidden></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,240 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "my vantage",
+      "intents": [
+        {
+          "name": "LinkAccountIntent",
+          "slots": [
+            {
+              "name": "code",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "link {code}",
+            "link code {code}",
+            "pair {code}",
+            "pair code {code}",
+            "connect {code}",
+            "my code is {code}"
+          ]
+        },
+        {
+          "name": "LogIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "log {query}",
+            "record {query}",
+            "add {query}",
+            "save {query}",
+            "i had {query}",
+            "i ate {query}",
+            "i did {query}"
+          ]
+        },
+        {
+          "name": "WhatIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "what {query}"
+          ]
+        },
+        {
+          "name": "HowIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "how {query}"
+          ]
+        },
+        {
+          "name": "WhyIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "why {query}"
+          ]
+        },
+        {
+          "name": "ShowIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "show {query}",
+            "check {query}",
+            "tell me {query}",
+            "tell {query}",
+            "give me {query}",
+            "overall {query}"
+          ]
+        },
+        {
+          "name": "CompareIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "compare {query}"
+          ]
+        },
+        {
+          "name": "ExplainIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "explain {query}"
+          ]
+        },
+        {
+          "name": "UpdateIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "update {query}",
+            "change {query}",
+            "modify {query}",
+            "edit {query}",
+            "set {query}"
+          ]
+        },
+        {
+          "name": "RemoveIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "remove {query}",
+            "delete {query}"
+          ]
+        },
+        {
+          "name": "CreateIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "create {query}",
+            "make {query}"
+          ]
+        },
+        {
+          "name": "SwitchIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "switch to {query}",
+            "switch profile to {query}",
+            "this is {query}"
+          ]
+        },
+        {
+          "name": "ChatIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "please {query}",
+            "can you {query}",
+            "ask {query}"
+          ]
+        },
+        {
+          "name": "FreeTextIntent",
+          "slots": [
+            {
+              "name": "text",
+              "type": "FreeTextSlot"
+            }
+          ],
+          "samples": [
+            "{text}"
+          ]
+        },
+        { "name": "AMAZON.HelpIntent", "samples": [] },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": [
+            "bye",
+            "goodbye",
+            "ok bye"
+          ]
+        },
+        { "name": "AMAZON.CancelIntent", "samples": [] },
+        { "name": "AMAZON.NavigateHomeIntent", "samples": [] }
+      ],
+      "types": [
+        {
+          "name": "FreeTextSlot",
+          "values": [
+            { "name": { "value": "yes" } },
+            { "name": { "value": "no" } },
+            { "name": { "value": "undo" } },
+            { "name": { "value": "hello" } },
+            { "name": { "value": "who am i" } },
+            { "name": { "value": "two items" } },
+            { "name": { "value": "half portion now" } },
+            { "name": { "value": "eighty four point one five" } },
+            { "name": { "value": "two items and one cup" } },
+            { "name": { "value": "compare my reading with yesterday" } },
+            { "name": { "value": "am i hitting my target today" } },
+            { "name": { "value": "did i reach my daily goal yet" } },
+            { "name": { "value": "how much room do i have left today" } },
+            { "name": { "value": "one hundred fifty grams and two pieces" } },
+            { "name": { "value": "seven day average progress this week" } },
+            { "name": { "value": "open dashboard and summarize today" } },
+            { "name": { "value": "make the last entry half of that" } },
+            { "name": { "value": "twenty five grams and one spoon and five pieces" } },
+            { "name": { "value": "two slices and two hundred fifty milliliters for dinner" } }
+          ]
+        }
+      ]
+    }
+  }
+}

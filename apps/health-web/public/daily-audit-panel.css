@@ -1,0 +1,682 @@
+/* ==========================================================================
+   Daily Audit Notification Banner, Header Pill & Review Panel
+   CSP-safe (style-src 'self', zero inline styles) & 100% generic over shapes.
+   ========================================================================== */
+
+:root {
+  --da-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --da-bg: var(--chat-bg, var(--bg, var(--surface-subtle, #f8fafc)));
+  --da-surface: var(--chat-card, var(--surface, #ffffff));
+  --da-ink: var(--chat-ink, var(--ink, #0f172a));
+  --da-muted: var(--chat-muted, var(--muted, #64748b));
+  --da-accent: var(--chat-accent, var(--accent, #4f46e5));
+  --da-on-accent: var(--chat-on-accent, #ffffff);
+  --da-line: var(--chat-border, var(--line, #e2e8f0));
+  --da-good: var(--chat-good, #0f9d6e);
+  --da-warn: var(--chat-warn, #d97706);
+  --da-danger: var(--chat-danger, #dc2626);
+}
+
+#daily-audit-header-btn[hidden],
+#daily-audit-banner[hidden],
+#daily-audit-dialog[hidden],
+.da-review-dialog [hidden],
+#daily-audit-settings [hidden] {
+  display: none !important;
+}
+
+/* Header Pill inside .account-controls */
+html body header #daily-audit-header-btn.da-header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-height: 38px;
+  margin: 0;
+  padding: 0.3rem 0.76rem 0.3rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--da-warn) 44%, var(--da-line));
+  background: color-mix(in srgb, var(--da-warn) 13%, var(--da-surface));
+  color: var(--da-ink);
+  font: 650 0.82rem/1.2 var(--da-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  cursor: pointer;
+  transform: none;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+html body header #daily-audit-header-btn.da-header-pill:hover {
+  border-color: var(--da-accent);
+  background: color-mix(in srgb, var(--da-accent) 12%, var(--da-surface));
+  box-shadow: 0 3px 10px rgba(79, 70, 229, 0.18);
+  transform: none;
+}
+
+html body header #daily-audit-header-btn.da-header-pill:focus-visible {
+  outline: 2px solid var(--da-accent);
+  outline-offset: 2px;
+}
+
+.da-header-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--da-warn);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html body header #daily-audit-header-btn.da-header-pill:hover .da-header-icon {
+  stroke: var(--da-accent);
+}
+
+/* Top Notification Banner inside <main id="journal"> */
+.da-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin: 0 0 0.9rem;
+  padding: 0.75rem 1rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--da-accent) 28%, var(--da-line));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--da-accent) 8%, var(--da-surface)),
+    color-mix(in srgb, var(--da-warn) 7%, var(--da-surface))
+  );
+  color: var(--da-ink);
+  box-shadow: 0 6px 18px -8px rgba(15, 23, 42, 0.16);
+}
+
+.da-banner-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.da-banner-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--da-accent) 14%, transparent);
+  color: var(--da-accent);
+}
+
+.da-banner-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.da-banner-message {
+  margin: 0.15rem 0 0;
+  font: 550 0.88rem/1.45 var(--da-font);
+  color: var(--da-ink);
+}
+
+.da-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.da-btn-primary {
+  min-height: 38px;
+  margin: 0;
+  padding: 0.45rem 0.95rem;
+  border: 0;
+  border-radius: 10px;
+  background: var(--da-accent);
+  color: var(--da-on-accent);
+  font: 650 0.83rem/1.2 var(--da-font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.22);
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.da-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--da-accent) 88%, #000000);
+  transform: none;
+}
+
+.da-btn-primary:disabled,
+.da-btn-quiet:disabled {
+  opacity: 0.58;
+  cursor: progress;
+}
+
+.da-btn-quiet {
+  min-height: 38px;
+  margin: 0;
+  padding: 0.42rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--da-line);
+  background: color-mix(in srgb, var(--da-surface) 84%, transparent);
+  color: var(--da-ink);
+  font: 600 0.82rem/1.2 var(--da-font);
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.da-btn-quiet:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--da-ink) 7%, var(--da-surface));
+  border-color: color-mix(in srgb, var(--da-ink) 20%, var(--da-line));
+  transform: none;
+}
+
+/* Dedicated Slide-Over / Modal Review Dialog */
+#daily-audit-dialog.da-review-dialog {
+  width: min(680px, calc(100vw - 20px));
+  max-width: 100%;
+  max-height: min(88dvh, 840px);
+  margin: auto;
+  padding: 0;
+  border-radius: 20px;
+  border: 1px solid var(--da-line);
+  background: var(--da-bg);
+  color: var(--da-ink);
+  box-shadow: 0 26px 64px -12px rgba(15, 23, 42, 0.34);
+  overflow: hidden;
+}
+
+#daily-audit-dialog.da-review-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#daily-audit-dialog.da-review-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+.da-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.2rem;
+  border-bottom: 1px solid var(--da-line);
+  background: color-mix(in srgb, var(--da-surface) 96%, var(--da-bg));
+}
+
+.da-dialog-titles {
+  min-width: 0;
+  flex: 1 1 13rem;
+}
+
+.da-dialog-title {
+  margin: 0;
+  font: 750 1.12rem/1.25 var(--da-font);
+  letter-spacing: -0.015em;
+  color: var(--da-ink);
+}
+
+.da-dialog-subtitle {
+  margin: 0.22rem 0 0;
+  font: 500 0.8rem/1.35 var(--da-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--da-muted);
+}
+
+.da-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.da-close-btn {
+  min-height: 36px;
+  padding: 0.35rem 0.7rem;
+}
+
+.da-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1rem 1.2rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.da-dialog-status {
+  margin: 0;
+  padding: 0.55rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--da-accent) 26%, var(--da-line));
+  background: color-mix(in srgb, var(--da-accent) 9%, var(--da-surface));
+  color: var(--da-ink);
+  font: 600 0.82rem/1.35 var(--da-font);
+}
+
+.da-dialog-status.is-error {
+  border-color: color-mix(in srgb, var(--da-danger) 38%, var(--da-line));
+  background: color-mix(in srgb, var(--da-danger) 10%, var(--da-surface));
+  color: var(--da-danger);
+}
+
+.da-toast {
+  position: sticky;
+  bottom: 0.5rem;
+  align-self: center;
+  z-index: 6;
+  margin: 0 auto;
+  padding: 0.5rem 0.95rem;
+  border-radius: 999px;
+  background: var(--da-ink);
+  color: var(--da-surface);
+  font: 650 0.82rem/1.25 var(--da-font);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.26);
+}
+
+.da-toast.is-error {
+  background: var(--da-danger);
+  color: #ffffff;
+}
+
+/* Pending Item Cards */
+.da-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.da-empty-state {
+  padding: 1.8rem 1.2rem;
+  border-radius: 14px;
+  border: 1px dashed var(--da-line);
+  background: var(--da-surface);
+  text-align: center;
+}
+
+.da-empty-title {
+  margin: 0 0 0.35rem;
+  font: 700 0.96rem/1.3 var(--da-font);
+  color: var(--da-ink);
+}
+
+.da-empty-copy {
+  margin: 0;
+  font: 450 0.84rem/1.5 var(--da-font);
+  color: var(--da-muted);
+}
+
+.da-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+  padding: 0.95rem 1.05rem;
+  border-radius: 15px;
+  border: 1px solid var(--da-line);
+  background: var(--da-surface);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  transition: opacity 160ms ease, transform 160ms ease, border-color 140ms ease;
+}
+
+.da-item-card.is-resolving {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.da-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.da-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.58rem;
+  border-radius: 999px;
+  font: 700 0.72rem/1.2 var(--da-font);
+  letter-spacing: 0.02em;
+}
+
+.da-kind-update {
+  background: color-mix(in srgb, var(--da-accent) 13%, transparent);
+  color: var(--da-accent);
+}
+
+.da-kind-create {
+  background: color-mix(in srgb, var(--da-good) 14%, transparent);
+  color: var(--da-good);
+}
+
+.da-kind-delete {
+  background: color-mix(in srgb, var(--da-danger) 13%, transparent);
+  color: var(--da-danger);
+}
+
+.da-table-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--da-line);
+  background: color-mix(in srgb, var(--da-ink) 5%, var(--da-surface));
+  color: var(--da-ink);
+  font: 650 0.76rem/1.2 var(--da-font);
+}
+
+.da-date-tag {
+  font: 600 0.76rem/1.2 var(--da-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--da-muted);
+}
+
+.da-source-tag {
+  margin-left: auto;
+  font: 500 0.72rem/1.2 var(--da-font);
+  color: var(--da-muted);
+}
+
+.da-reason-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.da-reason-text {
+  margin: 0;
+  font: 500 0.88rem/1.48 var(--da-font);
+  color: var(--da-ink);
+}
+
+.da-evidence-quote {
+  margin: 0;
+  padding: 0.42rem 0.68rem;
+  border-left: 3px solid color-mix(in srgb, var(--da-accent) 45%, var(--da-line));
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--da-bg) 72%, var(--da-surface));
+  color: var(--da-muted);
+  font: italic 480 0.8rem/1.4 var(--da-font);
+}
+
+/* Diff Grid for Prepared Corrections & Missing Entries */
+.da-diff-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid var(--da-line);
+  background: color-mix(in srgb, var(--da-bg) 65%, var(--da-surface));
+}
+
+.da-diff-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1.2fr) minmax(60px, 0.9fr) auto minmax(120px, 1.4fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.da-diff-label {
+  font: 650 0.8rem/1.3 var(--da-font);
+  color: var(--da-ink);
+  overflow-wrap: anywhere;
+}
+
+.da-diff-before {
+  font: 500 0.82rem/1.3 var(--da-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--da-muted);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+
+.da-diff-arrow {
+  font: 700 0.85rem/1 var(--da-font);
+  color: var(--da-accent);
+}
+
+.da-diff-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-width: 0;
+}
+
+#daily-audit-dialog .da-diff-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 0.35rem 0.58rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--da-accent) 34%, var(--da-line));
+  background: var(--da-surface);
+  color: var(--da-ink);
+  font: 650 0.85rem/1.25 var(--da-font);
+  font-variant-numeric: tabular-nums;
+}
+
+#daily-audit-dialog .da-diff-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--da-accent) 45%, transparent);
+  border-color: var(--da-accent);
+}
+
+.da-diff-unit {
+  flex: 0 0 auto;
+  font: 600 0.76rem/1.2 var(--da-font);
+  color: var(--da-muted);
+}
+
+/* Duplicate Row Delete Summary */
+.da-delete-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.68rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--da-danger) 28%, var(--da-line));
+  background: color-mix(in srgb, var(--da-danger) 6%, var(--da-surface));
+}
+
+.da-delete-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.da-remove-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.56rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--da-danger) 15%, transparent);
+  color: var(--da-danger);
+  font: 700 0.72rem/1.2 var(--da-font);
+}
+
+.da-delete-kv-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem 0.65rem;
+}
+
+.da-delete-kv {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.28rem;
+  padding: 0.2rem 0.52rem;
+  border-radius: 8px;
+  background: var(--da-surface);
+  border: 1px solid var(--da-line);
+  font: 550 0.79rem/1.3 var(--da-font);
+  font-variant-numeric: tabular-nums;
+}
+
+.da-delete-kv-key {
+  color: var(--da-muted);
+}
+
+.da-delete-kv-val {
+  color: var(--da-ink);
+  text-decoration: line-through;
+}
+
+/* Card Footer Actions */
+.da-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.2rem;
+}
+
+/* Collapsible Recently Resolved Section */
+.da-resolved-section {
+  margin-top: 0.25rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid var(--da-line);
+  background: var(--da-surface);
+}
+
+.da-resolved-summary {
+  cursor: pointer;
+  user-select: none;
+  font: 650 0.81rem/1.3 var(--da-font);
+  color: var(--da-muted);
+}
+
+.da-resolved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.da-resolved-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--da-line);
+  font: 480 0.79rem/1.35 var(--da-font);
+  color: var(--da-muted);
+}
+
+.da-resolved-badge {
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--da-ink) 8%, transparent);
+  color: var(--da-ink);
+  font: 650 0.7rem/1.2 var(--da-font);
+}
+
+/* Settings Section inside #settings-panel-privacy */
+#daily-audit-settings .da-settings-schedule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem;
+  margin: 0.55rem 0;
+}
+
+#daily-audit-settings .da-hour-label {
+  flex: 1 1 11rem;
+  margin: 0;
+  font: 600 0.78rem/1.3 var(--da-font);
+  color: var(--da-muted);
+}
+
+#daily-audit-settings #daily-audit-hour-select {
+  margin-top: 0.28rem;
+  min-height: 40px;
+}
+
+/* Responsive Mobile Layout down to 375px */
+@media (max-width: 600px) {
+  #daily-audit-dialog.da-review-dialog {
+    width: calc(100vw - 12px);
+    max-height: 92dvh;
+    border-radius: 16px;
+  }
+
+  .da-dialog-header {
+    padding: 0.85rem 0.9rem;
+  }
+
+  .da-dialog-body {
+    padding: 0.85rem 0.9rem 1rem;
+  }
+
+  .da-diff-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.35rem;
+  }
+
+  .da-diff-label {
+    grid-column: 1 / -1;
+  }
+
+  .da-diff-input-wrap {
+    grid-column: 1 / -1;
+  }
+
+  .da-source-tag {
+    margin-left: 0;
+  }
+
+  .da-banner {
+    padding: 0.68rem 0.8rem;
+  }
+
+  .da-banner-actions,
+  .da-card-footer {
+    width: 100%;
+  }
+
+  .da-banner-actions > button,
+  .da-card-footer > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html body header #daily-audit-header-btn.da-header-pill,
+  .da-btn-primary,
+  .da-btn-quiet,
+  .da-item-card {
+    transition: none;
+  }
+}
+
+@media print {
+  #daily-audit-header-btn,
+  #daily-audit-banner,
+  #daily-audit-dialog {
+    display: none !important;
+  }
+}

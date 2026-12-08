@@ -1,0 +1,188 @@
+[
+  {
+    "id": "TC-001",
+    "category": "create_tracker",
+    "title": "Create a generic Reading tracker with date, book, pages, minutes, and shelf",
+    "turns": [
+      "Create a Reading table to track book, pages read, minutes spent, and shelf (Fiction, Non-fiction, Reference)",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "table.change",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-002",
+    "category": "food_logging",
+    "title": "Messy multi-item entry in one utterance",
+    "turns": [
+      "had 3 boiled eggs, 2 slices sourdough toast, and 1 cup black coffee this morning"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-003",
+    "category": "food_logging",
+    "title": "Proportional scaling from stored boiled egg baseline (2 count -> 5 count)",
+    "turns": [
+      "logged 5 boiled eggs for lunch"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-004",
+    "category": "food_logging",
+    "title": "Near-match disambiguation without silent mis-copying",
+    "turns": [
+      "had 1 scrambled egg wrap for evening snack"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-005",
+    "category": "modify_tracker_data",
+    "title": "Conversational quantity correction on a just-logged row",
+    "turns": [
+      "change today's boiled egg entry from 2 to 4 eggs",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.correct",
+      "table.query",
+      "tracker.read",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-006",
+    "category": "modify_tracker_data",
+    "title": "Date-shift logging for yesterday without polluting today",
+    "turns": [
+      "yesterday I weighed 84.6 kg, log that for yesterday"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-007",
+    "category": "modify_tracker_data",
+    "title": "Move an entry date from today to yesterday via follow-up",
+    "turns": [
+      "actually move today's 84.5 kg weight entry to yesterday",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "tracker.correct",
+      "table.query",
+      "tracker.read",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-008",
+    "category": "muscle_training",
+    "title": "Multi-set training batch with load, reps, and RPE",
+    "turns": [
+      "did 3 sets today: Bench press 65kg x 8 at RPE 8.5, Incline dumbbell press 24kg x 10 at RPE 8, and Cable fly 15kg x 12 at RPE 9"
+    ],
+    "expectedToolsAny": [
+      "tracker.propose",
+      "entry.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-009",
+    "category": "create_tracker",
+    "title": "Generic Car Fuel table creation and multi-field entry",
+    "turns": [
+      "Make a Car fuel table with date, station, litres, odometer_km, and cost",
+      "yes",
+      "filled 38.5 litres at Shell station, odometer 14250 km, cost 3927"
+    ],
+    "expectedToolsAny": [
+      "tracker.design",
+      "table.change",
+      "tracker.propose"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-010",
+    "category": "modify_tracker_data",
+    "title": "Delete a specific logged row with confirmation",
+    "turns": [
+      "remove today's boiled egg entry",
+      "yes"
+    ],
+    "expectedToolsAny": [
+      "entry.remove",
+      "table.query",
+      "tracker.read",
+      "change.confirm"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": true
+  },
+  {
+    "id": "TC-011",
+    "category": "dashboards_visuals",
+    "title": "Visual trend query over stored weight entries without mutating rows",
+    "turns": [
+      "show me my weight trend chart for the last 14 days"
+    ],
+    "expectedToolsAny": [
+      "page.show",
+      "view.compose",
+      "table.query",
+      "data.read"
+    ],
+    "expectsVisual": true,
+    "expectsSavedOrStaged": false
+  },
+  {
+    "id": "TC-012",
+    "category": "coaching_vague_edge",
+    "title": "Read-only summary question must never stage or mutate rows",
+    "turns": [
+      "what have I logged today across my tables?"
+    ],
+    "expectedToolsAny": [
+      "table.query",
+      "tracker.read",
+      "workspace.snapshot",
+      "data.read"
+    ],
+    "expectsVisual": false,
+    "expectsSavedOrStaged": false
+  }
+]

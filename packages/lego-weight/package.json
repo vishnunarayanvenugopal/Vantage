@@ -1,0 +1,11 @@
+{
+  "name": "@life-os/lego-weight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@life-os/kernel-contracts": "workspace:*",
+    "@life-os/health-contracts": "workspace:*"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "kind": "reviewable-component-inventory-not-kernel-manifest-schema",
+  "minimumTrustAnchor": "Host/container enforcement, trusted loader and locally administered verifier public-key pin; never writable by candidate",
+  "components": [
+    {"owner":"health.food","paths":["packages/lego-food/**"],"class":"application","aiEdit":"approved candidate source only"},
+    {"owner":"health.nutrition","paths":["packages/lego-nutrition/**"],"class":"application","aiEdit":"future explicitly approved scope"},
+    {"owner":"health.weight","paths":["packages/lego-weight/**"],"class":"application","aiEdit":"future explicitly approved scope"},
+    {"owner":"health.dashboard","paths":["packages/lego-dashboard/**"],"class":"application","aiEdit":"future explicitly approved scope"},
+    {"owner":"protected.kernel","paths":["packages/kernel-*/**","packages/health-contracts/**","apps/health-cli/src/app.ts"],"class":"protected-platform","aiEdit":"proposal only; separate human-governed changes"},
+    {"owner":"platform.health-cli","paths":["apps/health-cli/src/main.ts","apps/health-cli/src/demo.ts"],"class":"platform","aiEdit":"outside current candidate scope"},
+    {"owner":"platform.ai-provider","paths":["apps/builder/src/provider.ts","tooling/model-eval/**"],"class":"platform","aiEdit":"outside current candidate scope; credentials brokered only by trusted transport"},
+    {"owner":"protected.builder-controller","paths":["apps/builder/src/agent.ts","apps/builder/src/contracts.ts","apps/builder/src/budget.ts","apps/builder/src/tasks.ts","apps/builder/src/demo.ts","apps/builder/src/impact.ts","apps/builder/src/verification.ts"],"class":"protected-platform","aiEdit":"never by candidate; this phase's trusted engineering implementation is reviewable"},
+    {"owner":"protected.verification-and-impact","paths":["apps/sandbox-runner/**","tooling/impact-cli/**","governance/**","tests/**","tooling/collect-phase04-evidence.ts","tooling/run-phase04-checks.mjs","tooling/phase02-inputs.*","tooling/verify-phase02-evidence.ts","tooling/verify-legacy.mjs","tooling/manifest-report.ts"],"class":"protected-platform","aiEdit":"never by candidate"},
+    {"owner":"protected.build-bootstrap","paths":["package.json","pnpm-lock.yaml","pnpm-workspace.yaml","tsconfig*.json","eslint.config.js","vitest.config.ts",".gitignore"],"class":"trusted-bootstrap","aiEdit":"never by candidate; pinned third-party dependencies belong to owning artifacts"},
+    {"owner":"platform.documentation-and-evidence","paths":["docs/**","evidence/**","handoffs/**","README.md","AGENTS.md"],"class":"review-assets","aiEdit":"candidate may propose own documentation only; cannot replace trusted evidence"},
+    {"owner":"historical.handoff","paths":["life-os-codex-handoff/**"],"class":"historical-reference","aiEdit":"preserve unchanged"}
+  ],
+  "limits": ["Local inventory, not an installed kernel registry or proof of complete artifact packaging", "Related files are grouped by owning component; one function is not one LEGO", "Protected engineering components are modular but never self-approvable"]
+}

@@ -1,0 +1,34 @@
+PODS:
+  - Capacitor (7.6.11):
+    - CapacitorCordova
+  - CapacitorCordova (7.6.11)
+  - CapacitorHaptics (7.0.5):
+    - Capacitor
+  - CapacitorNetwork (7.0.4):
+    - Capacitor
+
+DEPENDENCIES:
+  - "Capacitor (from `../../../../node_modules/.pnpm/@capacitor+ios@7.6.11_@capacitor+core@7.6.11/node_modules/@capacitor/ios`)"
+  - "CapacitorCordova (from `../../../../node_modules/.pnpm/@capacitor+ios@7.6.11_@capacitor+core@7.6.11/node_modules/@capacitor/ios`)"
+  - "CapacitorHaptics (from `../../../../node_modules/.pnpm/@capacitor+haptics@7.0.5_@capacitor+core@7.6.11/node_modules/@capacitor/haptics`)"
+  - "CapacitorNetwork (from `../../../../node_modules/.pnpm/@capacitor+network@7.0.4_@capacitor+core@7.6.11/node_modules/@capacitor/network`)"
+
+EXTERNAL SOURCES:
+  Capacitor:
+    :path: "../../../../node_modules/.pnpm/@capacitor+ios@7.6.11_@capacitor+core@7.6.11/node_modules/@capacitor/ios"
+  CapacitorCordova:
+    :path: "../../../../node_modules/.pnpm/@capacitor+ios@7.6.11_@capacitor+core@7.6.11/node_modules/@capacitor/ios"
+  CapacitorHaptics:
+    :path: "../../../../node_modules/.pnpm/@capacitor+haptics@7.0.5_@capacitor+core@7.6.11/node_modules/@capacitor/haptics"
+  CapacitorNetwork:
+    :path: "../../../../node_modules/.pnpm/@capacitor+network@7.0.4_@capacitor+core@7.6.11/node_modules/@capacitor/network"
+
+SPEC CHECKSUMS:
+  Capacitor: 250655b65c8096215ac00b830c54cfb191c6d863
+  CapacitorCordova: 80bf3c6082e7a03b1dbbef63ffe2b33534a07581
+  CapacitorHaptics: 1b145fa83c622e5383a3bac04ea81e2514f0b0f5
+  CapacitorNetwork: b719d692a8d1310da8d26d6648d3aa1ef1e100e1
+
+PODFILE CHECKSUM: 03a9781f036d60c7910ec26a12d6da60fac715cb
+
+COCOAPODS: 1.17.0

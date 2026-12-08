@@ -1,0 +1,9 @@
+{
+  "version": "health-protected-v1",
+  "requests": [
+    {"name":"existing-grammar","input":{"text":"150g raw chicken","occurredAt":"2026-11-18T07:00:00Z","timeZone":"Asia/Kolkata","idempotencyKey":"protected-1"},"expected":{"proteinG":34.5,"energyKcal":180,"preparation":"raw"}},
+    {"name":"new-grammar","input":{"text":"150 grams raw chicken","occurredAt":"2026-11-19T07:00:00Z","timeZone":"Asia/Kolkata","idempotencyKey":"protected-2"},"expected":{"proteinG":34.5,"energyKcal":180,"preparation":"raw"}},
+    {"name":"negative-quantity","input":{"text":"-2g raw chicken","occurredAt":"2026-11-18T07:00:00Z","timeZone":"Asia/Kolkata","idempotencyKey":"protected-negative"},"expectError":true},
+    {"name":"invalid-unit","input":{"text":"150ml raw chicken","occurredAt":"2026-11-18T07:00:00Z","timeZone":"Asia/Kolkata","idempotencyKey":"protected-unit"},"expectError":true}
+  ]
+}

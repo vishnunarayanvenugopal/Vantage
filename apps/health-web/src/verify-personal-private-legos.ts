@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { Pool } from 'pg';
+import { startLocalDatabase } from './local-db.js';
+import { grantPolicy } from './personal-policy.js';
+import { requestPrivateLego, listPrivateBuilds, listPrivateNotifications, privateLegoAllowed,
+  runPrivateBuildOnce, setPrivateOptIn } from './personal-private-legos.js';
+
+const checks: string[] = [];
+const db = await startLocalDatabase(undefined, 'personal');
+const owner = new Pool({ connectionString: db.ownerUrl });
+const runtime = new Pool({ connectionString: db.personalUrl!() });
+try {
+  await assert.rejects(() => requestPrivateLego(runtime, 'synthetic-personal', 'peer', 'raw daily weight'), /owner mismatch/);
+  checks.push('forged owner rejected by database');
+  const request = await requestPrivateLego(runtime, 'synthetic-personal', 'owner', 'raw daily weight chart');
+  assert.equal(request.status, 'REQUESTED');
+  assert.equal(await runPrivateBuildOnce(owner), 'NO_WORK');
+  assert.equal((await listPrivateBuilds(runtime, 'synthetic-personal', 'owner'))[0]?.status, 'REQUESTED');
+  checks.push('no owner consent leaves request queued');
+  await assert.rejects(() => requestPrivateLego(runtime, 'synthetic-personal', 'owner', 'raw daily weight'), /duplicate key/);
+  checks.push('duplicate active recipe refused');
+  assert.equal(await setPrivateOptIn(runtime, 'owner', true), false);
+  checks.push('opt-in before availability denied');
+  await grantPolicy(runtime, { workspace: 'synthetic-personal', owner: 'owner', allowedRecipes: ['raw-weight'], maxTtlMinutes: 60 });
+  assert.equal(await runPrivateBuildOnce(owner), 'BUILT');
+  const builds = await listPrivateBuilds(runtime, 'synthetic-personal', 'owner');
+  assert.equal(builds[0]?.status, 'AVAILABLE_DISABLED');
+  assert.equal((await listPrivateNotifications(runtime, 'synthetic-personal', 'owner')).length, 1);
+  assert.equal((await listPrivateNotifications(runtime, 'synthetic-personal', 'peer')).length, 0);
+  checks.push('two candidates verified and requester alone notified');
+  assert.equal(await privateLegoAllowed(runtime, 'synthetic-personal', 'owner'), false);
+  assert.equal(await setPrivateOptIn(runtime, 'owner', true), true);
+  assert.equal(await privateLegoAllowed(runtime, 'synthetic-personal', 'owner'), true);
+  await setPrivateOptIn(runtime, 'owner', false);
+  assert.equal(await privateLegoAllowed(runtime, 'synthetic-personal', 'owner'), false);
+  checks.push('off by default, explicit opt-in and rollback');
+  const cancelled = await requestPrivateLego(runtime, 'synthetic-personal', 'owner', 'another raw daily weight chart');
+  const cancel = await runtime.query('SELECT personal_cancel_lego_build($1,$2) AS cancelled', ['owner', cancelled.id]);
+  assert.equal(cancel.rows[0]?.cancelled, true);
+  assert.equal(await runPrivateBuildOnce(owner), 'NO_WORK');
+  assert.equal((await listPrivateNotifications(runtime, 'synthetic-personal', 'owner')).length, 1);
+  checks.push('cancelled queued build produces no notification');
+  const stale = await requestPrivateLego(runtime, 'synthetic-personal', 'owner', 'recover raw daily weight chart');
+  await owner.query("UPDATE personal_lego_builds SET status='BUILDING',updated_at=now()-interval '2 minutes' WHERE id=$1", [stale.id]);
+  assert.equal(await runPrivateBuildOnce(owner), 'BUILT');
+  assert.equal((await listPrivateBuilds(runtime, 'synthetic-personal', 'owner'))[0]?.status, 'AVAILABLE_DISABLED');
+  checks.push('stale build lease re-verifies after a crash');
+  const domain = await owner.query('SELECT (SELECT count(*) FROM food_entries)::int AS food,(SELECT count(*) FROM weight_measurements)::int AS weight');
+  assert.deepEqual(domain.rows[0], { food: 0, weight: 0 });
+  checks.push('candidate workflow wrote no health records');
+  console.log(JSON.stringify({ status: 'PASS', count: checks.length, checks }, null, 2));
+} finally { await runtime.end(); await owner.end(); await db.close(); }

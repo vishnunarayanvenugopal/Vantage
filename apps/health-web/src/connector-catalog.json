@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "disclaimer": "Vantage organizes personal self-tracking records and is not a medical device or clinical advisor.",
+  "sources": [
+    {
+      "id": "apple-health",
+      "label": "Apple Health",
+      "platform": "ios",
+      "metrics": [
+        { "key": "active_energy_burned", "label": "Active energy burned", "unit": "kcal", "aggregate": "sum" },
+        { "key": "basal_energy_burned", "label": "Resting energy burned", "unit": "kcal", "aggregate": "sum" },
+        { "key": "total_energy_burned", "label": "Total daily energy burned", "unit": "kcal", "aggregate": "sum" },
+        { "key": "step_count", "label": "Daily steps", "unit": "steps", "aggregate": "sum" },
+        { "key": "body_mass", "label": "Body mass", "unit": "kg", "aggregate": "latest" },
+        { "key": "sleep_hours", "label": "Sleep duration", "unit": "h", "aggregate": "sum" }
+      ]
+    },
+    {
+      "id": "health-connect",
+      "label": "Google Health Connect",
+      "platform": "android",
+      "metrics": [
+        { "key": "active_energy_burned", "label": "Active energy burned", "unit": "kcal", "aggregate": "sum" },
+        { "key": "total_energy_burned", "label": "Total daily energy burned", "unit": "kcal", "aggregate": "sum" },
+        { "key": "step_count", "label": "Daily steps", "unit": "steps", "aggregate": "sum" },
+        { "key": "body_mass", "label": "Body mass", "unit": "kg", "aggregate": "latest" },
+        { "key": "sleep_hours", "label": "Sleep duration", "unit": "h", "aggregate": "sum" }
+      ]
+    },
+    {
+      "id": "cdsl-portfolio",
+      "label": "CDSL / Broker Portfolio Statement (CSV / CAS)",
+      "platform": "web",
+      "metrics": [
+        { "key": "portfolio_value", "label": "Total portfolio value", "unit": "INR", "aggregate": "latest" },
+        { "key": "invested_amount", "label": "Total invested amount", "unit": "INR", "aggregate": "latest" },
+        { "key": "unrealized_pnl", "label": "Unrealized gain / loss", "unit": "INR", "aggregate": "latest" },
+        { "key": "holdings_count", "label": "Active holdings count", "unit": "count", "aggregate": "latest" }
+      ]
+    }
+  ]
+}

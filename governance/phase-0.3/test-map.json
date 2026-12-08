@@ -1,0 +1,130 @@
+{
+  "version": "impact-policy-v1",
+  "suites": [
+    {
+      "file": "tests/health.test.ts",
+      "capabilities": [
+        "food.create",
+        "food.list",
+        "nutrition.calculate",
+        "nutrition.summarize",
+        "weight.add",
+        "weight.trend",
+        "dashboard.summary"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/cli.test.ts",
+      "capabilities": [
+        "food.create",
+        "weight.add",
+        "dashboard.summary"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/additional-negatives.test.ts",
+      "capabilities": [
+        "food.create",
+        "nutrition.calculate"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/kernel.test.ts",
+      "capabilities": [],
+      "mandatory": true
+    },
+    {
+      "file": "tests/boundaries.test.ts",
+      "capabilities": [],
+      "mandatory": true
+    },
+    {
+      "file": "tests/phase02/evidence.test.ts",
+      "capabilities": [],
+      "mandatory": true
+    },
+    {
+      "file": "tests/phase03/impact.test.ts",
+      "capabilities": [],
+      "mandatory": true
+    },
+    {
+      "file": "tests/acceptance/food.test.ts",
+      "capabilities": [
+        "food.create",
+        "food.list"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/acceptance/nutrition.test.ts",
+      "capabilities": [
+        "nutrition.calculate",
+        "nutrition.summarize"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/acceptance/weight.test.ts",
+      "capabilities": [
+        "weight.add",
+        "weight.trend"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/acceptance/dashboard.test.ts",
+      "capabilities": [
+        "dashboard.summary"
+      ],
+      "mandatory": false
+    },
+    {
+      "file": "tests/independence/career.test.ts",
+      "capabilities": [],
+      "mandatory": false
+    }
+  ],
+  "events": [],
+  "sharedRuntimeFiles": [
+    "packages/kernel-contracts/src/index.ts",
+    "packages/kernel-router/src/index.ts"
+  ],
+  "policyFiles": [
+    "apps/health-cli/src/app.ts"
+  ],
+  "schemaFiles": [
+    "packages/health-contracts/src/index.ts"
+  ],
+  "fullSuitePrefixes": [
+    "packages/kernel-",
+    "packages/health-contracts/",
+    "tooling/impact-cli/",
+    "governance/",
+    "apps/sandbox-runner/",
+    "apps/",
+    "tooling/"
+  ],
+  "fullSuiteFiles": [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "vitest.config.ts",
+    "eslint.config.js",
+    "apps/health-cli/src/app.ts"
+  ],
+  "alwaysRunSecurity": true,
+  "cacheLifetimeMs": 300000,
+  "runtimeImports": [
+    {
+      "file": "governance/phase-0.2/candidate-harness.mjs",
+      "specifier": "/candidate/src/food.mjs",
+      "boundary": "phase02-isolated-food-candidate"
+    }
+  ]
+}

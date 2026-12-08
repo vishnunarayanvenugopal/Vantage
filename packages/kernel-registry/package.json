@@ -1,0 +1,12 @@
+{
+  "name": "@life-os/kernel-registry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@life-os/kernel-contracts": "workspace:*",
+    "@life-os/kernel-policy": "workspace:*",
+    "semver": "7.7.3"
+  }
+}

@@ -1,0 +1,750 @@
+[
+  {
+    "id": "text",
+    "group": "words",
+    "describe": "Plain words.",
+    "slots": {
+      "text": [
+        "text"
+      ]
+    },
+    "optionalSlots": {
+      "calculation": [
+        "text"
+      ],
+      "table": [
+        "text"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "textSize",
+      "align",
+      "bundleKind"
+    ]
+  },
+  {
+    "id": "summary",
+    "group": "numbers",
+    "describe": "Consolidated metric summary with progress.",
+    "slots": {
+      "title": [
+        "text"
+      ]
+    },
+    "optionalSlots": {
+      "calculation": [
+        "text"
+      ],
+      "table": [
+        "text"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ],
+      "summarySpec": [
+        "text"
+      ]
+    },
+    "options": [
+      "height",
+      "tone",
+      "viewPeriod",
+      "rangeFrom",
+      "rangeTo",
+      "section",
+      "periodHost",
+      "editHost",
+      "accent"
+    ]
+  },
+  {
+    "id": "number",
+    "group": "numbers",
+    "describe": "One number with its unit. Wave 1 adds change, tiny trend and icon.",
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "targetField": [
+        "number"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "format",
+      "aggregation",
+      "delta",
+      "deltaGood",
+      "spark",
+      "compare"
+    ]
+  },
+  {
+    "id": "line",
+    "group": "trend",
+    "describe": "Line over time. Wave 1 adds several lines, a real side axis, reference line, band and comparison.",
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "yFields": [
+        "number"
+      ],
+      "seriesField": [
+        "text",
+        "string"
+      ],
+      "target": [
+        "number"
+      ],
+      "targetField": [
+        "number"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "xAxis",
+      "yAxis",
+      "yStart",
+      "grid",
+      "yMin",
+      "yMax",
+      "palette",
+      "legend",
+      "seriesLimit",
+      "tooltip",
+      "rangeChips",
+      "format",
+      "curve",
+      "points",
+      "labels",
+      "fill",
+      "reference",
+      "band",
+      "compare",
+      "missing"
+    ]
+  },
+  {
+    "id": "area",
+    "group": "trend",
+    "describe": "Filled line over time. Wave 1 adds stacking.",
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "yFields": [
+        "number"
+      ],
+      "seriesField": [
+        "text",
+        "string"
+      ],
+      "target": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "xAxis",
+      "yAxis",
+      "yStart",
+      "grid",
+      "yMin",
+      "yMax",
+      "palette",
+      "legend",
+      "seriesLimit",
+      "tooltip",
+      "rangeChips",
+      "format",
+      "curve",
+      "stack",
+      "reference",
+      "missing"
+    ]
+  },
+  {
+    "id": "bars",
+    "group": "compare",
+    "describe": "Sideways bars, one per label. Wave 1 adds value labels, sorting, groups and more than 12 rows.",
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "yFields": [
+        "number"
+      ],
+      "seriesField": [
+        "text",
+        "string"
+      ],
+      "target": [
+        "number"
+      ],
+      "iconField": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "sort",
+      "limit",
+      "others",
+      "palette",
+      "legend",
+      "seriesLimit",
+      "labels",
+      "format",
+      "stack",
+      "reference",
+      "tooltip",
+      "highlight"
+    ]
+  },
+  {
+    "id": "ring",
+    "group": "progress",
+    "describe": "Circle filled to value over target.",
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "targetField": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "format",
+      "centre",
+      "zones"
+    ]
+  },
+  {
+    "id": "goal",
+    "group": "progress",
+    "describe": "Bar filled to value over target, with the words.",
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "targetField": [
+        "number"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "format",
+      "zones"
+    ]
+  },
+  {
+    "id": "calendar",
+    "group": "calendar",
+    "describe": "Month grid with one coloured cell per day.",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "target": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "scale",
+      "weekStart",
+      "cellLabel",
+      "format",
+      "legend",
+      "tooltip"
+    ]
+  },
+  {
+    "id": "dots",
+    "group": "calendar",
+    "describe": "One dot per day, sized or coloured by value.",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {},
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "scale",
+      "cellLabel",
+      "format"
+    ]
+  },
+  {
+    "id": "table",
+    "group": "rows",
+    "describe": "Rows and columns. Wave 1 adds sorting, totals, paging and cells drawn as bars, colours, pills or tiny lines.",
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "optionalSlots": {
+      "groupField": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "density",
+      "totals",
+      "sortable",
+      "rowLimit",
+      "paging"
+    ]
+  },
+  {
+    "id": "form",
+    "group": "input",
+    "describe": "Box that asks the chat to save an entry.",
+    "slots": {
+      "action": [
+        "action"
+      ]
+    },
+    "optionalSlots": {
+      "tracker": [
+        "text"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "formFields"
+    ]
+  },
+  {
+    "id": "scatter",
+    "group": "relate",
+    "describe": "Dots placed by two numbers. Wave 1 adds axes, dot size, colour groups and a trend line.",
+    "slots": {
+      "xField": [
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "sizeField": [
+        "number"
+      ],
+      "colorField": [
+        "text",
+        "string"
+      ],
+      "labelField": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "xAxis",
+      "yAxis",
+      "yStart",
+      "grid",
+      "yMin",
+      "yMax",
+      "palette",
+      "legend",
+      "seriesLimit",
+      "trend",
+      "labels",
+      "tooltip",
+      "format"
+    ]
+  },
+  {
+    "id": "places",
+    "group": "map",
+    "describe": "Points placed by longitude and latitude. No street map: the page may not load outside pictures.",
+    "slots": {
+      "xField": [
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "labelField": [
+        "text",
+        "string"
+      ],
+      "sizeField": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "tooltip",
+      "palette"
+    ]
+  },
+  {
+    "id": "photos",
+    "group": "input",
+    "describe": "Take or pick a photo and show stored ones.",
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "optionalSlots": {},
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "columns"
+    ]
+  },
+  {
+    "id": "recipe",
+    "group": "custom",
+    "describe": "A picture made from a short list of basic shapes. Kept for legos the person saves in chat.",
+    "slots": {},
+    "optionalSlots": {
+      "xField": [
+        "date",
+        "number",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ],
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate"
+    ]
+  },
+  {
+    "id": "sparkline",
+    "group": "trend",
+    "describe": "Tiny line with no axes, for small cards and table cells.",
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {},
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "points",
+      "fill",
+      "reference"
+    ]
+  },
+  {
+    "id": "columns",
+    "group": "trend",
+    "describe": "Upright bars over time or across a few labels.",
+    "slots": {
+      "xField": [
+        "date",
+        "month",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "yFields": [
+        "number"
+      ],
+      "seriesField": [
+        "text",
+        "string"
+      ],
+      "target": [
+        "number"
+      ],
+      "targetField": [
+        "number"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "icon",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "tapAsk",
+      "animate",
+      "xAxis",
+      "yAxis",
+      "yStart",
+      "grid",
+      "yMin",
+      "yMax",
+      "palette",
+      "legend",
+      "seriesLimit",
+      "tooltip",
+      "rangeChips",
+      "format",
+      "stack",
+      "labels",
+      "reference",
+      "compare",
+      "highlight",
+      "missing"
+    ]
+  },
+  {
+    "id": "regions",
+    "group": "map",
+    "describe": "A figure whose parts light up from logged rows.",
+    "slots": {
+      "tracker": ["text"]
+    },
+    "optionalSlots": {
+      "query": ["text"]
+    },
+    "options": [
+      "subtitle",
+      "height",
+      "emptyText",
+      "figure",
+      "picture",
+      "mapTable",
+      "weeklyTarget",
+      "muscleTargets"
+    ]
+  },
+  {
+    "id": "matrix",
+    "group": "compare",
+    "describe": "Cards grouped into cells by two fields.",
+    "slots": {
+      "rowField": ["text"],
+      "columnField": ["text"],
+      "labelField": ["text"]
+    },
+    "optionalSlots": {
+      "query": ["text"],
+      "statusField": ["text"]
+    },
+    "options": [
+      "subtitle",
+      "emptyText",
+      "mapTable",
+      "linkField",
+      "axisOrder"
+    ]
+  },
+  {
+    "id": "focus-now",
+    "group": "rows",
+    "describe": "One active row at a time with a quick-start countdown and a tucked queue.",
+    "slots": {
+      "query": ["text"],
+      "labelField": ["text"]
+    },
+    "optionalSlots": {
+      "groupField": ["text"],
+      "durationField": ["number"],
+      "statusField": ["text"],
+      "noteField": ["text"]
+    },
+    "options": [
+      "subtitle",
+      "emptyText",
+      "starterSeconds"
+    ]
+  }
+]

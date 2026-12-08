@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "scope": "Synthetic tracker UI and reference data. Updates require owner review.",
+  "files": {
+    "apps/health-web/public/food-catalog.json": "df6d0b3b397dedec025cb4e8e741418e955aa1792c1f9448ba714e2e25593f31",
+    "apps/health-web/public/food-historical-totals.json": "53c530c1eb17778ed7c2637e896adf79d6d21ffb77cfb32afe67ecc9c2e08cf5",
+    "apps/health-web/public/tracker-demo.css": "452647129820cb49786a0fee61738c6b8cd3ba286251f65c05713c4848c5f820",
+    "apps/health-web/public/tracker-demo.html": "028a7a494d4450e3715de55ee7db0f1cac7f48dca2bb095686dbf321cd056d80",
+    "apps/health-web/public/tracker-demo.js": "64dbf59eb43c51e1628b7e384563d51feeb84f4ee0f3d2e0c51c698b3d3cbe89",
+    "apps/health-web/public/tracker-insights.js": "40d64556133adaf93fae1b1c55e650a3e6d1e462995bff2f417ef954b5befb5c",
+    "apps/health-web/public/tracker-math.js": "31906a87cb54bb16d407f394ac6d8c18379144156ead5b2393f1164da9844c5f",
+    "apps/health-web/public/tracker-recovery.js": "24f0de61c7d90172da2b3caeb6a19c420ac96bf5d0a66dfbb67b5c28a68ee505",
+    "apps/health-web/public/tracker-sheet.js": "777214bdfb43b0250c2891d237dfed91f76c23ebc1d2d72e55c38aafecbdf89f",
+    "apps/health-web/public/tracker-supplement-review.js": "4fc57d52da74cc6d7106b1c91493e46a783423cce2a02c67c0bb948a79cdaf81",
+    "apps/health-web/public/tracker-trends.js": "9747cce4f9a16807483492aa7fe681af8545217de06868c1eae1f6914ebedcf2",
+    "apps/health-web/src/supplement-research.ts": "5a8c81d890a3bc6d5c1fee2cf5759764fe218b8df2f4978e031ab5c0fb89f701",
+    "apps/health-web/public/tracker-finance.js": "f1a91430888d3246c7e3ca3f06a7c88740f279586387c6511967cf5f6fa78bdf",
+    "apps/health-web/public/tracker-finance-math.js": "94429244774e67618466e39f10f0387f1612fb39765a00a4bc1a7be292c09bc5",
+    "apps/health-web/public/tracker-career.js": "992b28c78986ca11913cae0b0d4e5dc0e112560a30da06fee738c32c6a884553",
+    "apps/health-web/public/tracker-ui.js": "1275fff9ea4966bb94eaee6ca2b974db3ac7c2adcd4bf9c8a528b696a7c20162"
+  }
+}

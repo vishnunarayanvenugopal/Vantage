@@ -1,0 +1,10 @@
+[
+  { "id": "g", "family": "mass", "toBase": 1, "names": ["g", "gm", "gms", "gram", "grams"] },
+  { "id": "kg", "family": "mass", "toBase": 1000, "names": ["kg", "kilogram", "kilograms"] },
+  { "id": "ml", "family": "volume", "toBase": 1, "names": ["ml", "millilitre", "millilitres", "milliliter", "milliliters"] },
+  { "id": "l", "family": "volume", "toBase": 1000, "names": ["l", "litre", "litres", "liter", "liters"] },
+  { "id": "tsp", "family": "volume", "toBase": 5, "household": true, "names": ["tsp", "teaspoon", "teaspoons"] },
+  { "id": "tbsp", "family": "volume", "toBase": 15, "household": true, "names": ["tbsp", "tablespoon", "tablespoons"] },
+  { "id": "cup", "family": "volume", "toBase": 240, "household": true, "names": ["cup", "cups"] },
+  { "id": "count", "family": "count", "toBase": 1, "names": ["count", "piece", "pieces", "slice", "slices", "egg", "eggs"] }
+]

@@ -1,0 +1,44 @@
+node_modules/
+dist/
+.DS_Store
+.env
+*.tsbuildinfo
+
+.phase-0.2-runs/
+.pnpm-store/
+
+.phase-0.3-runs/
+.phase-0.3-cache/
+
+.phase-0.4-runs/
+
+.phase-0.6-runs/
+
+.phase-1-local/
+.phase-2-runs/
+.phase-3-runs/
+.playwright-cli/
+ios/Vantage/Vantage/SheetAccess.swift
+dist/
+output/
+.DS_Store
+
+# Personal repository boundary: historical employer/provider experiments,
+# evidence captures and internal handoffs stay local and are never committed.
+README.md
+docs/
+evidence/
+handoffs/
+life-os-codex-handoff/
+tooling/model-eval/
+
+# Mobile build outputs & CocoaPods (regenerated via stage:web / cap sync ios)
+apps/mobile/dist/
+apps/mobile/ios/App/Pods/
+apps/mobile/ios/App/App/public/
+apps/mobile/ios/App/DerivedData/
+
+# Never commit personal DB dumps or exported backups
+snapshots/*.sql
+snapshots/*.json
+*.backup.json

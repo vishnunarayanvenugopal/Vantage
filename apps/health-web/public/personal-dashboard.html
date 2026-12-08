@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.svg">
+  <meta name="theme-color" content="#5b4fd6">
+  <title>Vantage · Data visualisation and tracking</title>
+  <link rel="stylesheet" href="/tracker-demo.css?v=m15">
+  <link rel="stylesheet" href="/personal-dashboard.css?v=m34">
+  <link rel="stylesheet" href="/personal-compose.css?v=m34">
+  <link rel="stylesheet" href="/personal-chat-chart.css?v=m30">
+  <link rel="stylesheet" href="/quick-features.css?v=m34">
+  <link rel="stylesheet" href="/daily-audit-panel.css?v=m30">
+  <link rel="stylesheet" href="/voice-live.css?v=m15">
+  <link rel="modulepreload" href="/personal-compose.js?v=m34">
+  <link rel="modulepreload" href="/daily-audit-panel.js?v=m30">
+  <link rel="modulepreload" href="/mobile-offline-queue.js">
+  <link rel="modulepreload" href="/personal-chat-chart.js">
+  <link rel="modulepreload" href="/legos/draw.js">
+  <link rel="modulepreload" href="/legos/dom.js">
+  <link rel="modulepreload" href="/legos/common.js">
+  <link rel="modulepreload" href="/legos/format.js">
+  <link rel="modulepreload" href="/legos/stats.js">
+  <link rel="modulepreload" href="/legos/pure.js">
+  <link rel="modulepreload" href="/legos/table.js">
+  <link rel="modulepreload" href="/legos/number.js">
+  <link rel="modulepreload" href="/legos/numbers.js">
+  <link rel="modulepreload" href="/legos/progress.js">
+  <link rel="modulepreload" href="/legos/line.js">
+  <link rel="modulepreload" href="/legos/bars.js">
+  <script type="module" src="/personal-dashboard.js?v=m34"></script>
+  <script type="module" src="/onboarding-walkthrough.js?v=m30"></script>
+  <script type="module" src="/quick-features.js?v=m30"></script>
+  <script type="module" src="/daily-audit-panel.js?v=m30"></script>
+  <script type="module" src="/voice-live.js?v=m31"></script>
+  <script type="module" src="/document-import.js?v=m33"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="#compose"><span class="brand-mark" aria-hidden="true">◈</span> Vantage</a>
+    <div class="account-controls">
+      <button id="daily-audit-header-btn" type="button" class="da-header-pill" aria-haspopup="dialog" aria-controls="daily-audit-dialog" hidden>
+        <svg class="da-header-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 3l7 3v5c0 4.8-3 8.9-7 10-4-1.1-7-5.2-7-10V6l7-3Z"/>
+          <path d="m9.2 12.2 2 2 3.8-4"/>
+        </svg>
+        <span id="daily-audit-header-label" class="da-header-label">Review · 0</span>
+      </button>
+      <details id="account-menu" class="qf-account-menu">
+        <summary class="qf-account-trigger" aria-label="Account and settings menu">
+          <svg class="qf-account-avatar" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="8.5" r="3.6"/>
+            <path d="M5.2 19.2c1.4-3.1 4-4.7 6.8-4.7s5.4 1.6 6.8 4.7"/>
+          </svg>
+          <span id="active-account-badge" class="qf-account-name">Account</span>
+          <svg class="qf-account-chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="m7 10 5 5 5-5"/>
+          </svg>
+        </summary>
+        <div class="qf-account-popover" role="menu">
+          <button id="settings-open" type="button" class="qf-menu-item" role="menuitem">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.8 6.8l1.6 1.6M17.6 15.6l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.8 17.2l1.6-1.6M17.6 8.4l1.6-1.6"/></svg>
+            <span>Settings &amp; integrations</span>
+          </button>
+          <button id="share-weekly-recap-btn" type="button" class="qf-menu-item" role="menuitem">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 15v-3M12 15V9M16 15v-5"/></svg>
+            <span>Weekly recap card</span>
+          </button>
+          <hr class="qf-menu-divider">
+          <button id="switch-account" type="button" class="qf-menu-item" role="menuitem">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3l4 4-4 4M20 7H8M8 21l-4-4 4-4M4 17h12"/></svg>
+            <span>Switch account</span>
+          </button>
+          <button id="logout" type="button" class="qf-menu-item qf-menu-signout" role="menuitem">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg>
+            <span>Sign out</span>
+          </button>
+        </div>
+      </details>
+    </div>
+  </header>
+  <main id="journal" hidden>
+    <div id="daily-audit-banner" class="da-banner" role="region" aria-label="Data check notification" hidden>
+      <div class="da-banner-body">
+        <span class="da-banner-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" focusable="false">
+            <path d="M12 3l7 3v5c0 4.8-3 8.9-7 10-4-1.1-7-5.2-7-10V6l7-3Z"/>
+            <path d="M12 8v4.5M12 15.8h.01"/>
+          </svg>
+        </span>
+        <p id="daily-audit-banner-message" class="da-banner-message">We analysed your recent entries and found inaccurate data — we have prepared corrections for you. Approve these changes?</p>
+      </div>
+      <div class="da-banner-actions">
+        <button id="daily-audit-banner-review" type="button" class="da-btn-primary">Review &amp; approve (0)</button>
+        <button id="daily-audit-banner-later" type="button" class="quiet da-btn-quiet">Later</button>
+      </div>
+    </div>
+    <div class="journal-bar">
+      <nav aria-label="Vantage pages">
+        <a href="#boards" data-page="boards">Dashboards</a>
+        <a href="#trackers" data-page="trackers">Trackers</a>
+        <a href="#compose" data-page="compose">Compose</a>
+      </nav>
+      <input id="day" type="hidden" aria-hidden="true" tabindex="-1">
+    </div>
+    <p id="status" role="status" class="notice"></p>
+    <section id="page-boards" class="page" hidden>
+      <h1>Dashboards</h1>
+      <p class="muted">Saved views. Open one to make it the dashboard you see.</p>
+      <div id="board-list" class="picker-list"></div>
+      <p id="board-note" class="notice" role="status"></p>
+    </section>
+    <section id="page-trackers" class="page" hidden>
+      <div class="section-head">
+        <h1>Trackers</h1>
+        <button id="open-doc-import-btn" type="button" class="quiet">Import CSV / PDF</button>
+      </div>
+      <p class="muted">Open a table, edit the cells, then save. Nothing is written until you save.</p>
+      <div id="tracker-list" class="picker-list"></div>
+      <details id="tracker-trash-wrap" class="qf-tracker-trash" hidden>
+        <summary id="tracker-trash-summary">Recently deleted (7-day recovery)</summary>
+        <div id="tracker-trash-list" class="picker-list"></div>
+      </details>
+      <div id="tracker-sheet" hidden>
+        <div class="section-head">
+          <button id="tracker-back" type="button" class="quiet">All trackers</button>
+          <h2 id="tracker-sheet-title">Table</h2>
+          <div>
+            <button id="tracker-add" type="button" class="quiet">Add row</button>
+            <button id="tracker-save" type="button">Save</button>
+          </div>
+        </div>
+        <div class="sheet-wrap"><table id="tracker-grid"></table></div>
+        <p id="tracker-note" class="notice" role="status"></p>
+      </div>
+    </section>
+    <section id="page-dashboard" class="page" hidden>
+      <h1>Dashboard</h1>
+      <section id="active-personal-view" class="panel compose-preview" hidden>
+        <div class="compose-preview-head">
+          <div><h2 id="active-personal-title">My dashboard</h2><p id="active-personal-meta" class="muted"></p></div>
+          <button id="dashboard-print-page" type="button" class="quiet qf-icon-only-btn" aria-label="Print dashboard" title="Print dashboard">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 8V4h10v4M6 17H4.5A1.5 1.5 0 0 1 3 15.5v-5A2.5 2.5 0 0 1 5.5 8h13A2.5 2.5 0 0 1 21 10.5v5a1.5 1.5 0 0 1-1.5 1.5H18"/><rect x="7" y="14" width="10" height="6" rx="1"/></svg>
+          </button>
+        </div>
+        <div id="active-personal-grid" class="compose-grid dashboard-board dashboard-print-root"></div>
+      </section>
+      <div id="standard-dashboard-overview" hidden></div>
+      <div id="standard-dashboard-main" hidden></div>
+    </section>
+    <section id="page-compose" class="page" hidden>
+      <div class="compose-layout">
+        <aside id="compose-threads" class="compose-threads" aria-label="Chats">
+          <button type="button" class="compose-thread-scrim" hidden aria-label="Close chats"></button>
+          <div class="compose-thread-toolbar">
+            <button id="compose-thread-collapse" type="button" class="compose-thread-icon" aria-expanded="true" aria-controls="compose-thread-panel" aria-label="Collapse chats">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6 9 12l6 6"/></svg>
+            </button>
+            <button id="compose-thread-new" type="button" aria-label="New chat">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>
+              <span>New chat</span>
+            </button>
+          </div>
+          <div id="compose-thread-panel" class="compose-thread-panel">
+            <label class="compose-thread-search">
+              <span class="compose-thread-search-label">Search chats</span>
+              <input id="compose-thread-search" type="search" placeholder="Search chats" autocomplete="off">
+            </label>
+            <p id="compose-thread-note" class="compose-thread-note" role="status"></p>
+            <ol id="compose-thread-list" aria-label="Chats"></ol>
+            <details id="compose-thread-archived" class="compose-thread-archived">
+              <summary>Archived</summary>
+              <ol id="compose-thread-archived-list" aria-label="Archived chats"></ol>
+            </details>
+          </div>
+        </aside>
+        <section class="panel compose-panel">
+          <div class="compose-classic-intro">
+            <h1>Compose a private dashboard</h1>
+            <p class="muted">Ask for a chart, table or summary. Typed requests and finalized transcripts can go to the configured model. Microphone audio is processed on-device. Dashboard data is loaded locally after the layout passes validation.</p>
+            <a href="#compose">Back to conversation canvas</a>
+          </div>
+          <div id="compose-empty" hidden></div>
+          <section class="conversation-dock" aria-label="Vantage conversation">
+          <div class="compose-heading qf-compact-heading">
+            <button id="compose-thread-open" type="button" class="qf-icon-only-btn" aria-label="Chats" title="Chats" aria-controls="compose-threads">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+            </button>
+            <button id="compose-thread-heading" type="button" class="qf-thread-title-chip" title="Switch or rename chat">New chat</button>
+            <p id="compose-thread-summary" hidden></p>
+          </div>
+          <p id="compose-model-banner" class="conversation-banner" role="status" hidden>The model did not answer, and the journal was not changed.</p>
+          <div id="compose-history-controls" hidden>
+            <button id="compose-earlier" type="button" class="qf-icon-only-btn" aria-label="Earlier messages" title="Earlier messages" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4.5v4h4M12 7.5v4.8l3.2 1.9"/></svg>
+            </button>
+            <button id="compose-history-toggle" type="button" aria-controls="compose-history" aria-expanded="true" aria-label="Hide history" title="Hide history">
+              <span>Hide history</span>
+            </button>
+          </div>
+          <section id="chat-place" class="chat-place" hidden>
+            <div id="chat-place-body"></div>
+          </section>
+          <ol id="compose-history" tabindex="0" aria-label="Conversation history" role="log" aria-live="polite"></ol>
+          <div id="compose-reply-live" class="conversation-live" aria-live="polite"></div>
+          <div id="today-focus-strip" class="qf-focus-strip" aria-label="Today's focus" hidden></div>
+          <form id="compose-form" class="compose-form">
+            <label for="compose-request" class="conversation-label">Message Vantage</label>
+            <textarea id="compose-request" name="request" maxlength="4000" placeholder="Log, ask, or build a chart…" required></textarea>
+            <details class="compose-settings">
+              <summary class="compose-icon-button compose-more" aria-label="More options (model)" title="More options (model)"><span aria-hidden="true">⋯</span></summary>
+              <label class="compose-model-label" for="compose-model">Model<select id="compose-model" name="model" aria-label="Conversation model"><option value="auto">Auto · configured model</option><option value="local">Local fallback</option></select></label>
+            </details>
+            <button type="submit" class="compose-icon-button" aria-label="Send" title="Send message">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 19V5m-6 6 6-6 6 6"/>
+              </svg>
+              <span class="compose-btn-label">Send</span>
+            </button>
+            <button id="compose-mic" type="button" class="quiet compose-icon-button" aria-label="Start mic" title="Start microphone">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="9" y="2.5" width="6" height="12" rx="3"/>
+                <path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5m-3 0h6"/>
+              </svg>
+              <span class="compose-btn-label">Mic</span>
+            </button>
+          </form>
+          <p id="compose-reply-playback" class="compose-reply-playback" role="status" hidden></p>
+          <div id="compose-voice" hidden>
+            <div class="compose-mic-stage" aria-live="polite">
+              <div class="compose-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <button id="compose-mic-center" type="button" class="compose-center-mic" aria-label="Pause microphone" title="Pause microphone">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5m-3 0h6"/></svg>
+              </button>
+            </div>
+            <p id="compose-transcript" tabindex="0" aria-label="Live transcript"></p>
+            <div class="compose-voice-actions">
+              <button id="compose-speech-stop" type="button" class="quiet" hidden>Stop speaking</button>
+              <button id="compose-mic-stop" type="button" class="quiet">End voice chat</button>
+            </div>
+          </div>
+          <p id="compose-speech-status" role="status"></p>
+          </section>
+          <p id="compose-stage" class="compose-stage" role="status" aria-live="polite" hidden></p>
+          <p id="compose-status" class="notice" role="status"></p>
+          <button id="compose-reply-stop" type="button" class="quiet" hidden>Stop speaking</button>
+          <div id="compose-gaps" class="compose-gaps" hidden></div>
+          <div id="compose-builds" class="compose-gaps" hidden aria-live="polite"></div>
+        </section>
+        <section id="compose-preview" class="panel compose-preview" hidden>
+          <div class="compose-preview-head">
+            <div>
+              <h2 id="compose-title">Preview</h2>
+              <p id="compose-meta" class="muted"></p>
+            </div>
+            <div id="compose-controls" class="compose-controls" hidden>
+              <div class="compose-range" role="group" aria-label="Date range">
+                <button type="button" data-range="1">Today</button>
+                <button type="button" data-range="7">7 days</button>
+                <button type="button" data-range="14">14 days</button>
+                <button type="button" data-range="30">30 days</button>
+              </div>
+              <button id="compose-compare" type="button" class="quiet" hidden>Compare 7 vs 28 days</button>
+              <p id="compose-control-note" class="compose-note" role="status" aria-live="polite"></p>
+            </div>
+          </div>
+          <div id="compose-grid" class="compose-grid"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+  <button id="vantage-rail-toggle" type="button" class="vantage-rail-toggle" aria-expanded="false" aria-controls="vantage-rail" aria-label="Toggle menu panel" title="Open menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+  <div id="vantage-rail-scrim" class="vantage-rail-scrim" hidden aria-hidden="true"></div>
+  <nav id="vantage-rail" class="vantage-rail" aria-label="Vantage navigation">
+    <button id="rail-collapse-btn" type="button" class="vantage-rail-btn vantage-rail-collapse" aria-expanded="true" title="Collapse or expand panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg>
+      <span class="vantage-rail-label">Hide panel</span>
+    </button>
+    <button id="rail-boards" type="button" class="vantage-rail-btn" aria-pressed="false" title="Saved dashboards">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.6"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="1.6"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1.6"/><rect x="13.3" y="13.3" width="7.2" height="7.2" rx="1.6"/></svg>
+      <span class="vantage-rail-label">Dashboards</span>
+    </button>
+    <button id="rail-trackers" type="button" class="vantage-rail-btn" aria-pressed="false" title="Your tables">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15"/></svg>
+      <span class="vantage-rail-label">Trackers</span>
+    </button>
+    <button id="rail-about" type="button" class="vantage-rail-btn" aria-pressed="false" title="About &amp; saved notes">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span class="vantage-rail-label">About</span>
+    </button>
+    <button id="dashboard-print" type="button" class="vantage-rail-btn" hidden title="Print dashboard">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 8V4h10v4M6 17H4.5A1.5 1.5 0 0 1 3 15.5v-5A2.5 2.5 0 0 1 5.5 8h13A2.5 2.5 0 0 1 21 10.5v5a1.5 1.5 0 0 1-1.5 1.5H18"/><rect x="7" y="14" width="10" height="6" rx="1"/></svg>
+      <span class="vantage-rail-label">Print</span>
+    </button>
+    <button id="rail-recap" type="button" class="vantage-rail-btn" title="Weekly recap card">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 15v-3M12 15V9M16 15v-5"/></svg>
+      <span class="vantage-rail-label">Weekly recap</span>
+    </button>
+    <button id="rail-settings" type="button" class="vantage-rail-btn" title="Settings &amp; integrations">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.8 6.8l1.6 1.6M17.6 15.6l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.8 17.2l1.6-1.6M17.6 8.4l1.6-1.6"/></svg>
+      <span class="vantage-rail-label">Settings</span>
+    </button>
+  </nav>
+  <dialog id="entry-dialog">
+    <form id="entry-form">
+      <div class="section-head"><h2 id="entry-title">Log entry</h2><button type="button" class="quiet" data-close="entry-dialog">Close</button></div>
+      <div class="fields">
+        <label>Date<input name="date" type="date" required></label>
+        <label>Time<input name="time" type="time" required></label>
+      </div>
+      <label id="food-field">Food and quantity<input name="text" maxlength="200" placeholder="500ml milk, 2 eggs"></label>
+      <label id="weight-field">Weight (kg)<input name="weightKg" type="number" min="0.01" max="1000" step="any"></label>
+      <p role="alert" class="form-error"></p>
+      <button>Save entry</button>
+    </form>
+  </dialog>
+  <dialog id="settings-dialog" class="qf-clean-settings">
+    <div class="section-head qf-settings-header">
+      <h2>Settings</h2>
+      <button type="button" class="quiet" data-close="settings-dialog">Done</button>
+    </div>
+
+    <div class="qf-settings-tabs" role="tablist" aria-label="Settings sections">
+      <button type="button" role="tab" id="settings-tab-profile" class="qf-settings-tab" data-settings-tab="profile" aria-controls="settings-panel-profile" aria-selected="true">Profile &amp; Theme</button>
+      <button type="button" role="tab" id="settings-tab-voice" class="qf-settings-tab" data-settings-tab="voice" aria-controls="settings-panel-voice" aria-selected="false">Voice &amp; Devices</button>
+      <button type="button" role="tab" id="settings-tab-privacy" class="qf-settings-tab" data-settings-tab="privacy" aria-controls="settings-panel-privacy" aria-selected="false">Data &amp; Privacy</button>
+    </div>
+
+    <div id="settings-panel-profile" class="qf-settings-panel" role="tabpanel" aria-labelledby="settings-tab-profile" data-settings-panel="profile">
+      <form id="profile-form">
+        <div class="fields qf-compact-fields">
+          <label>Height (cm)<input name="heightCm" type="number" min="1" max="300" step="any"></label>
+          <label>Age<input name="age" type="number" min="1" max="130"></label>
+          <label>Gender<select name="gender">
+            <option value="">Select</option><option value="female">Female</option><option value="male">Male</option>
+            <option value="non-binary">Non-binary</option><option value="prefer-not-to-say">Prefer not to say</option>
+          </select></label>
+          <label>Activity<input name="activity" type="number" min="1" max="2.5" step="0.1" title="1.2 rest to 1.9 very active"></label>
+          <label class="qf-field-full">Goal<input name="goal" maxlength="200" placeholder="What you are working toward…"></label>
+        </div>
+        <details class="qf-sub-details" open>
+          <summary>Saved numbers</summary>
+          <section id="profile-values" aria-labelledby="profile-values-title">
+            <h3 id="profile-values-title" class="qf-sr-only">Saved numbers</h3>
+            <div id="profile-value-list"></div>
+            <button id="profile-value-add" type="button" class="quiet">Add a value</button>
+          </section>
+        </details>
+        <p role="alert" class="form-error"></p>
+        <button>Save profile</button>
+      </form>
+
+      <section class="qf-settings-group" aria-label="Appearance">
+        <div class="theme-picker" aria-label="Appearance">
+          <h3>Theme</h3>
+          <div class="theme-options" role="group" aria-label="Colour theme">
+            <button type="button" class="theme-option" data-preset="bright" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span>Bright</button>
+            <button type="button" class="theme-option" data-preset="calm" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span>Calm</button>
+            <button type="button" class="theme-option" data-preset="dark" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span>Dark</button>
+            <button type="button" class="theme-option" data-preset="contrast" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span>Contrast</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="settings-panel-voice" class="qf-settings-panel" role="tabpanel" aria-labelledby="settings-tab-voice" data-settings-panel="voice" hidden>
+      <section class="qf-settings-group" aria-label="Voice playback">
+        <h3>Voice</h3>
+        <div class="voice-preferences" aria-label="Voice playback">
+          <div class="qf-voice-row">
+            <label class="qf-voice-select-wrap">Voice<select id="voice-choice"><option value="">Best available</option></select></label>
+            <button id="voice-sample" type="button" class="quiet">Try voice</button>
+          </div>
+          <p id="voice-choice-status" class="hint" role="status"></p>
+          <details class="qf-sub-details">
+            <summary>Voice speed &amp; hands-free tuning</summary>
+            <div class="qf-voice-advanced">
+              <label>Rate<input id="voice-rate" type="range" min="0.75" max="1.25" step="0.05" value="1"></label>
+              <label>Pitch<input id="voice-pitch" type="range" min="0.8" max="1.2" step="0.05" value="1"></label>
+              <label class="voice-typed-choice"><input id="voice-read-typed" type="checkbox"> Speak replies to typed messages</label>
+              <label class="voice-typed-choice"><input id="voice-barge-in" type="checkbox"> Hands-free barge-in (headphones)</label>
+              <label class="voice-typed-choice"><input id="voice-cues" type="checkbox" checked> Turn sounds</label>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section class="qf-settings-group" aria-labelledby="integrations-heading">
+        <h3 id="integrations-heading">Devices &amp; connectors</h3>
+        <div class="qf-integrations-grid" role="group" aria-label="Connect voice and data sources">
+          <button type="button" class="qf-integration-tile" data-integration-target="alexa-settings" aria-expanded="false">
+            <span class="qf-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.5c1.8 1.5 5.2 1.5 7 0"/></svg>
+            </span>
+            <span class="qf-tile-label">Alexa &amp; Echo</span>
+            <span class="qf-tile-badge" id="alexa-tile-badge">Voice</span>
+          </button>
+          <button type="button" class="qf-integration-tile" data-integration-target="siri-settings" aria-expanded="false">
+            <span class="qf-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4"/></svg>
+            </span>
+            <span class="qf-tile-label">Siri &amp; Watch</span>
+            <span class="qf-tile-badge">Shortcuts</span>
+          </button>
+          <button type="button" class="qf-integration-tile" data-integration-target="connectors-settings" aria-expanded="false">
+            <span class="qf-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 20.5s-7-4.4-7-10.2A4.3 4.3 0 0 1 9.3 6c1.2 0 2.1.6 2.7 1.5.6-.9 1.5-1.5 2.7-1.5A4.3 4.3 0 0 1 19 10.3c0 5.8-7 10.2-7 10.2Z"/></svg>
+            </span>
+            <span class="qf-tile-label">Connectors</span>
+            <span class="qf-tile-badge">Auto-sync</span>
+          </button>
+        </div>
+
+        <section id="alexa-settings" class="qf-integration-panel" aria-labelledby="alexa-title" hidden>
+          <h2 id="alexa-title">Alexa &amp; Echo speaker</h2>
+          <div class="setup-copy-actions">
+            <button id="alexa-pair-btn" type="button" class="quiet">Pair Echo (6-digit code)</button>
+            <button id="alexa-test-speak-btn" type="button" class="quiet">Test speak</button>
+            <button id="alexa-test-briefing-btn" type="button" class="quiet">Test briefing</button>
+            <button id="alexa-unlink-btn" type="button" class="quiet" hidden>Disconnect</button>
+          </div>
+          <div id="alexa-code-box" class="qf-alexa-box" hidden>
+            <p class="qf-alexa-code" id="alexa-code-value"></p>
+            <p class="hint" id="alexa-code-instruction"></p>
+          </div>
+          <label class="memory-learn"><input id="alexa-announce-limits-toggle" type="checkbox"> Speak when a table crosses a limit</label>
+          <label class="memory-learn"><input id="alexa-briefings-toggle" type="checkbox"> Daily 8 AM focus &amp; 9 PM check-in</label>
+          <p id="alexa-status" class="hint" role="status"></p>
+          <p id="alexa-outbound-status" class="hint" role="status"></p>
+          <details class="qf-alexa-outbound qf-alexa-advanced">
+            <summary class="hint">Speaker &amp; bridge options</summary>
+            <div class="setup-copy-actions">
+              <select id="alexa-device-select" class="qf-alexa-select" aria-label="Target Echo speaker">
+                <option value="">Default online Echo speaker</option>
+              </select>
+              <button id="alexa-load-devices-btn" type="button" class="quiet">Refresh speakers</button>
+            </div>
+            <label class="memory-learn"><input id="alexa-announce-chime-toggle" type="checkbox"> Play chime before speaking</label>
+            <div class="setup-copy-actions">
+              <input id="alexa-test-text" type="text" placeholder="Custom message to speak on Echo…" maxlength="240" aria-label="Test speech message">
+            </div>
+            <div class="setup-copy-actions">
+              <input id="alexa-bridge-url" type="url" placeholder="https://your-alexa-bridge.run.app" maxlength="300" aria-label="Alexa Cloud Bridge URL">
+              <input id="alexa-bridge-key" type="password" placeholder="Bridge API key (leave blank to keep saved)" maxlength="240" autocomplete="off" aria-label="Alexa Cloud Bridge API key">
+              <button id="alexa-outbound-save-btn" type="button" class="quiet">Save options</button>
+            </div>
+          </details>
+        </section>
+
+        <section id="siri-settings" class="qf-integration-panel" aria-labelledby="siri-title" hidden>
+          <h2 id="siri-title">Siri &amp; Mac / iPhone Voice Conversation</h2>
+          <p class="hint">Say <strong>&ldquo;Hey Siri, Vantage&rdquo;</strong> or click <strong>Vantage</strong> in your Menu Bar / Home Screen to start a live multi-turn voice conversation — reply <em>&ldquo;yes&rdquo;</em> to confirm saves, ask follow-ups, or say <em>&ldquo;done&rdquo;</em> (or pause) to hang up. Installed an older silent Shortcut? Click below and choose <strong>Replace</strong>.</p>
+          <div class="setup-copy-actions">
+            <button id="siri-install-shortcut-btn" type="button">1-Click Add to Mac &amp; iPhone</button>
+            <button id="siri-copy-token-btn" type="button" class="quiet" hidden>Copy token again</button>
+            <button id="siri-token-btn" type="button" class="quiet" hidden>New token</button>
+          </div>
+          <div id="siri-token-box" class="qf-alexa-box" hidden>
+            <p class="hint" id="siri-token-value"></p>
+            <p class="hint" id="siri-setup-steps"></p>
+          </div>
+          <p id="siri-status" class="hint" role="status"></p>
+          <label class="memory-learn"><input id="voice-shake-toggle" type="checkbox"> Shake phone to start voice conversation (no &ldquo;Hey Siri&rdquo; needed)</label>
+          <p id="voice-shake-status" class="hint" role="status">Tip: On iPhone you can also bind the <strong>Vantage</strong> Shortcut to <strong>Double Back Tap</strong> (<em>Settings &rarr; Accessibility &rarr; Touch &rarr; Back Tap</em>) or the <strong>Action Button</strong>. On Mac, press <strong>Option+V</strong> inside Vantage.</p>
+        </section>
+
+        <section id="connectors-settings" class="qf-integration-panel" aria-labelledby="connectors-title" hidden>
+          <h2 id="connectors-title">Connected data sources</h2>
+          <p class="hint">Map external device or CSV feeds (such as Apple Health, Health Connect, or statements) into your tables.</p>
+          <div id="connectors-list" class="setup-copy-actions"></div>
+          <div class="setup-copy-actions">
+            <button id="connectors-sync-btn" type="button" class="quiet">Sync now</button>
+          </div>
+          <p id="connectors-status" class="hint" role="status"></p>
+        </section>
+      </section>
+
+      <section id="biometric-lock-section" class="qf-settings-group" aria-labelledby="biometric-lock-title" hidden>
+        <h2 id="biometric-lock-title">Device security</h2>
+        <label class="memory-learn"><input id="biometric-lock-toggle" type="checkbox"> Lock with Face ID / Passcode</label>
+        <div class="setup-copy-actions">
+          <button id="native-switch-server-btn" type="button" class="quiet">Change server / Sign out</button>
+        </div>
+        <p id="biometric-lock-status" class="hint" role="status"></p>
+      </section>
+    </div>
+
+    <div id="settings-panel-privacy" class="qf-settings-panel" role="tabpanel" aria-labelledby="settings-tab-privacy" data-settings-panel="privacy" hidden>
+      <section id="daily-audit-settings" class="qf-settings-group" aria-labelledby="daily-audit-settings-title">
+        <h3 id="daily-audit-settings-title">Daily AI data check</h3>
+        <label class="memory-learn"><input id="daily-audit-enabled-toggle" type="checkbox" checked> Verify daily chats &amp; table rows automatically (silent when accurate)</label>
+        <div class="da-settings-schedule-row">
+          <label class="da-hour-label" for="daily-audit-hour-select">Daily check time
+            <select id="daily-audit-hour-select">
+              <option value="18">6:00 PM</option>
+              <option value="19">7:00 PM</option>
+              <option value="20">8:00 PM</option>
+              <option value="21" selected>9:00 PM</option>
+              <option value="22">10:00 PM</option>
+              <option value="23">11:00 PM</option>
+              <option value="8">8:00 AM</option>
+              <option value="9">9:00 AM</option>
+              <option value="10">10:00 AM</option>
+              <option value="11">11:00 AM</option>
+            </select>
+          </label>
+          <button id="daily-audit-save-btn" type="button" class="quiet">Save schedule</button>
+        </div>
+        <div class="setup-copy-actions">
+          <button id="daily-audit-run-now-btn" type="button" class="quiet">Run check now</button>
+          <button id="daily-audit-open-panel-btn" type="button" class="quiet">Open review panel</button>
+          <button id="daily-audit-settings-alerts-btn" type="button" class="quiet" hidden>Enable browser alerts</button>
+        </div>
+        <p id="daily-audit-settings-status" class="hint" role="status"></p>
+      </section>
+
+      <section id="memory-settings" class="qf-settings-group" aria-labelledby="memory-settings-title">
+        <h3 id="memory-settings-title">Memory</h3>
+        <label class="memory-learn"><input id="memory-learn" type="checkbox"> Learn lasting notes from my chats</label>
+        <p id="memory-summary" class="hint"></p>
+        <div class="setup-copy-actions">
+          <button id="memory-open-about" type="button" class="quiet">View saved notes</button>
+          <button id="memory-forget-all" type="button" class="quiet">Clear notes</button>
+        </div>
+        <div id="memory-list" hidden></div>
+      </section>
+
+      <section id="setup-copy" class="qf-settings-group" aria-labelledby="setup-copy-title">
+        <h3 id="setup-copy-title">Backup &amp; tour</h3>
+        <div class="setup-copy-actions">
+          <button id="setup-export" type="button" class="quiet">Export setup</button>
+          <button id="setup-import" type="button" class="quiet">Import setup</button>
+          <button id="start-walkthrough-btn" type="button" class="quiet">Walkthrough</button>
+          <input id="setup-import-file" type="file" accept="application/json,.json" hidden>
+        </div>
+        <p id="setup-copy-status" class="hint" role="status"></p>
+      </section>
+
+      <section id="ai-consent-settings" class="qf-settings-group" aria-labelledby="ai-consent-title">
+        <h3 id="ai-consent-title">Privacy</h3>
+        <label class="memory-learn"><input id="ai-consent-toggle" type="checkbox"> Enable AI assistant</label>
+        <label class="memory-learn"><input id="privacy-telemetry-toggle" type="checkbox"> Anonymous diagnostics</label>
+        <label class="memory-learn"><input id="privacy-byo-drive-toggle" type="checkbox"> Google Drive backup folder</label>
+        <div class="setup-copy-actions">
+          <input id="privacy-byo-drive-folder" type="text" placeholder="Vantage-Backups" maxlength="120" aria-label="Google Drive backup folder name">
+          <button id="privacy-save-btn" type="button" class="quiet">Save privacy</button>
+        </div>
+        <p id="privacy-status" class="hint" role="status"></p>
+        <p id="ai-consent-status" class="hint" role="status"></p>
+      </section>
+
+      <details class="qf-danger-details">
+        <summary>Danger zone · Delete account</summary>
+        <section id="account-delete-section" aria-labelledby="account-delete-title">
+          <h3 id="account-delete-title" class="qf-sr-only">Delete account &amp; all data</h3>
+          <p class="hint">Permanently deletes your workspace, tables, rows, and dashboards.</p>
+          <div class="setup-copy-actions">
+            <input id="account-delete-confirm" type="text" placeholder="Type DELETE to confirm" autocomplete="off" aria-label="Type DELETE to confirm">
+            <button id="account-delete-btn" type="button" class="quiet">Delete account</button>
+          </div>
+          <p id="account-delete-status" class="hint" role="status"></p>
+        </section>
+      </details>
+    </div>
+  </dialog>
+  <dialog id="daily-audit-dialog" class="qf-settings-dialog da-review-dialog" aria-labelledby="daily-audit-dialog-title">
+    <div class="da-dialog-header">
+      <div class="da-dialog-titles">
+        <h2 id="daily-audit-dialog-title" class="da-dialog-title">Data Check &amp; Prepared Fixes</h2>
+        <p id="daily-audit-dialog-subtitle" class="da-dialog-subtitle muted">Automated daily verification</p>
+      </div>
+      <div class="da-dialog-actions">
+        <button id="daily-audit-approve-all-btn" type="button" class="da-btn-primary" hidden>Approve all (0)</button>
+        <button id="daily-audit-dialog-run-btn" type="button" class="quiet da-btn-quiet">Run check now</button>
+        <button id="daily-audit-enable-alerts-btn" type="button" class="quiet da-btn-quiet" hidden>Enable browser alerts</button>
+        <button id="daily-audit-close-btn" type="button" class="quiet da-btn-quiet da-close-btn" data-close="daily-audit-dialog" aria-label="Close review panel">✕ Close</button>
+      </div>
+    </div>
+    <div class="da-dialog-body">
+      <p id="daily-audit-dialog-status" class="da-dialog-status" role="status" aria-live="polite" hidden></p>
+      <div id="daily-audit-items-list" class="da-items-list"></div>
+      <details id="daily-audit-resolved-section" class="da-resolved-section" hidden>
+        <summary id="daily-audit-resolved-summary" class="da-resolved-summary">Recently reviewed</summary>
+        <div id="daily-audit-resolved-list" class="da-resolved-list"></div>
+      </details>
+      <p id="daily-audit-toast" class="da-toast" role="status" aria-live="polite" hidden></p>
+    </div>
+  </dialog>
+  <dialog id="doc-import-dialog" class="qf-settings-dialog" aria-labelledby="doc-import-title">
+    <div class="section-head qf-settings-header qf-doc-dialog-head">
+      <h2 id="doc-import-title">Import CSV / PDF</h2>
+      <button id="doc-import-close-btn" type="button" class="quiet" data-close="doc-import-dialog" aria-label="Close import dialog">✕ Close</button>
+    </div>
+    <div class="qf-doc-import-form">
+      <label class="qf-doc-field">Target table
+        <select id="doc-import-tracker" aria-label="Target table">
+          <option value="">Select a table…</option>
+        </select>
+      </label>
+      <label class="qf-doc-field">File (CSV, TSV, JSON, or PDF)
+        <input id="doc-import-file" type="file" accept=".csv,.tsv,.json,.pdf,text/csv,application/pdf,application/json">
+      </label>
+      <label class="qf-doc-field">Password (if protected PDF)
+        <input id="doc-import-password" type="password" placeholder="PDF password (optional, never saved)" autocomplete="off">
+      </label>
+      <label class="memory-learn">
+        <input id="doc-import-archive" type="checkbox" checked> Store copy in isolated folder
+      </label>
+      <div class="qf-doc-actions">
+        <button id="doc-import-parse-btn" type="button">Parse &amp; Analyse</button>
+        <button id="doc-import-commit-btn" type="button" hidden>Approve &amp; Import</button>
+        <button id="doc-import-cancel-btn" type="button" class="quiet">Cancel</button>
+      </div>
+      <p id="doc-import-status" class="hint" role="status" aria-live="polite"></p>
+      <ul id="doc-import-insights" class="qf-doc-insights" hidden></ul>
+      <div id="doc-import-preview" class="qf-doc-preview-wrap" hidden></div>
+      <details id="doc-vault-wrap" class="qf-sub-details">
+        <summary id="doc-vault-summary">Saved PDF unlock keys · encrypted</summary>
+        <div class="qf-doc-import-form">
+          <label class="qf-doc-field">Label
+            <input id="doc-vault-label" type="text" maxlength="80" placeholder="e.g. Monthly report key" autocomplete="off">
+          </label>
+          <label class="qf-doc-field">Filename keyword (optional)
+            <input id="doc-vault-match" type="text" maxlength="80" placeholder="e.g. quarterly" autocomplete="off">
+          </label>
+          <label class="qf-doc-field">Password
+            <input id="doc-vault-secret" type="password" maxlength="200" placeholder="PDF password" autocomplete="off">
+          </label>
+          <div class="qf-doc-actions">
+            <button id="doc-vault-save-btn" type="button" class="quiet">Save key</button>
+          </div>
+          <p id="doc-vault-status" class="hint" role="status" aria-live="polite"></p>
+          <ul id="doc-vault-list" class="qf-doc-archives-list"></ul>
+        </div>
+      </details>
+      <details id="doc-import-archives-wrap" class="qf-sub-details">
+        <summary id="doc-import-archives-summary">Archived files</summary>
+        <ul id="doc-import-archives-list" class="qf-doc-archives-list"></ul>
+      </details>
+    </div>
+  </dialog>
+<dialog id="formula-dialog">
+  <form id="formula-form">
+    <div class="section-head"><h2 id="formula-title">Formula</h2></div>
+    <label>Expression
+      <textarea id="formula-expression" maxlength="500" list="formula-input-list" autocomplete="off" spellcheck="false"></textarea>
+    </label>
+    <datalist id="formula-input-list"></datalist>
+    <div id="formula-input-chips" class="formula-chips"></div>
+    <p id="formula-hint" class="hint">Use the inputs this formula already has. A missing input stays blank.</p>
+    <p id="formula-error" role="alert"></p>
+    <button type="submit">Save</button>
+    <button id="formula-cancel" type="button" class="quiet">Cancel</button>
+  </form>
+</dialog>
+</body>
+</html>

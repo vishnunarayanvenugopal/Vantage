@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { createHealthApp } from './app.js';
+const app = createHealthApp(), context = app.session('synthetic-a');
+const v10 = app.router(), v11 = app.router('1.1.0');
+const timeZone = 'Asia/Kolkata', localDate = '2026-11-18';
+const food = await v10.call('food.create', { text: '150g raw chicken', occurredAt: '2026-11-18T07:00:00Z', timeZone, idempotencyKey: 'meal-1' }, context);
+assert.equal(food.snapshot.nutrients.proteinG, 34.5);
+assert.deepEqual(await v10.call('food.create', { text: '150g raw chicken', occurredAt: '2026-11-18T07:00:00Z', timeZone, idempotencyKey: 'meal-1' }, context), food);
+await v10.call('weight.add', { weightKg: 84, occurredAt: '2026-11-17T02:00:00Z', timeZone, idempotencyKey: 'weight-1' }, context);
+await v10.call('weight.add', { weightKg: 83, occurredAt: '2026-11-18T02:00:00Z', timeZone, idempotencyKey: 'weight-2' }, context);
+const summary = await v10.call('dashboard.summary', { localDate, timeZone }, context);
+assert.equal(summary.weight7.averageKg, 83.5);
+const compatible = await v11.call('food.create', { text: '150 grams raw chicken', occurredAt: '2026-11-19T07:00:00Z', timeZone, idempotencyKey: 'meal-v11' }, context);
+assert.deepEqual(compatible.snapshot.nutrients, food.snapshot.nutrients);
+assert.equal((await v10.call('dashboard.summary', { localDate, timeZone }, context)).nutrition.entryCount, 1);
+const empty = await v10.call('dashboard.summary', { localDate, timeZone }, app.session('synthetic-b'));
+assert.equal(empty.nutrition.nutrients, null); assert.equal(empty.weight7.averageKg, null);
+console.log(JSON.stringify({ phase: '0.1', mode: 'synthetic-local-single-process', foodVersions: ['1.0.0', '1.1.0'], food, summary, compatibleVersionSnapshot: compatible.snapshot, emptyWorkspace: empty, assertions: 'passed' }, null, 2));

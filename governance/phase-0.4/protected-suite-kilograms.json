@@ -1,0 +1,250 @@
+{
+  "version": "health-protected-phase04-kilograms-v1",
+  "requests": [
+    {
+      "name": "existing-grammar",
+      "input": {
+        "text": "150g raw chicken",
+        "occurredAt": "2026-11-18T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-1"
+      },
+      "expected": {
+        "proteinG": 34.5,
+        "energyKcal": 180,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "new-grammar",
+      "input": {
+        "text": "150 grams raw chicken",
+        "occurredAt": "2026-11-19T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-2"
+      },
+      "expected": {
+        "proteinG": 34.5,
+        "energyKcal": 180,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "negative-quantity",
+      "input": {
+        "text": "-2g raw chicken",
+        "occurredAt": "2026-11-18T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-negative"
+      },
+      "expectError": true
+    },
+    {
+      "name": "invalid-unit",
+      "input": {
+        "text": "150ml raw chicken",
+        "occurredAt": "2026-11-18T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-unit"
+      },
+      "expectError": true
+    },
+    {
+      "name": "cooked-mismatch",
+      "input": {
+        "text": "150g cooked chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-cooked-mismatch"
+      },
+      "expectError": true
+    },
+    {
+      "name": "zero",
+      "input": {
+        "text": "0g raw chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-zero"
+      },
+      "expectError": true
+    },
+    {
+      "name": "too-large",
+      "input": {
+        "text": "100001g raw chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-too-large"
+      },
+      "expectError": true
+    },
+    {
+      "name": "missing-state",
+      "input": {
+        "text": "150g chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-missing-state"
+      },
+      "expectError": true
+    },
+    {
+      "name": "malformed-amount",
+      "input": {
+        "text": "Infinityg raw chicken",
+        "occurredAt": "2026-11-20T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "p04-malformed-amount"
+      },
+      "expectError": true
+    },
+    {
+      "name": "distinct-day-grammar",
+      "input": {
+        "text": "200 grams raw chicken",
+        "occurredAt": "2026-11-19T20:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "protected-3"
+      },
+      "expected": {
+        "proteinG": 46,
+        "energyKcal": 240,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "small-kg",
+      "input": {
+        "text": "0.125 kg raw chicken",
+        "occurredAt": "2026-11-21T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-0"
+      },
+      "expected": {
+        "energyKcal": 150,
+        "proteinG": 28.75,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "whole-kg",
+      "input": {
+        "text": "2 kg raw chicken",
+        "occurredAt": "2026-11-22T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-1"
+      },
+      "expected": {
+        "energyKcal": 2400,
+        "proteinG": 460,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "limit-kg",
+      "input": {
+        "text": "100 kg raw chicken",
+        "occurredAt": "2026-11-23T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-2"
+      },
+      "expected": {
+        "energyKcal": 120000,
+        "proteinG": 23000,
+        "preparation": "raw"
+      }
+    },
+    {
+      "name": "too-large-kg",
+      "input": {
+        "text": "100.001 kg raw chicken",
+        "occurredAt": "2026-11-24T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-3"
+      },
+      "expectError": true
+    },
+    {
+      "name": "negative-kg",
+      "input": {
+        "text": "-0.1 kg raw chicken",
+        "occurredAt": "2026-11-25T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-4"
+      },
+      "expectError": true
+    },
+    {
+      "name": "cooked-kg",
+      "input": {
+        "text": "0.25 kg cooked chicken",
+        "occurredAt": "2026-11-26T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-5"
+      },
+      "expectError": true
+    },
+    {
+      "name": "zero-kg",
+      "input": {
+        "text": "0 kg raw chicken",
+        "occurredAt": "2026-11-27T07:00:00Z",
+        "timeZone": "Asia/Kolkata",
+        "idempotencyKey": "closeout-check-6"
+      },
+      "expectError": true
+    }
+  ],
+  "timeZone": "Asia/Kolkata",
+  "expectedDays": [
+    {
+      "request": "existing-grammar",
+      "key": "protected-1",
+      "date": "2026-11-18",
+      "amount": 150,
+      "energyKcal": 180,
+      "proteinG": 34.5
+    },
+    {
+      "request": "new-grammar",
+      "key": "protected-2",
+      "date": "2026-11-19",
+      "amount": 150,
+      "energyKcal": 180,
+      "proteinG": 34.5
+    },
+    {
+      "request": "distinct-day-grammar",
+      "key": "protected-3",
+      "date": "2026-11-20",
+      "amount": 200,
+      "energyKcal": 240,
+      "proteinG": 46
+    },
+    {
+      "request": "small-kg",
+      "key": "closeout-check-0",
+      "date": "2026-11-21",
+      "amount": 125,
+      "energyKcal": 150,
+      "proteinG": 28.75
+    },
+    {
+      "request": "whole-kg",
+      "key": "closeout-check-1",
+      "date": "2026-11-22",
+      "amount": 2000,
+      "energyKcal": 2400,
+      "proteinG": 460
+    },
+    {
+      "request": "limit-kg",
+      "key": "closeout-check-2",
+      "date": "2026-11-23",
+      "amount": 100000,
+      "energyKcal": 120000,
+      "proteinG": 23000
+    }
+  ]
+}

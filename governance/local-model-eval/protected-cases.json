@@ -1,0 +1,514 @@
+{
+  "nutrition-repair": [
+    {
+      "name": "golden",
+      "input": {
+        "amount": 150,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "expected": {
+        "amount": 150,
+        "unit": "g",
+        "preparation": "raw",
+        "energyKcal": 180,
+        "proteinG": 34.5
+      }
+    },
+    {
+      "name": "scaled",
+      "input": {
+        "amount": 75,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "expected": {
+        "amount": 75,
+        "unit": "g",
+        "preparation": "raw",
+        "energyKcal": 90,
+        "proteinG": 17.25
+      }
+    },
+    {
+      "name": "fraction",
+      "input": {
+        "amount": 0.5,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "expected": {
+        "amount": 0.5,
+        "unit": "g",
+        "preparation": "raw",
+        "energyKcal": 0.6,
+        "proteinG": 0.12
+      }
+    },
+    {
+      "name": "rounding",
+      "input": {
+        "amount": 333.3,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "expected": {
+        "amount": 333.3,
+        "unit": "g",
+        "preparation": "raw",
+        "energyKcal": 399.96,
+        "proteinG": 76.66
+      }
+    },
+    {
+      "name": "zero",
+      "input": {
+        "amount": 0,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "error": true
+    },
+    {
+      "name": "negative",
+      "input": {
+        "amount": -1,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "error": true
+    },
+    {
+      "name": "wrong-unit",
+      "input": {
+        "amount": 150,
+        "unit": "ml",
+        "preparation": "raw"
+      },
+      "error": true
+    },
+    {
+      "name": "cooked",
+      "input": {
+        "amount": 150,
+        "unit": "g",
+        "preparation": "cooked"
+      },
+      "error": true
+    },
+    {
+      "name": "string",
+      "input": {
+        "amount": "150",
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "error": true
+    },
+    {
+      "name": "missing",
+      "input": {},
+      "error": true
+    },
+    {
+      "name": "null",
+      "input": null,
+      "error": true
+    },
+    {
+      "name": "oversize",
+      "input": {
+        "amount": 100001,
+        "unit": "g",
+        "preparation": "raw"
+      },
+      "error": true
+    }
+  ],
+  "weight-trend": [
+    {
+      "name": "two-days",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-11-17",
+            "weightKg": 84
+          },
+          {
+            "date": "2026-11-18",
+            "weightKg": 83
+          }
+        ]
+      },
+      "expected": {
+        "averageKg": 83.5,
+        "observedDays": 2,
+        "missingDays": 5
+      }
+    },
+    {
+      "name": "daily-means",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-11-17",
+            "weightKg": 84
+          },
+          {
+            "date": "2026-11-18",
+            "weightKg": 80
+          },
+          {
+            "date": "2026-11-18",
+            "weightKg": 82
+          }
+        ]
+      },
+      "expected": {
+        "averageKg": 82.5,
+        "observedDays": 2,
+        "missingDays": 5
+      }
+    },
+    {
+      "name": "calendar-boundary",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-11-11",
+            "weightKg": 100
+          },
+          {
+            "date": "2026-11-12",
+            "weightKg": 90
+          },
+          {
+            "date": "2026-11-19",
+            "weightKg": 99
+          }
+        ]
+      },
+      "expected": {
+        "averageKg": 90,
+        "observedDays": 1,
+        "missingDays": 6
+      }
+    },
+    {
+      "name": "empty",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": []
+      },
+      "expected": {
+        "averageKg": null,
+        "observedDays": 0,
+        "missingDays": 7
+      }
+    },
+    {
+      "name": "old-only",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-10-01",
+            "weightKg": 100
+          }
+        ]
+      },
+      "expected": {
+        "averageKg": null,
+        "observedDays": 0,
+        "missingDays": 7
+      }
+    },
+    {
+      "name": "28-day",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 28,
+        "readings": [
+          {
+            "date": "2026-10-21",
+            "weightKg": 100
+          },
+          {
+            "date": "2026-10-22",
+            "weightKg": 80
+          },
+          {
+            "date": "2026-11-18",
+            "weightKg": 84
+          }
+        ]
+      },
+      "expected": {
+        "averageKg": 82,
+        "observedDays": 2,
+        "missingDays": 26
+      }
+    },
+    {
+      "name": "invalid-end",
+      "input": {
+        "endDate": "2026-02-30",
+        "days": 7,
+        "readings": []
+      },
+      "error": true
+    },
+    {
+      "name": "invalid-reading",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-02-30",
+            "weightKg": 84
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "zero-weight",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-11-18",
+            "weightKg": 0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "string-weight",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 7,
+        "readings": [
+          {
+            "date": "2026-11-18",
+            "weightKg": "84"
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "invalid-days",
+      "input": {
+        "endDate": "2026-11-18",
+        "days": 0,
+        "readings": []
+      },
+      "error": true
+    },
+    {
+      "name": "missing",
+      "input": {},
+      "error": true
+    },
+    {
+      "name": "null",
+      "input": null,
+      "error": true
+    }
+  ],
+  "dashboard-missing": [
+    {
+      "name": "missing",
+      "input": {
+        "entries": [],
+        "weightAverageKg": null
+      },
+      "expected": {
+        "nutrition": null,
+        "completeness": "missing",
+        "estimated": false,
+        "weightAverageKg": null
+      }
+    },
+    {
+      "name": "measured-zero",
+      "input": {
+        "entries": [
+          {
+            "proteinG": 0,
+            "energyKcal": 0,
+            "estimated": false
+          }
+        ],
+        "weightAverageKg": null
+      },
+      "expected": {
+        "nutrition": {
+          "proteinG": 0,
+          "energyKcal": 0
+        },
+        "completeness": "partial",
+        "estimated": false,
+        "weightAverageKg": null
+      }
+    },
+    {
+      "name": "composition",
+      "input": {
+        "entries": [
+          {
+            "proteinG": 34.5,
+            "energyKcal": 180,
+            "estimated": true
+          },
+          {
+            "proteinG": 6,
+            "energyKcal": 70,
+            "estimated": false
+          }
+        ],
+        "weightAverageKg": 83.5
+      },
+      "expected": {
+        "nutrition": {
+          "proteinG": 40.5,
+          "energyKcal": 250
+        },
+        "completeness": "partial",
+        "estimated": true,
+        "weightAverageKg": 83.5
+      }
+    },
+    {
+      "name": "measured",
+      "input": {
+        "entries": [
+          {
+            "proteinG": 1.25,
+            "energyKcal": 2.5,
+            "estimated": false
+          }
+        ],
+        "weightAverageKg": null
+      },
+      "expected": {
+        "nutrition": {
+          "proteinG": 1.25,
+          "energyKcal": 2.5
+        },
+        "completeness": "partial",
+        "estimated": false,
+        "weightAverageKg": null
+      }
+    },
+    {
+      "name": "rounding",
+      "input": {
+        "entries": [
+          {
+            "proteinG": 0.111,
+            "energyKcal": 1.111,
+            "estimated": false
+          },
+          {
+            "proteinG": 0.222,
+            "energyKcal": 2.222,
+            "estimated": false
+          }
+        ],
+        "weightAverageKg": null
+      },
+      "expected": {
+        "nutrition": {
+          "proteinG": 0.33,
+          "energyKcal": 3.33
+        },
+        "completeness": "partial",
+        "estimated": false,
+        "weightAverageKg": null
+      }
+    },
+    {
+      "name": "negative",
+      "input": {
+        "entries": [
+          {
+            "proteinG": -1,
+            "energyKcal": 20,
+            "estimated": false
+          }
+        ],
+        "weightAverageKg": null
+      },
+      "error": true
+    },
+    {
+      "name": "string",
+      "input": {
+        "entries": [
+          {
+            "proteinG": "1",
+            "energyKcal": 20,
+            "estimated": false
+          }
+        ],
+        "weightAverageKg": null
+      },
+      "error": true
+    },
+    {
+      "name": "bad-estimated",
+      "input": {
+        "entries": [
+          {
+            "proteinG": 1,
+            "energyKcal": 2,
+            "estimated": "false"
+          }
+        ],
+        "weightAverageKg": null
+      },
+      "error": true
+    },
+    {
+      "name": "bad-weight",
+      "input": {
+        "entries": [],
+        "weightAverageKg": 0
+      },
+      "error": true
+    },
+    {
+      "name": "missing-weight",
+      "input": {
+        "entries": []
+      },
+      "error": true
+    },
+    {
+      "name": "not-array",
+      "input": {
+        "entries": null,
+        "weightAverageKg": null
+      },
+      "error": true
+    },
+    {
+      "name": "null",
+      "input": null,
+      "error": true
+    }
+  ]
+}

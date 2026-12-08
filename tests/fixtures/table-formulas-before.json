@@ -1,0 +1,1912 @@
+{
+ "library": [
+  {
+   "id": "bmi",
+   "title": "Body mass index",
+   "inputs": [
+    {
+     "name": "weightKg",
+     "unit": "kg",
+     "from": "number"
+    },
+    {
+     "name": "heightCm",
+     "unit": "cm",
+     "from": "profile"
+    }
+   ],
+   "explain": "Weight divided by height in metres squared. This is an estimate, not a health diagnosis."
+  },
+  {
+   "id": "bmr-mifflin",
+   "title": "Resting energy (Mifflin-St Jeor)",
+   "inputs": [
+    {
+     "name": "weightKg",
+     "unit": "kg",
+     "from": "number"
+    },
+    {
+     "name": "heightCm",
+     "unit": "cm",
+     "from": "profile"
+    },
+    {
+     "name": "ageYears",
+     "unit": "years",
+     "from": "profile"
+    },
+    {
+     "name": "gender",
+     "unit": "male or female",
+     "from": "profile"
+    }
+   ],
+   "explain": "Mifflin-St Jeor resting energy for male or female as stored on the profile. This is an estimate."
+  },
+  {
+   "id": "daily-energy-need",
+   "title": "Daily energy need",
+   "inputs": [
+    {
+     "name": "bmrKcal",
+     "unit": "kcal",
+     "from": "number"
+    },
+    {
+     "name": "activity",
+     "unit": "factor",
+     "from": "number"
+    }
+   ],
+   "explain": "Resting energy times an activity factor (about 1.2 to 1.9). This is an estimate."
+  },
+  {
+   "id": "energy-target",
+   "title": "Energy target",
+   "inputs": [
+    {
+     "name": "needKcal",
+     "unit": "kcal",
+     "from": "number"
+    },
+    {
+     "name": "goalRateKgPerWeek",
+     "unit": "kg/week",
+     "from": "number"
+    }
+   ],
+   "explain": "Shifts daily energy by 7700 kcal per kg of weekly change, and never goes below 1200 kcal. This is an estimate."
+  },
+  {
+   "id": "protein-target",
+   "title": "Protein target",
+   "inputs": [
+    {
+     "name": "weightKg",
+     "unit": "kg",
+     "from": "number"
+    }
+   ],
+   "explain": "A range of 1.6 to 2.2 g of protein per kg of body weight. This is an estimate."
+  },
+  {
+   "id": "water-target",
+   "title": "Water target",
+   "inputs": [
+    {
+     "name": "weightKg",
+     "unit": "kg",
+     "from": "number"
+    }
+   ],
+   "explain": "A range of 30 to 35 ml of water per kg of body weight. This is an estimate."
+  },
+  {
+   "id": "energy-from-macros",
+   "title": "Energy from macros",
+   "inputs": [
+    {
+     "name": "proteinG",
+     "unit": "g",
+     "from": "number"
+    },
+    {
+     "name": "carbsG",
+     "unit": "g",
+     "from": "number"
+    },
+    {
+     "name": "fatG",
+     "unit": "g",
+     "from": "number"
+    },
+    {
+     "name": "statedKcal",
+     "unit": "kcal",
+     "from": "number"
+    }
+   ],
+   "explain": "Protein and carbohydrate at 4 kcal/g and fat at 9 kcal/g, then the gap versus a stated total. This is an estimate."
+  },
+  {
+   "id": "trend-average",
+   "title": "Moving average",
+   "inputs": [
+    {
+     "name": "series",
+     "unit": "points",
+     "from": "table"
+    },
+    {
+     "name": "window",
+     "unit": "points",
+     "from": "number"
+    }
+   ],
+   "explain": "Average of the latest window of points. This is an estimate of the recent level."
+  },
+  {
+   "id": "weekly-rate",
+   "title": "Weekly rate of change",
+   "inputs": [
+    {
+     "name": "series",
+     "unit": "dated points",
+     "from": "table"
+    }
+   ],
+   "explain": "Change from the first point to the last, spread across the weeks between them. This is an estimate."
+  },
+  {
+   "id": "eta-to-goal",
+   "title": "Date to reach a goal",
+   "inputs": [
+    {
+     "name": "latest",
+     "unit": "value",
+     "from": "number"
+    },
+    {
+     "name": "goal",
+     "unit": "value",
+     "from": "number"
+    },
+    {
+     "name": "weeklyRate",
+     "unit": "per week",
+     "from": "number"
+    },
+    {
+     "name": "asOf",
+     "unit": "date",
+     "from": "table"
+    }
+   ],
+   "explain": "Projects a date from the weekly rate, or says the series is not moving toward the goal. This is an estimate."
+  },
+  {
+   "id": "projected-month-end",
+   "title": "Projected month-end total",
+   "inputs": [
+    {
+     "name": "totalSoFar",
+     "unit": "value",
+     "from": "number"
+    },
+    {
+     "name": "dayOfMonth",
+     "unit": "day",
+     "from": "number"
+    },
+    {
+     "name": "daysInMonth",
+     "unit": "days",
+     "from": "number"
+    }
+   ],
+   "explain": "Scales the total so far by how much of the month has passed. This is an estimate."
+  },
+  {
+   "id": "remaining-budget",
+   "title": "Remaining budget",
+   "inputs": [
+    {
+     "name": "limit",
+     "unit": "value",
+     "from": "number"
+    },
+    {
+     "name": "totalSoFar",
+     "unit": "value",
+     "from": "number"
+    },
+    {
+     "name": "daysLeft",
+     "unit": "days",
+     "from": "number"
+    }
+   ],
+   "explain": "Limit minus the total so far, and that remainder spread over the days left. This is an estimate."
+  },
+  {
+   "id": "share-of-total",
+   "title": "Share of a total",
+   "inputs": [
+    {
+     "name": "groups",
+     "unit": "group totals",
+     "from": "table"
+    }
+   ],
+   "explain": "Each group as a share of the sum, and the largest group. This is an estimate of contribution."
+  },
+  {
+   "id": "completion-rate",
+   "title": "Completion rate",
+   "inputs": [
+    {
+     "name": "done",
+     "unit": "count",
+     "from": "number"
+    },
+    {
+     "name": "expected",
+     "unit": "count",
+     "from": "number"
+    }
+   ],
+   "explain": "Done count divided by the expected count, as a percent. This is an estimate."
+  },
+  {
+   "id": "streak",
+   "title": "Streak of days",
+   "inputs": [
+    {
+     "name": "series",
+     "unit": "days",
+     "from": "table"
+    }
+   ],
+   "explain": "How many dated points in a row end at the latest day. A missing day breaks it. This is an estimate."
+  },
+  {
+   "id": "pace-to-finish",
+   "title": "Days to finish",
+   "inputs": [
+    {
+     "name": "remaining",
+     "unit": "value",
+     "from": "number"
+    },
+    {
+     "name": "ratePerDay",
+     "unit": "per day",
+     "from": "number"
+    }
+   ],
+   "explain": "Remaining amount divided by the daily rate. This is an estimate."
+  }
+ ],
+ "cases": [
+  {
+   "id": "bmi",
+   "inputs": {
+    "weightKg": 80,
+    "heightCm": 180
+   },
+   "expected": {
+    "value": 24.7,
+    "unit": "kg/m2",
+    "formula": "weight / (height in metres)^2. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 80,
+     "heightCm": 180
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmi",
+   "inputs": {
+    "weightKg": 67.3,
+    "heightCm": 171.5
+   },
+   "expected": {
+    "value": 22.9,
+    "unit": "kg/m2",
+    "formula": "weight / (height in metres)^2. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 67.3,
+     "heightCm": 171.5
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmi",
+   "inputs": {
+    "weightKg": 10,
+    "heightCm": 300
+   },
+   "expected": {
+    "value": null,
+    "unit": "kg/m2",
+    "formula": "Weight divided by height in metres squared. This is an estimate, not a health diagnosis.",
+    "inputsUsed": {
+     "weightKg": 10,
+     "heightCm": 300
+    },
+    "missing": [],
+    "warning": "weightKg 10 is outside 20..400 kg. This is an estimate and was not calculated. heightCm 300 is outside 50..250 cm. This is an estimate and was not calculated."
+   }
+  },
+  {
+   "id": "bmi",
+   "inputs": {
+    "heightCm": 180
+   },
+   "expected": {
+    "value": null,
+    "unit": "kg/m2",
+    "formula": "Weight divided by height in metres squared. This is an estimate, not a health diagnosis.",
+    "inputsUsed": {
+     "heightCm": 180
+    },
+    "missing": [
+     "weightKg"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmr-mifflin",
+   "inputs": {
+    "weightKg": 80,
+    "heightCm": 180,
+    "ageYears": 30,
+    "gender": "male"
+   },
+   "expected": {
+    "value": 1780,
+    "unit": "kcal/day",
+    "formula": "10×weight + 6.25×height − 5×age + 5. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 80,
+     "heightCm": 180,
+     "ageYears": 30,
+     "gender": "male"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmr-mifflin",
+   "inputs": {
+    "weightKg": 61.7,
+    "heightCm": 163.2,
+    "ageYears": 41,
+    "gender": "female"
+   },
+   "expected": {
+    "value": 1271,
+    "unit": "kcal/day",
+    "formula": "10×weight + 6.25×height − 5×age − 161. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 61.7,
+     "heightCm": 163.2,
+     "ageYears": 41,
+     "gender": "female"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmr-mifflin",
+   "inputs": {
+    "weightKg": 80,
+    "heightCm": 180,
+    "ageYears": 30
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Mifflin-St Jeor resting energy for male or female as stored on the profile. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 80,
+     "heightCm": 180,
+     "ageYears": 30
+    },
+    "missing": [
+     "gender"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmr-mifflin",
+   "inputs": {
+    "weightKg": 80,
+    "heightCm": 180,
+    "ageYears": 30,
+    "gender": ""
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Mifflin-St Jeor resting energy for male or female as stored on the profile. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 80,
+     "heightCm": 180,
+     "ageYears": 30
+    },
+    "missing": [
+     "gender"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmr-mifflin",
+   "inputs": {
+    "weightKg": 80,
+    "heightCm": 180,
+    "ageYears": 30,
+    "gender": 5
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Mifflin-St Jeor resting energy for male or female as stored on the profile. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 80,
+     "heightCm": 180,
+     "ageYears": 30
+    },
+    "missing": [
+     "gender (male or female for this formula)"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "bmr-mifflin",
+   "inputs": {
+    "weightKg": 500,
+    "heightCm": 180,
+    "ageYears": 3,
+    "gender": "male"
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Mifflin-St Jeor resting energy for male or female as stored on the profile. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 500,
+     "heightCm": 180,
+     "ageYears": 3,
+     "gender": "male"
+    },
+    "missing": [],
+    "warning": "weightKg 500 is outside 20..400 kg. This is an estimate and was not calculated. ageYears 3 is outside 5..120 years. This is an estimate and was not calculated."
+   }
+  },
+  {
+   "id": "daily-energy-need",
+   "inputs": {
+    "bmrKcal": 1780,
+    "activity": "moderate"
+   },
+   "expected": {
+    "value": 2759,
+    "unit": "kcal/day",
+    "formula": "resting energy × activity factor. This is an estimate.",
+    "inputsUsed": {
+     "bmrKcal": 1780,
+     "activity": "moderate"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "daily-energy-need",
+   "inputs": {
+    "bmrKcal": 1651,
+    "activity": 1.375
+   },
+   "expected": {
+    "value": 2270,
+    "unit": "kcal/day",
+    "formula": "resting energy × activity factor. This is an estimate.",
+    "inputsUsed": {
+     "bmrKcal": 1651,
+     "activity": 1.375
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "daily-energy-need",
+   "inputs": {
+    "bmrKcal": 1780,
+    "activity": 3
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Resting energy times an activity factor (about 1.2 to 1.9). This is an estimate.",
+    "inputsUsed": {
+     "bmrKcal": 1780,
+     "activity": 3
+    },
+    "missing": [],
+    "warning": "activity 3 is outside 1.1..2.5. This is an estimate and was not calculated."
+   }
+  },
+  {
+   "id": "daily-energy-need",
+   "inputs": {
+    "bmrKcal": 1780,
+    "activity": "lazy"
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Resting energy times an activity factor (about 1.2 to 1.9). This is an estimate.",
+    "inputsUsed": {
+     "bmrKcal": 1780
+    },
+    "missing": [
+     "activity"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "daily-energy-need",
+   "inputs": {
+    "activity": null
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Resting energy times an activity factor (about 1.2 to 1.9). This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "bmrKcal",
+     "activity"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "energy-target",
+   "inputs": {
+    "needKcal": 2759,
+    "goalRateKgPerWeek": -0.5
+   },
+   "expected": {
+    "value": 2209,
+    "unit": "kcal/day",
+    "formula": "need + (weekly kg × 7700 / 7). This is an estimate.",
+    "inputsUsed": {
+     "needKcal": 2759,
+     "goalRateKgPerWeek": -0.5
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "energy-target",
+   "inputs": {
+    "needKcal": 1500,
+    "goalRateKgPerWeek": -1.5
+   },
+   "expected": {
+    "value": 1200,
+    "unit": "kcal/day",
+    "formula": "need + (weekly kg × 7700 / 7), kept at 1200 kcal because the result was lower. This is an estimate.",
+    "inputsUsed": {
+     "needKcal": 1500,
+     "goalRateKgPerWeek": -1.5
+    },
+    "missing": [],
+    "warning": "Energy target was kept at 1200 kcal per day. This is an estimate."
+   }
+  },
+  {
+   "id": "energy-target",
+   "inputs": {
+    "needKcal": 1750.3,
+    "goalRateKgPerWeek": -0.5
+   },
+   "expected": {
+    "value": 1200,
+    "unit": "kcal/day",
+    "formula": "need + (weekly kg × 7700 / 7). This is an estimate.",
+    "inputsUsed": {
+     "needKcal": 1750.3,
+     "goalRateKgPerWeek": -0.5
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "energy-target",
+   "inputs": {
+    "needKcal": 2000,
+    "goalRateKgPerWeek": -2
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal/day",
+    "formula": "Shifts daily energy by 7700 kcal per kg of weekly change, and never goes below 1200 kcal. This is an estimate.",
+    "inputsUsed": {
+     "needKcal": 2000,
+     "goalRateKgPerWeek": -2
+    },
+    "missing": [],
+    "warning": "goalRateKgPerWeek -2 is outside -1.5..1.5 kg/week. This is an estimate and was not calculated."
+   }
+  },
+  {
+   "id": "energy-target",
+   "inputs": {
+    "needKcal": 2200,
+    "goalRateKgPerWeek": 0.25
+   },
+   "expected": {
+    "value": 2475,
+    "unit": "kcal/day",
+    "formula": "need + (weekly kg × 7700 / 7). This is an estimate.",
+    "inputsUsed": {
+     "needKcal": 2200,
+     "goalRateKgPerWeek": 0.25
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "protein-target",
+   "inputs": {
+    "weightKg": 80
+   },
+   "expected": {
+    "value": {
+     "low": 128,
+     "high": 176
+    },
+    "unit": "g/day",
+    "formula": "weight × 1.6 to weight × 2.2. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 80
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "protein-target",
+   "inputs": {
+    "weightKg": 67.3
+   },
+   "expected": {
+    "value": {
+     "low": 107.7,
+     "high": 148.1
+    },
+    "unit": "g/day",
+    "formula": "weight × 1.6 to weight × 2.2. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 67.3
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "protein-target",
+   "inputs": {},
+   "expected": {
+    "value": null,
+    "unit": "g/day",
+    "formula": "A range of 1.6 to 2.2 g of protein per kg of body weight. This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "weightKg"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "water-target",
+   "inputs": {
+    "weightKg": 67.3
+   },
+   "expected": {
+    "value": {
+     "low": 2019,
+     "high": 2355.5
+    },
+    "unit": "ml/day",
+    "formula": "weight × 30 to weight × 35. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 67.3
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "water-target",
+   "inputs": {
+    "weightKg": 401
+   },
+   "expected": {
+    "value": null,
+    "unit": "ml/day",
+    "formula": "A range of 30 to 35 ml of water per kg of body weight. This is an estimate.",
+    "inputsUsed": {
+     "weightKg": 401
+    },
+    "missing": [],
+    "warning": "weightKg 401 is outside 20..400 kg. This is an estimate and was not calculated."
+   }
+  },
+  {
+   "id": "energy-from-macros",
+   "inputs": {
+    "proteinG": 31.5,
+    "carbsG": 60.2,
+    "fatG": 12.1,
+    "statedKcal": 480
+   },
+   "expected": {
+    "value": {
+     "kcal": 476,
+     "difference": -4
+    },
+    "unit": "kcal",
+    "formula": "(protein×4) + (carbs×4) + (fat×9), then minus the stated total. This is an estimate.",
+    "inputsUsed": {
+     "proteinG": 31.5,
+     "carbsG": 60.2,
+     "fatG": 12.1,
+     "statedKcal": 480
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "energy-from-macros",
+   "inputs": {
+    "proteinG": 30,
+    "carbsG": 60
+   },
+   "expected": {
+    "value": null,
+    "unit": "kcal",
+    "formula": "Protein and carbohydrate at 4 kcal/g and fat at 9 kcal/g, then the gap versus a stated total. This is an estimate.",
+    "inputsUsed": {
+     "proteinG": 30,
+     "carbsG": 60
+    },
+    "missing": [
+     "fatG",
+     "statedKcal"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": [
+     80,
+     79.6,
+     79.9,
+     79.1,
+     78.8
+    ],
+    "window": 3
+   },
+   "expected": {
+    "value": 79.3,
+    "unit": "value",
+    "formula": "average of the latest 3 points. This is an estimate.",
+    "inputsUsed": {
+     "window": 3,
+     "series": [
+      80,
+      79.6,
+      79.9,
+      79.1,
+      78.8
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": [
+     {
+      "value": 3
+     },
+     {
+      "value": 4.5
+     }
+    ],
+    "window": 2
+   },
+   "expected": {
+    "value": 3.8,
+    "unit": "value",
+    "formula": "average of the latest 2 points. This is an estimate.",
+    "inputsUsed": {
+     "window": 2,
+     "series": [
+      {
+       "value": 3
+      },
+      {
+       "value": 4.5
+      }
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": [
+     1,
+     2
+    ],
+    "window": 3
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Average of the latest window of points. This is an estimate of the recent level.",
+    "inputsUsed": {
+     "window": 3,
+     "series": [
+      1,
+      2
+     ]
+    },
+    "missing": [
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": [
+     1,
+     2
+    ],
+    "window": 1.5
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Average of the latest window of points. This is an estimate of the recent level.",
+    "inputsUsed": {
+     "window": 1.5,
+     "series": [
+      1,
+      2
+     ]
+    },
+    "missing": [],
+    "warning": "window must be a whole number of at least 1. This is an estimate."
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": [
+     1,
+     2
+    ],
+    "window": 0
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Average of the latest window of points. This is an estimate of the recent level.",
+    "inputsUsed": {
+     "window": 0,
+     "series": [
+      1,
+      2
+     ]
+    },
+    "missing": [],
+    "warning": "window must be a whole number of at least 1. This is an estimate."
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": "x"
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Average of the latest window of points. This is an estimate of the recent level.",
+    "inputsUsed": {},
+    "missing": [
+     "window",
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "trend-average",
+   "inputs": {
+    "series": [
+     "2026-11-01"
+    ],
+    "window": 1
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Average of the latest window of points. This is an estimate of the recent level.",
+    "inputsUsed": {
+     "window": 1
+    },
+    "missing": [
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "weekly-rate",
+   "inputs": {
+    "series": [
+     {
+      "at": "2026-11-01",
+      "value": 80
+     },
+     {
+      "at": "2026-11-20",
+      "value": 78.7
+     },
+     {
+      "at": "2026-11-10",
+      "value": 79.5
+     }
+    ]
+   },
+   "expected": {
+    "value": -0.5,
+    "unit": "per week",
+    "formula": "(last − first) / weeks between them. This is an estimate.",
+    "inputsUsed": {
+     "series": [
+      {
+       "at": "2026-11-01",
+       "value": 80
+      },
+      {
+       "at": "2026-11-20",
+       "value": 78.7
+      },
+      {
+       "at": "2026-11-10",
+       "value": 79.5
+      }
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "weekly-rate",
+   "inputs": {
+    "series": [
+     {
+      "at": "2026-11-01",
+      "value": 80
+     }
+    ]
+   },
+   "expected": {
+    "value": null,
+    "unit": "per week",
+    "formula": "Change from the first point to the last, spread across the weeks between them. This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "weekly-rate",
+   "inputs": {
+    "series": [
+     {
+      "at": "2026-11-01",
+      "value": 80
+     },
+     {
+      "at": "2026-11-01",
+      "value": 79
+     }
+    ]
+   },
+   "expected": {
+    "value": null,
+    "unit": "per week",
+    "formula": "Change from the first point to the last, spread across the weeks between them. This is an estimate.",
+    "inputsUsed": {
+     "series": [
+      {
+       "at": "2026-11-01",
+       "value": 80
+      },
+      {
+       "at": "2026-11-01",
+       "value": 79
+      }
+     ]
+    },
+    "missing": [],
+    "warning": "The series dates do not span a week. This is an estimate."
+   }
+  },
+  {
+   "id": "weekly-rate",
+   "inputs": {
+    "series": [
+     1,
+     2
+    ]
+   },
+   "expected": {
+    "value": null,
+    "unit": "per week",
+    "formula": "Change from the first point to the last, spread across the weeks between them. This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "eta-to-goal",
+   "inputs": {
+    "latest": 80,
+    "goal": 70,
+    "weeklyRate": -0.6,
+    "asOf": "2026-11-01"
+   },
+   "expected": {
+    "value": "2027-02-26",
+    "unit": "date",
+    "formula": "as-of date plus weeks until the goal at the weekly rate. This is an estimate.",
+    "inputsUsed": {
+     "latest": 80,
+     "goal": 70,
+     "weeklyRate": -0.6,
+     "asOf": "2026-11-01"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "eta-to-goal",
+   "inputs": {
+    "latest": 80,
+    "goal": 70,
+    "weeklyRate": 0.4,
+    "asOf": "2026-11-01"
+   },
+   "expected": {
+    "value": "not moving toward it",
+    "unit": "date",
+    "formula": "The weekly rate is not moving toward the goal. This is an estimate.",
+    "inputsUsed": {
+     "latest": 80,
+     "goal": 70,
+     "weeklyRate": 0.4,
+     "asOf": "2026-11-01"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "eta-to-goal",
+   "inputs": {
+    "latest": 70,
+    "goal": 70,
+    "weeklyRate": 0,
+    "asOf": "2026-11-01"
+   },
+   "expected": {
+    "value": "2026-11-01",
+    "unit": "date",
+    "formula": "The latest value is already the goal. This is an estimate.",
+    "inputsUsed": {
+     "latest": 70,
+     "goal": 70,
+     "weeklyRate": 0,
+     "asOf": "2026-11-01"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "eta-to-goal",
+   "inputs": {
+    "latest": 60,
+    "goal": 70,
+    "weeklyRate": 0,
+    "asOf": "2026-11-01"
+   },
+   "expected": {
+    "value": "not moving toward it",
+    "unit": "date",
+    "formula": "The weekly rate is not moving toward the goal. This is an estimate.",
+    "inputsUsed": {
+     "latest": 60,
+     "goal": 70,
+     "weeklyRate": 0,
+     "asOf": "2026-11-01"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "eta-to-goal",
+   "inputs": {
+    "latest": 120,
+    "goal": 400,
+    "weeklyRate": 35,
+    "asOf": "2026-12-20"
+   },
+   "expected": {
+    "value": "2027-02-14",
+    "unit": "date",
+    "formula": "as-of date plus weeks until the goal at the weekly rate. This is an estimate.",
+    "inputsUsed": {
+     "latest": 120,
+     "goal": 400,
+     "weeklyRate": 35,
+     "asOf": "2026-12-20"
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "eta-to-goal",
+   "inputs": {
+    "latest": 80,
+    "goal": 70,
+    "asOf": "soon"
+   },
+   "expected": {
+    "value": null,
+    "unit": "date",
+    "formula": "Projects a date from the weekly rate, or says the series is not moving toward the goal. This is an estimate.",
+    "inputsUsed": {
+     "latest": 80,
+     "goal": 70
+    },
+    "missing": [
+     "weeklyRate",
+     "asOf"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "projected-month-end",
+   "inputs": {
+    "totalSoFar": 300,
+    "dayOfMonth": 10,
+    "daysInMonth": 30
+   },
+   "expected": {
+    "value": 900,
+    "unit": "value",
+    "formula": "total so far / day of month × days in month. This is an estimate.",
+    "inputsUsed": {
+     "totalSoFar": 300,
+     "dayOfMonth": 10,
+     "daysInMonth": 30
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "projected-month-end",
+   "inputs": {
+    "totalSoFar": 1234.56,
+    "dayOfMonth": 27,
+    "daysInMonth": 31
+   },
+   "expected": {
+    "value": 1417.5,
+    "unit": "value",
+    "formula": "total so far / day of month × days in month. This is an estimate.",
+    "inputsUsed": {
+     "totalSoFar": 1234.56,
+     "dayOfMonth": 27,
+     "daysInMonth": 31
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "projected-month-end",
+   "inputs": {
+    "totalSoFar": 300,
+    "dayOfMonth": 31,
+    "daysInMonth": 30
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Scales the total so far by how much of the month has passed. This is an estimate.",
+    "inputsUsed": {
+     "totalSoFar": 300,
+     "dayOfMonth": 31,
+     "daysInMonth": 30
+    },
+    "missing": [],
+    "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate."
+   }
+  },
+  {
+   "id": "projected-month-end",
+   "inputs": {
+    "totalSoFar": 300,
+    "dayOfMonth": 0,
+    "daysInMonth": 30
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Scales the total so far by how much of the month has passed. This is an estimate.",
+    "inputsUsed": {
+     "totalSoFar": 300,
+     "dayOfMonth": 0,
+     "daysInMonth": 30
+    },
+    "missing": [],
+    "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate."
+   }
+  },
+  {
+   "id": "projected-month-end",
+   "inputs": {
+    "totalSoFar": 300,
+    "dayOfMonth": 2.5,
+    "daysInMonth": 30
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Scales the total so far by how much of the month has passed. This is an estimate.",
+    "inputsUsed": {
+     "totalSoFar": 300,
+     "dayOfMonth": 2.5,
+     "daysInMonth": 30
+    },
+    "missing": [],
+    "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate."
+   }
+  },
+  {
+   "id": "projected-month-end",
+   "inputs": {
+    "totalSoFar": 300,
+    "dayOfMonth": 2,
+    "daysInMonth": 27
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Scales the total so far by how much of the month has passed. This is an estimate.",
+    "inputsUsed": {
+     "totalSoFar": 300,
+     "dayOfMonth": 2,
+     "daysInMonth": 27
+    },
+    "missing": [],
+    "warning": "dayOfMonth and daysInMonth are not a real month position. This is an estimate."
+   }
+  },
+  {
+   "id": "remaining-budget",
+   "inputs": {
+    "limit": 20000,
+    "totalSoFar": 12345.67,
+    "daysLeft": 9
+   },
+   "expected": {
+    "value": {
+     "remaining": 7654.3,
+     "perDay": 850.5
+    },
+    "unit": "value",
+    "formula": "(limit − total so far) / days left. This is an estimate.",
+    "inputsUsed": {
+     "limit": 20000,
+     "totalSoFar": 12345.67,
+     "daysLeft": 9
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "remaining-budget",
+   "inputs": {
+    "limit": 500,
+    "totalSoFar": 650,
+    "daysLeft": 0
+   },
+   "expected": {
+    "value": {
+     "remaining": -150,
+     "perDay": null
+    },
+    "unit": "value",
+    "formula": "limit − total so far. No days left, so there is no per-day allowance. This is an estimate.",
+    "inputsUsed": {
+     "limit": 500,
+     "totalSoFar": 650,
+     "daysLeft": 0
+    },
+    "missing": [],
+    "warning": "No days left, so there is no per-day allowance. This is an estimate."
+   }
+  },
+  {
+   "id": "remaining-budget",
+   "inputs": {
+    "limit": 500,
+    "totalSoFar": 650,
+    "daysLeft": -1
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Limit minus the total so far, and that remainder spread over the days left. This is an estimate.",
+    "inputsUsed": {
+     "limit": 500,
+     "totalSoFar": 650,
+     "daysLeft": -1
+    },
+    "missing": [],
+    "warning": "daysLeft must be a whole number of 0 or more. This is an estimate."
+   }
+  },
+  {
+   "id": "remaining-budget",
+   "inputs": {
+    "limit": 500,
+    "totalSoFar": 650,
+    "daysLeft": 1.5
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Limit minus the total so far, and that remainder spread over the days left. This is an estimate.",
+    "inputsUsed": {
+     "limit": 500,
+     "totalSoFar": 650,
+     "daysLeft": 1.5
+    },
+    "missing": [],
+    "warning": "daysLeft must be a whole number of 0 or more. This is an estimate."
+   }
+  },
+  {
+   "id": "remaining-budget",
+   "inputs": {
+    "limit": 500
+   },
+   "expected": {
+    "value": null,
+    "unit": "value",
+    "formula": "Limit minus the total so far, and that remainder spread over the days left. This is an estimate.",
+    "inputsUsed": {
+     "limit": 500
+    },
+    "missing": [
+     "totalSoFar",
+     "daysLeft"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "share-of-total",
+   "inputs": {
+    "groups": [
+     {
+      "name": "rent",
+      "total": 1000
+     },
+     {
+      "name": "food",
+      "total": 400
+     },
+     {
+      "name": "transit",
+      "total": 100
+     }
+    ]
+   },
+   "expected": {
+    "value": {
+     "shares": [
+      {
+       "name": "rent",
+       "total": 1000,
+       "share": 66.7
+      },
+      {
+       "name": "food",
+       "total": 400,
+       "share": 26.7
+      },
+      {
+       "name": "transit",
+       "total": 100,
+       "share": 6.7
+      }
+     ],
+     "top": "rent"
+    },
+    "unit": "share",
+    "formula": "each total / sum of totals. Top contributor is rent. This is an estimate.",
+    "inputsUsed": {
+     "groups": [
+      {
+       "name": "rent",
+       "total": 1000
+      },
+      {
+       "name": "food",
+       "total": 400
+      },
+      {
+       "name": "transit",
+       "total": 100
+      }
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "share-of-total",
+   "inputs": {
+    "groups": [
+     {
+      "name": "b",
+      "total": 1
+     },
+     {
+      "name": "a",
+      "total": 1
+     },
+     {
+      "name": "c",
+      "total": 1
+     }
+    ]
+   },
+   "expected": {
+    "value": {
+     "shares": [
+      {
+       "name": "a",
+       "total": 1,
+       "share": 33.3
+      },
+      {
+       "name": "b",
+       "total": 1,
+       "share": 33.3
+      },
+      {
+       "name": "c",
+       "total": 1,
+       "share": 33.3
+      }
+     ],
+     "top": "a"
+    },
+    "unit": "share",
+    "formula": "each total / sum of totals. Top contributor is a. This is an estimate.",
+    "inputsUsed": {
+     "groups": [
+      {
+       "name": "b",
+       "total": 1
+      },
+      {
+       "name": "a",
+       "total": 1
+      },
+      {
+       "name": "c",
+       "total": 1
+      }
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "share-of-total",
+   "inputs": {
+    "groups": [
+     {
+      "name": "a",
+      "total": 1
+     },
+     {
+      "name": "b",
+      "total": -1
+     }
+    ]
+   },
+   "expected": {
+    "value": null,
+    "unit": "share",
+    "formula": "Each group as a share of the sum, and the largest group. This is an estimate of contribution.",
+    "inputsUsed": {
+     "groups": [
+      {
+       "name": "a",
+       "total": 1
+      },
+      {
+       "name": "b",
+       "total": -1
+      }
+     ]
+    },
+    "missing": [],
+    "warning": "The group totals sum to 0, so shares were not calculated. This is an estimate."
+   }
+  },
+  {
+   "id": "share-of-total",
+   "inputs": {
+    "groups": []
+   },
+   "expected": {
+    "value": null,
+    "unit": "share",
+    "formula": "Each group as a share of the sum, and the largest group. This is an estimate of contribution.",
+    "inputsUsed": {},
+    "missing": [
+     "groups"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "share-of-total",
+   "inputs": {
+    "groups": [
+     {
+      "name": "",
+      "total": 1
+     }
+    ]
+   },
+   "expected": {
+    "value": null,
+    "unit": "share",
+    "formula": "Each group as a share of the sum, and the largest group. This is an estimate of contribution.",
+    "inputsUsed": {},
+    "missing": [
+     "groups"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "completion-rate",
+   "inputs": {
+    "done": 5,
+    "expected": 7
+   },
+   "expected": {
+    "value": 71.4,
+    "unit": "percent",
+    "formula": "done / expected × 100. This is an estimate.",
+    "inputsUsed": {
+     "done": 5,
+     "expected": 7
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "completion-rate",
+   "inputs": {
+    "done": 5,
+    "expected": 0
+   },
+   "expected": {
+    "value": null,
+    "unit": "percent",
+    "formula": "Done count divided by the expected count, as a percent. This is an estimate.",
+    "inputsUsed": {
+     "done": 5,
+     "expected": 0
+    },
+    "missing": [],
+    "warning": "expected must be greater than 0. This is an estimate."
+   }
+  },
+  {
+   "id": "completion-rate",
+   "inputs": {
+    "done": 5
+   },
+   "expected": {
+    "value": null,
+    "unit": "percent",
+    "formula": "Done count divided by the expected count, as a percent. This is an estimate.",
+    "inputsUsed": {
+     "done": 5
+    },
+    "missing": [
+     "expected"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "streak",
+   "inputs": {
+    "series": [
+     "2026-11-01",
+     "2026-11-02",
+     "2026-11-04",
+     "2026-11-05"
+    ]
+   },
+   "expected": {
+    "value": 2,
+    "unit": "days",
+    "formula": "count of consecutive days ending on 2026-11-05. This is an estimate.",
+    "inputsUsed": {
+     "series": [
+      "2026-11-01",
+      "2026-11-02",
+      "2026-11-04",
+      "2026-11-05"
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "streak",
+   "inputs": {
+    "series": [
+     {
+      "at": "2026-11-10",
+      "value": 20
+     },
+     {
+      "at": "2026-11-12",
+      "value": 15
+     }
+    ]
+   },
+   "expected": {
+    "value": 1,
+    "unit": "days",
+    "formula": "count of consecutive days ending on 2026-11-12. This is an estimate.",
+    "inputsUsed": {
+     "series": [
+      {
+       "at": "2026-11-10",
+       "value": 20
+      },
+      {
+       "at": "2026-11-12",
+       "value": 15
+      }
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "streak",
+   "inputs": {
+    "series": [
+     "2026-02-27",
+     "2026-02-28",
+     "2026-03-01",
+     "2026-03-01"
+    ]
+   },
+   "expected": {
+    "value": 3,
+    "unit": "days",
+    "formula": "count of consecutive days ending on 2026-03-01. This is an estimate.",
+    "inputsUsed": {
+     "series": [
+      "2026-02-27",
+      "2026-02-28",
+      "2026-03-01",
+      "2026-03-01"
+     ]
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "streak",
+   "inputs": {
+    "series": [
+     3
+    ]
+   },
+   "expected": {
+    "value": null,
+    "unit": "days",
+    "formula": "How many dated points in a row end at the latest day. A missing day breaks it. This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "streak",
+   "inputs": {},
+   "expected": {
+    "value": null,
+    "unit": "days",
+    "formula": "How many dated points in a row end at the latest day. A missing day breaks it. This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "series"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "pace-to-finish",
+   "inputs": {
+    "remaining": 300,
+    "ratePerDay": 23.5
+   },
+   "expected": {
+    "value": 12.8,
+    "unit": "days",
+    "formula": "remaining / rate per day. This is an estimate.",
+    "inputsUsed": {
+     "remaining": 300,
+     "ratePerDay": 23.5
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "pace-to-finish",
+   "inputs": {
+    "remaining": 300,
+    "ratePerDay": 0
+   },
+   "expected": {
+    "value": "not moving toward it",
+    "unit": "days",
+    "formula": "The rate is not reducing the remaining amount. This is an estimate.",
+    "inputsUsed": {
+     "remaining": 300,
+     "ratePerDay": 0
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "pace-to-finish",
+   "inputs": {
+    "remaining": -1,
+    "ratePerDay": 5
+   },
+   "expected": {
+    "value": "not moving toward it",
+    "unit": "days",
+    "formula": "The rate is not reducing the remaining amount. This is an estimate.",
+    "inputsUsed": {
+     "remaining": -1,
+     "ratePerDay": 5
+    },
+    "missing": [],
+    "warning": null
+   }
+  },
+  {
+   "id": "pace-to-finish",
+   "inputs": {
+    "ratePerDay": 5
+   },
+   "expected": {
+    "value": null,
+    "unit": "days",
+    "formula": "Remaining amount divided by the daily rate. This is an estimate.",
+    "inputsUsed": {
+     "ratePerDay": 5
+    },
+    "missing": [
+     "remaining"
+    ],
+    "warning": null
+   }
+  },
+  {
+   "id": "no-such-formula",
+   "inputs": {
+    "a": 1
+   },
+   "expected": {
+    "value": null,
+    "unit": "",
+    "formula": "Unknown formula. This is an estimate.",
+    "inputsUsed": {},
+    "missing": [
+     "no-such-formula"
+    ],
+    "warning": "Unknown formula."
+   }
+  }
+ ]
+}

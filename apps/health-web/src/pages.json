@@ -1,0 +1,48 @@
+[
+  {
+    "title": "Today",
+    "legos": [
+      "ui.food-insight@1",
+      "ui.food-goal-rings@1",
+      "ui.food-macro-bar@1",
+      "ui.food-today-table@1",
+      "ui.weight-latest@1",
+      "ui.trackers-checklist@1"
+    ]
+  },
+  {
+    "title": "Week",
+    "legos": [
+      "ui.food-energy-week@1",
+      "ui.food-protein-week@1",
+      "ui.food-macro-days@1",
+      "ui.weight-trend@1"
+    ]
+  },
+  {
+    "title": "Money",
+    "legos": [
+      "ui.spend-donut@1",
+      "ui.spend-categories@1",
+      "ui.budget-bars@1",
+      "ui.transactions-table@1"
+    ]
+  },
+  {
+    "title": "Career",
+    "legos": [
+      "ui.career-status-bar@1",
+      "ui.career-next@1",
+      "ui.career-table@1"
+    ]
+  },
+  {
+    "title": "Chat review",
+    "legos": [
+      "ui.chat-per-day@1",
+      "ui.chat-outcomes@1",
+      "ui.chat-slow-tools@1",
+      "ui.chat-learnings@1"
+    ]
+  }
+]

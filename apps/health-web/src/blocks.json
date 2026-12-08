@@ -1,0 +1,6563 @@
+[
+  {
+    "id": "ui.heading@1",
+    "draw": "text",
+    "size": "full",
+    "describe": "Page title. Slot text.",
+    "slots": {
+      "text": [
+        "text"
+      ]
+    }
+  },
+  {
+    "id": "ui.text@1",
+    "draw": "text",
+    "size": "full",
+    "describe": "A short note. Slot text.",
+    "slots": {
+      "text": [
+        "text"
+      ]
+    }
+  },
+  {
+    "id": "ui.metric-summary@1",
+    "draw": "summary",
+    "group": "numbers",
+    "size": "half",
+    "describe": "Consolidated metric card with target, progress bar, and secondary stats.",
+    "fits": "consolidated metric card with progress and stats",
+    "slots": {
+      "title": [
+        "text"
+      ]
+    }
+  },
+  {
+    "id": "ui.note@1",
+    "draw": "text",
+    "base": "ui.text@1",
+    "size": "full",
+    "describe": "Same as a short note.",
+    "slots": {
+      "text": [
+        "text"
+      ]
+    }
+  },
+  {
+    "id": "ui.kpi@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "One number. Needs valueField, aggregation latest|sum|average, unit.",
+    "fits": "one number",
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.latest@1",
+    "draw": "number",
+    "base": "ui.kpi@1",
+    "size": "third",
+    "describe": "Latest number. aggregation latest.",
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.total@1",
+    "draw": "number",
+    "base": "ui.kpi@1",
+    "size": "third",
+    "describe": "Sum of a number. aggregation sum.",
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.count@1",
+    "draw": "number",
+    "base": "ui.kpi@1",
+    "size": "third",
+    "describe": "How many rows, via a count shape on the query, shown as a number.",
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.line-chart@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line over time. xField is a date or a number, yField a number.",
+    "fits": "a number across dates",
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.area@1",
+    "draw": "area",
+    "base": "ui.line-chart@1",
+    "size": "full",
+    "recipe": [
+      "area"
+    ],
+    "describe": "Filled line over time.",
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.scatter@1",
+    "draw": "scatter",
+    "base": "ui.line-chart@1",
+    "size": "full",
+    "recipe": [
+      "dot"
+    ],
+    "describe": "One point per row. xField and yField are numbers.",
+    "slots": {
+      "xField": [
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.places@1",
+    "draw": "places",
+    "base": "ui.line-chart@1",
+    "size": "full",
+    "describe": "Points from longitude (xField) and latitude (yField). No map tiles are loaded.",
+    "slots": {
+      "xField": [
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.week-line@1",
+    "draw": "line",
+    "base": "ui.line-chart@1",
+    "size": "full",
+    "describe": "Line for about a week. params.days 7.",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.bar-chart@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Bars. xField and yField.",
+    "fits": "a number per day or per name",
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.share-bars@1",
+    "draw": "bars",
+    "base": "ui.bar-chart@1",
+    "size": "half",
+    "describe": "Bars of a share. Put share on the query shape.",
+    "slots": {
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.stacked-bar@1",
+    "draw": "bars",
+    "size": "full",
+    "describe": "Several numbers per row. yFields lists them.",
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yFields": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.progress@1",
+    "draw": "number",
+    "size": "half",
+    "describe": "A number against target.",
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.goal@1",
+    "draw": "goal",
+    "group": "progress",
+    "base": "ui.progress@1",
+    "size": "half",
+    "recipe": [
+      "bar",
+      "text"
+    ],
+    "describe": "Number against a goal you set as target.",
+    "fits": "a number against a goal",
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.ring@1",
+    "draw": "ring",
+    "group": "progress",
+    "base": "ui.progress@1",
+    "size": "third",
+    "recipe": [
+      "arc",
+      "text"
+    ],
+    "describe": "Ring of a number against target.",
+    "fits": "ring of a number against target",
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.calendar@1",
+    "draw": "calendar",
+    "group": "calendar",
+    "base": "ui.bar-chart@1",
+    "size": "full",
+    "recipe": [
+      "cell"
+    ],
+    "describe": "A month grid. xField localDate, yField the number for that day.",
+    "fits": "one cell per day in a month",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.dots@1",
+    "draw": "dots",
+    "base": "ui.bar-chart@1",
+    "size": "full",
+    "recipe": [
+      "dot"
+    ],
+    "describe": "One dot per row. xField and yField.",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.donut@1",
+    "draw": "ring",
+    "base": "ui.progress@1",
+    "size": "third",
+    "recipe": [
+      "arc"
+    ],
+    "describe": "Donut of a number against target.",
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.heatmap@1",
+    "draw": "calendar",
+    "base": "ui.bar-chart@1",
+    "size": "full",
+    "recipe": [
+      "cell"
+    ],
+    "describe": "One cell per day. xField is the date, yField the number.",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.ranked-bars@1",
+    "draw": "bars",
+    "base": "ui.bar-chart@1",
+    "size": "half",
+    "describe": "Bars sorted by the number. Put sort on the query shape.",
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
+    "id": "ui.table@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Rows. columns is [{field,label,format}].",
+    "fits": "several fields per row",
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    }
+  },
+  {
+    "id": "ui.photos@1",
+    "draw": "photos",
+    "base": "ui.table@1",
+    "size": "full",
+    "recipe": [
+      "image"
+    ],
+    "describe": "Pictures from a local path in the first column. The camera button does not save the photo.",
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    }
+  },
+  {
+    "id": "ui.list@1",
+    "draw": "table",
+    "base": "ui.table@1",
+    "size": "full",
+    "describe": "Same as a table, for a short list.",
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    }
+  },
+  {
+    "id": "ui.form@1",
+    "draw": "form",
+    "size": "half",
+    "describe": "A form. Saving still waits for the person to say yes in chat.",
+    "slots": {
+      "action": [
+        "action"
+      ]
+    }
+  },
+  {
+    "id": "ui.tracker-form@1",
+    "draw": "form",
+    "base": "ui.form@1",
+    "size": "half",
+    "describe": "Logs one tracker. Set tracker to its name. The person confirms in the next message.",
+    "slots": {
+      "tracker": [
+        "text"
+      ]
+    }
+  },
+  {
+    "id": "ui.raw-weight-line-chart@1",
+    "legacy": true,
+    "draw": "line",
+    "size": "full",
+    "describe": "A line of one number over dates.",
+    "slots": {
+      "xField": ["date"],
+      "yField": ["number"]
+    }
+  },
+  {
+    "id": "ui.subheading@1",
+    "draw": "text",
+    "size": "full",
+    "describe": "Smaller heading for a group of legos.",
+    "fits": "naming one part of a page",
+    "group": "words",
+    "options": {
+      "textSize": "regular"
+    }
+  },
+  {
+    "id": "ui.caption@1",
+    "draw": "text",
+    "size": "full",
+    "describe": "Small muted line of words.",
+    "fits": "a short note under a chart",
+    "group": "words",
+    "options": {
+      "textSize": "small",
+      "tone": "neutral"
+    }
+  },
+  {
+    "id": "ui.lead@1",
+    "draw": "text",
+    "size": "full",
+    "describe": "Large opening line.",
+    "fits": "the one thing a page is about",
+    "group": "words",
+    "options": {
+      "textSize": "large"
+    }
+  },
+  {
+    "id": "ui.kpi-delta@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number with the change against the period before.",
+    "fits": "is it up or down",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "compare": "previous-period"
+    }
+  },
+  {
+    "id": "ui.kpi-delta-percent@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number with the change as a percentage.",
+    "fits": "how big the change is",
+    "group": "numbers",
+    "options": {
+      "delta": "percent",
+      "compare": "previous-period"
+    }
+  },
+  {
+    "id": "ui.kpi-down-good@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number where a fall is coloured as good.",
+    "fits": "weight or spending",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "deltaGood": "down",
+      "compare": "previous-period"
+    }
+  },
+  {
+    "id": "ui.kpi-up-good@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number where a rise is coloured as good.",
+    "fits": "protein, savings or steps",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "deltaGood": "up",
+      "compare": "previous-period"
+    }
+  },
+  {
+    "id": "ui.kpi-spark@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number with a tiny line behind it.",
+    "fits": "a value and where it has been",
+    "group": "numbers",
+    "options": {
+      "spark": "line"
+    }
+  },
+  {
+    "id": "ui.kpi-spark-bars@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number with tiny bars behind it.",
+    "fits": "a daily total and the days before",
+    "group": "numbers",
+    "options": {
+      "spark": "bars"
+    }
+  },
+  {
+    "id": "ui.kpi-icon@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Number with an icon.",
+    "fits": "a tile that is easy to find again",
+    "group": "numbers",
+    "options": {
+      "icon": "sparkle"
+    }
+  },
+  {
+    "id": "ui.kpi-full@1",
+    "draw": "number",
+    "size": "half",
+    "describe": "Number with icon, change and tiny line.",
+    "fits": "the main number of a page",
+    "group": "numbers",
+    "options": {
+      "icon": "sparkle",
+      "delta": "percent",
+      "spark": "line",
+      "compare": "previous-period"
+    }
+  },
+  {
+    "id": "ui.kpi-small@1",
+    "draw": "number",
+    "size": "quarter",
+    "describe": "Small number tile. Four fit in a row.",
+    "fits": "a strip of four totals",
+    "group": "numbers",
+    "options": {
+      "height": "short"
+    }
+  },
+  {
+    "id": "ui.average@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Average of the period.",
+    "fits": "a typical day",
+    "group": "numbers",
+    "options": {
+      "aggregation": "average"
+    }
+  },
+  {
+    "id": "ui.minimum@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Lowest value of the period.",
+    "fits": "the best or worst day",
+    "group": "numbers",
+    "options": {
+      "aggregation": "min"
+    }
+  },
+  {
+    "id": "ui.maximum@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Highest value of the period.",
+    "fits": "the peak",
+    "group": "numbers",
+    "options": {
+      "aggregation": "max"
+    }
+  },
+  {
+    "id": "ui.median@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Middle value of the period.",
+    "fits": "a typical day when a few days are extreme",
+    "group": "numbers",
+    "options": {
+      "aggregation": "median"
+    }
+  },
+  {
+    "id": "ui.percent@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "A share written as a percentage.",
+    "fits": "a rate",
+    "group": "numbers",
+    "options": {
+      "format": "percent"
+    }
+  },
+  {
+    "id": "ui.money@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "An amount written as money.",
+    "fits": "a spend or a balance",
+    "group": "numbers",
+    "options": {
+      "format": "currency"
+    }
+  },
+  {
+    "id": "ui.duration@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "A length of time written as hours and minutes.",
+    "fits": "sleep or time spent",
+    "group": "numbers",
+    "options": {
+      "format": "duration"
+    }
+  },
+  {
+    "id": "ui.ring-percent@1",
+    "draw": "ring",
+    "size": "third",
+    "describe": "Ring with the percentage in the middle.",
+    "fits": "how far along",
+    "group": "progress",
+    "options": {
+      "centre": "percent"
+    }
+  },
+  {
+    "id": "ui.ring-remaining@1",
+    "draw": "ring",
+    "size": "third",
+    "describe": "Ring with what is left in the middle.",
+    "fits": "how much to go",
+    "group": "progress",
+    "options": {
+      "centre": "remaining"
+    }
+  },
+  {
+    "id": "ui.ring-zones@1",
+    "draw": "ring",
+    "size": "third",
+    "describe": "Ring that changes colour when the target is passed.",
+    "fits": "a cap you should stay under",
+    "group": "progress",
+    "options": {
+      "zones": "under-over",
+      "centre": "value"
+    }
+  },
+  {
+    "id": "ui.limit-bar@1",
+    "draw": "goal",
+    "size": "half",
+    "describe": "Bar that turns amber past the limit.",
+    "fits": "a cap you should stay under",
+    "group": "progress",
+    "options": {
+      "zones": "under-over"
+    }
+  },
+  {
+    "id": "ui.goal-bar-money@1",
+    "draw": "goal",
+    "size": "half",
+    "describe": "Goal bar written as money.",
+    "fits": "saving toward an amount",
+    "group": "progress",
+    "options": {
+      "format": "currency"
+    }
+  },
+  {
+    "id": "ui.line-multi@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Several lines with a key.",
+    "fits": "comparing numbers over the same days",
+    "group": "trend",
+    "options": {
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.line-goal@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line with a dashed target.",
+    "fits": "a number against its goal",
+    "group": "trend",
+    "options": {
+      "reference": "target"
+    }
+  },
+  {
+    "id": "ui.line-average@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line with a dashed average.",
+    "fits": "which days were above normal",
+    "group": "trend",
+    "options": {
+      "reference": "average"
+    }
+  },
+  {
+    "id": "ui.line-compare@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line with the period before drawn faintly.",
+    "fits": "this month against last month",
+    "group": "trend",
+    "options": {
+      "compare": "previous-period",
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.line-smooth@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Smooth line with a dot on the latest point.",
+    "fits": "a calm view of a noisy number",
+    "group": "trend",
+    "options": {
+      "curve": "smooth",
+      "points": "last"
+    }
+  },
+  {
+    "id": "ui.step-line@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line that moves in steps.",
+    "fits": "a value that changes now and then, like a price",
+    "group": "trend",
+    "options": {
+      "curve": "step",
+      "points": "none"
+    }
+  },
+  {
+    "id": "ui.line-band@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line with a shaded target range behind it.",
+    "fits": "staying inside a range",
+    "group": "trend",
+    "options": {
+      "band": "target-range"
+    }
+  },
+  {
+    "id": "ui.line-labelled@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line with the highest and lowest points labelled.",
+    "fits": "spotting the best and worst day",
+    "group": "trend",
+    "options": {
+      "labels": "extremes",
+      "points": "extremes"
+    }
+  },
+  {
+    "id": "ui.line-gaps@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line that marks days with no entry.",
+    "fits": "honest view of patchy data",
+    "group": "trend",
+    "options": {
+      "missing": "mark"
+    }
+  },
+  {
+    "id": "ui.line-zero@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line whose side axis starts at zero.",
+    "fits": "a number where the true size matters",
+    "group": "trend",
+    "options": {
+      "yStart": "zero"
+    }
+  },
+  {
+    "id": "ui.line-ranges@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "Line with 7, 14 and 30 day buttons.",
+    "fits": "a trend the person wants to zoom",
+    "group": "trend",
+    "options": {
+      "rangeChips": "7-14-30"
+    }
+  },
+  {
+    "id": "ui.area-stacked@1",
+    "draw": "area",
+    "size": "full",
+    "describe": "Filled layers on top of each other.",
+    "fits": "a total and what it is made of, over time",
+    "group": "trend",
+    "options": {
+      "stack": "stacked",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.area-percent@1",
+    "draw": "area",
+    "size": "full",
+    "describe": "Filled layers as shares of 100%.",
+    "fits": "how the mix changes over time",
+    "group": "trend",
+    "options": {
+      "stack": "percent",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.area-smooth@1",
+    "draw": "area",
+    "size": "full",
+    "describe": "Smooth filled line.",
+    "fits": "a soft trend",
+    "group": "trend",
+    "options": {
+      "curve": "smooth"
+    }
+  },
+  {
+    "id": "ui.sparkline@1",
+    "draw": "sparkline",
+    "size": "third",
+    "describe": "Tiny line with no axes.",
+    "fits": "a trend in a small space",
+    "group": "trend"
+  },
+  {
+    "id": "ui.sparkline-wide@1",
+    "draw": "sparkline",
+    "size": "half",
+    "describe": "Tiny line with a dot on the latest point.",
+    "fits": "a trend under a heading",
+    "group": "trend",
+    "options": {
+      "points": "last",
+      "fill": "soft"
+    }
+  },
+  {
+    "id": "ui.columns@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars over time.",
+    "fits": "a daily or monthly total",
+    "group": "trend"
+  },
+  {
+    "id": "ui.columns-goal@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars with a dashed target.",
+    "fits": "which days reached the goal",
+    "group": "trend",
+    "options": {
+      "reference": "target"
+    }
+  },
+  {
+    "id": "ui.columns-average@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars with a dashed average.",
+    "fits": "which days were above normal",
+    "group": "trend",
+    "options": {
+      "reference": "average"
+    }
+  },
+  {
+    "id": "ui.columns-stacked@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars split into parts.",
+    "fits": "a daily total and what it is made of",
+    "group": "trend",
+    "options": {
+      "stack": "stacked",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.columns-grouped@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars side by side.",
+    "fits": "two numbers per day",
+    "group": "trend",
+    "options": {
+      "stack": "none",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.columns-percent@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars split into shares of 100%.",
+    "fits": "the mix for each day",
+    "group": "trend",
+    "options": {
+      "stack": "percent",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.columns-highlight@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars with the latest one in colour.",
+    "fits": "today against earlier days",
+    "group": "trend",
+    "options": {
+      "highlight": "last"
+    }
+  },
+  {
+    "id": "ui.columns-best@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars with the highest one in colour.",
+    "fits": "finding the peak day",
+    "group": "trend",
+    "options": {
+      "highlight": "max",
+      "labels": "extremes"
+    }
+  },
+  {
+    "id": "ui.columns-compare@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Upright bars with the period before beside them.",
+    "fits": "this week against last week, day by day",
+    "group": "trend",
+    "options": {
+      "compare": "previous-period",
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.columns-labelled@1",
+    "draw": "columns",
+    "size": "half",
+    "describe": "A few upright bars with their values written on top.",
+    "fits": "up to seven values",
+    "group": "trend",
+    "options": {
+      "labels": "all",
+      "yAxis": "hidden"
+    }
+  },
+  {
+    "id": "ui.weekday-columns@1",
+    "draw": "columns",
+    "size": "half",
+    "describe": "One upright bar per weekday.",
+    "fits": "which weekdays run high",
+    "group": "trend",
+    "options": {
+      "labels": "all",
+      "highlight": "max"
+    }
+  },
+  {
+    "id": "ui.bars-labelled@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Sideways bars with values at the end.",
+    "fits": "a few labels to compare",
+    "group": "compare",
+    "options": {
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.bars-top@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "The biggest eight, the rest as Other.",
+    "fits": "long lists where a few rows matter",
+    "group": "compare",
+    "options": {
+      "sort": "value-desc",
+      "limit": 8,
+      "others": true,
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.bars-grouped@1",
+    "draw": "bars",
+    "size": "full",
+    "describe": "Two or three bars per label.",
+    "fits": "comparing numbers per label",
+    "group": "compare",
+    "options": {
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.bars-stacked@1",
+    "draw": "bars",
+    "size": "full",
+    "describe": "Sideways bars split into parts.",
+    "fits": "a total per label and its parts",
+    "group": "compare",
+    "options": {
+      "stack": "stacked",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.bars-percent@1",
+    "draw": "bars",
+    "size": "full",
+    "describe": "Sideways bars split into shares of 100%.",
+    "fits": "the mix per label",
+    "group": "compare",
+    "options": {
+      "stack": "percent",
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.bars-target@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Sideways bars with a dashed target.",
+    "fits": "which labels reached the goal",
+    "group": "compare",
+    "options": {
+      "reference": "target",
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.bars-icons@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Sideways bars with an icon before each label.",
+    "fits": "categories that have a clear picture",
+    "group": "compare",
+    "options": {
+      "labels": "all",
+      "sort": "value-desc"
+    }
+  },
+  {
+    "id": "ui.bars-money@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Sideways bars written as money.",
+    "fits": "spend per label",
+    "group": "compare",
+    "options": {
+      "format": "currency",
+      "labels": "all",
+      "sort": "value-desc"
+    }
+  },
+  {
+    "id": "ui.scatter-trend@1",
+    "draw": "scatter",
+    "size": "full",
+    "describe": "Dots with a best-fit line.",
+    "fits": "does one number move with another",
+    "group": "relate",
+    "options": {
+      "trend": "linear"
+    }
+  },
+  {
+    "id": "ui.bubble@1",
+    "draw": "scatter",
+    "size": "full",
+    "describe": "Dots sized by a third number.",
+    "fits": "three numbers at once",
+    "group": "relate",
+    "options": {
+      "tooltip": "row"
+    }
+  },
+  {
+    "id": "ui.scatter-groups@1",
+    "draw": "scatter",
+    "size": "full",
+    "describe": "Dots coloured by group.",
+    "fits": "two numbers across groups",
+    "group": "relate",
+    "options": {
+      "legend": "top",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.scatter-labelled@1",
+    "draw": "scatter",
+    "size": "full",
+    "describe": "Dots with their names.",
+    "fits": "a few named items on two scales",
+    "group": "relate",
+    "options": {
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.calendar-values@1",
+    "draw": "calendar",
+    "size": "full",
+    "describe": "Month grid with the value in each day.",
+    "fits": "a month to read exactly",
+    "group": "calendar",
+    "options": {
+      "cellLabel": "value"
+    }
+  },
+  {
+    "id": "ui.calendar-done@1",
+    "draw": "calendar",
+    "size": "half",
+    "describe": "Month grid: done or not done.",
+    "fits": "did it happen each day",
+    "group": "calendar",
+    "options": {
+      "scale": "binary",
+      "cellLabel": "day"
+    }
+  },
+  {
+    "id": "ui.calendar-goal@1",
+    "draw": "calendar",
+    "size": "full",
+    "describe": "Month grid coloured by over or under the target.",
+    "fits": "which days hit the goal",
+    "group": "calendar",
+    "options": {
+      "scale": "diverging",
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.calendar-steps@1",
+    "draw": "calendar",
+    "size": "full",
+    "describe": "Month grid in four clear shades.",
+    "fits": "low, medium, high days",
+    "group": "calendar",
+    "options": {
+      "scale": "steps",
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.week-dots@1",
+    "draw": "dots",
+    "size": "half",
+    "describe": "The last seven days as named dots.",
+    "fits": "this week at a glance",
+    "group": "calendar",
+    "options": {
+      "cellLabel": "day"
+    }
+  },
+  {
+    "id": "ui.table-compact@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table with tight rows.",
+    "fits": "a list you asked to see",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.table-totals@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table with a total row.",
+    "fits": "rows that add up",
+    "group": "rows",
+    "options": {
+      "totals": "sum",
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.table-averages@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table with an average row.",
+    "fits": "daily rows",
+    "group": "rows",
+    "options": {
+      "totals": "average",
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.table-sortable@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table you can sort by tapping a heading.",
+    "fits": "a list to explore",
+    "group": "rows",
+    "options": {
+      "sortable": true
+    }
+  },
+  {
+    "id": "ui.table-paged@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table that shows twenty rows at a time.",
+    "fits": "a long list",
+    "group": "rows",
+    "options": {
+      "rowLimit": 20,
+      "paging": true,
+      "sortable": true
+    }
+  },
+  {
+    "id": "ui.table-bars@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table whose number column is drawn as bars.",
+    "fits": "a list that should also read as a chart",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.table-heat@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table whose number cells are shaded.",
+    "fits": "spotting high and low cells",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.table-compare@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "This period, the one before, and the change.",
+    "fits": "a side-by-side review",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.table-grouped@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Table with a heading row per group.",
+    "fits": "rows that belong to a few groups",
+    "group": "rows",
+    "options": {
+      "density": "compact",
+      "totals": "sum"
+    }
+  },
+  {
+    "id": "ui.full-form@1",
+    "draw": "form",
+    "size": "half",
+    "describe": "Form with every field of a tracker.",
+    "fits": "an entry with several fields",
+    "group": "input",
+    "options": {
+      "formFields": "all"
+    }
+  },
+  {
+    "id": "ui.photo-grid@1",
+    "draw": "photos",
+    "size": "full",
+    "describe": "Stored photos four to a row.",
+    "fits": "looking back at meals",
+    "group": "input",
+    "options": {
+      "columns": "4"
+    }
+  },
+  {
+    "id": "ui.places-sized@1",
+    "draw": "places",
+    "size": "full",
+    "describe": "Points sized by a number.",
+    "fits": "how much happened where",
+    "group": "map",
+    "options": {
+      "tooltip": "row"
+    }
+  },
+  {
+    "id": "ui.food-today-table@1",
+    "legacy": true,
+    "draw": "table",
+    "size": "full",
+    "describe": "Today's foods with amount, energy and protein, and a total row.",
+    "fits": "what did I eat today",
+    "group": "rows",
+    "options": {
+      "density": "compact",
+      "totals": "sum"
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "name",
+            "label": "Food"
+          },
+          {
+            "field": "amount",
+            "label": "Amount",
+            "format": "number"
+          },
+          {
+            "field": "energyKcal",
+            "label": "kcal",
+            "format": "number"
+          },
+          {
+            "field": "proteinG",
+            "label": "Protein g",
+            "format": "number"
+          }
+        ]
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today"
+    }
+  },
+  {
+    "id": "ui.food-energy-ring@1",
+    "legacy": true,
+    "draw": "ring",
+    "size": "third",
+    "describe": "Energy logged today against the saved goal.",
+    "fits": "how much of today's energy is used",
+    "group": "progress",
+    "options": {
+      "centre": "remaining",
+      "zones": "under-over",
+      "icon": "flame"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "energyKcal",
+        "targetField": "energyKcal"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Energy",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-protein-ring@1",
+    "legacy": true,
+    "draw": "ring",
+    "size": "third",
+    "describe": "Protein logged today against the saved goal.",
+    "fits": "how close protein is to the goal",
+    "group": "progress",
+    "options": {
+      "centre": "percent",
+      "icon": "beef"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "proteinG",
+        "targetField": "proteinG"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Protein",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-energy-kpi@1",
+    "legacy": true,
+    "draw": "number",
+    "size": "third",
+    "describe": "Energy today with the change from yesterday.",
+    "fits": "is today heavier than yesterday",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "compare": "previous-period",
+      "icon": "flame",
+      "spark": "bars"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Energy",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-protein-kpi@1",
+    "legacy": true,
+    "draw": "number",
+    "size": "third",
+    "describe": "Protein today with the change from yesterday.",
+    "fits": "is protein up",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "deltaGood": "up",
+      "compare": "previous-period",
+      "icon": "beef",
+      "spark": "bars"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "proteinG"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Protein",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-energy-average@1",
+    "legacy": true,
+    "draw": "number",
+    "size": "third",
+    "describe": "Average daily energy this week.",
+    "fits": "a typical day",
+    "group": "numbers",
+    "options": {
+      "aggregation": "average",
+      "icon": "flame"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Daily average",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-energy-week@1",
+    "legacy": true,
+    "draw": "columns",
+    "size": "full",
+    "describe": "Energy per day for a week with the goal line.",
+    "fits": "which days went over",
+    "group": "trend",
+    "options": {
+      "reference": "target",
+      "highlight": "last",
+      "rangeChips": "7-14-30"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "energyKcal",
+        "targetField": "energyKcal"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Energy by day",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-protein-week@1",
+    "legacy": true,
+    "draw": "columns",
+    "size": "full",
+    "describe": "Protein per day for a week with the goal line.",
+    "fits": "which days reached the protein goal",
+    "group": "trend",
+    "options": {
+      "reference": "target",
+      "highlight": "last",
+      "rangeChips": "7-14-30"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "proteinG",
+        "targetField": "proteinG"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Protein by day",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-macro-days@1",
+    "legacy": true,
+    "draw": "columns",
+    "size": "full",
+    "describe": "Protein, fat and carbs stacked per day.",
+    "fits": "how the mix changed this week",
+    "group": "trend",
+    "options": {
+      "stack": "stacked",
+      "legend": "top",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yFields": [
+          "proteinG",
+          "fatG",
+          "carbsG"
+        ]
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Protein, fat, carbs by day",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-macro-mix@1",
+    "legacy": true,
+    "draw": "area",
+    "size": "full",
+    "describe": "Protein, fat and carbs as shares over a month.",
+    "fits": "is the mix drifting",
+    "group": "trend",
+    "options": {
+      "stack": "percent",
+      "legend": "top",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yFields": [
+          "proteinG",
+          "fatG",
+          "carbsG"
+        ]
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Mix over the month"
+    }
+  },
+  {
+    "id": "ui.food-energy-month@1",
+    "legacy": true,
+    "draw": "line",
+    "size": "full",
+    "describe": "Energy per day for a month with the average.",
+    "fits": "the month's shape",
+    "group": "trend",
+    "options": {
+      "reference": "average",
+      "curve": "smooth",
+      "points": "last",
+      "missing": "gap"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "energyKcal"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Energy this month",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-energy-calendar@1",
+    "legacy": true,
+    "draw": "calendar",
+    "size": "full",
+    "describe": "A month coloured by energy against the goal.",
+    "fits": "which days were over or under",
+    "group": "calendar",
+    "options": {
+      "scale": "diverging",
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "energyKcal"
+      },
+      "params": {
+        "days": 31
+      },
+      "title": "Energy by day",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-logged-calendar@1",
+    "legacy": true,
+    "draw": "calendar",
+    "size": "half",
+    "describe": "A month showing which days have food logged.",
+    "fits": "did I log every day",
+    "group": "calendar",
+    "options": {
+      "scale": "binary",
+      "cellLabel": "day"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "meals"
+      },
+      "params": {
+        "days": 31
+      },
+      "title": "Days logged"
+    }
+  },
+  {
+    "id": "ui.food-top-energy@1",
+    "legacy": true,
+    "draw": "bars",
+    "size": "half",
+    "describe": "The foods that gave the most energy.",
+    "fits": "where the energy came from",
+    "group": "compare",
+    "options": {
+      "sort": "value-desc",
+      "limit": 8,
+      "others": true,
+      "labels": "all"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "name",
+        "yField": "energyKcal"
+      },
+      "params": {
+        "days": 7,
+        "shape": [
+          "group-by"
+        ],
+        "field": "energyKcal"
+      },
+      "title": "Most energy",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-top-protein@1",
+    "legacy": true,
+    "draw": "bars",
+    "size": "half",
+    "describe": "The foods that gave the most protein.",
+    "fits": "where the protein came from",
+    "group": "compare",
+    "options": {
+      "sort": "value-desc",
+      "limit": 8,
+      "labels": "all"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "name",
+        "yField": "proteinG"
+      },
+      "params": {
+        "days": 7,
+        "shape": [
+          "group-by"
+        ],
+        "field": "proteinG"
+      },
+      "title": "Most protein",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-weekday-energy@1",
+    "legacy": true,
+    "draw": "columns",
+    "size": "half",
+    "describe": "Average energy per weekday.",
+    "fits": "are weekends heavier",
+    "group": "trend",
+    "options": {
+      "labels": "all",
+      "highlight": "max"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "weekday",
+        "yField": "energyKcal"
+      },
+      "params": {
+        "days": 30,
+        "shape": [
+          "by-weekday",
+          "average"
+        ],
+        "field": "energyKcal"
+      },
+      "title": "By weekday",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-protein-density@1",
+    "legacy": true,
+    "draw": "scatter",
+    "size": "full",
+    "describe": "Each food by energy and protein, sized by amount.",
+    "fits": "which foods give protein for little energy",
+    "group": "relate",
+    "options": {
+      "labels": "all",
+      "tooltip": "row"
+    },
+    "slots": {
+      "xField": [
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "energyKcal",
+        "yField": "proteinG",
+        "sizeField": "amount",
+        "labelField": "name"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Protein against energy"
+    }
+  },
+  {
+    "id": "ui.food-week-compare@1",
+    "legacy": true,
+    "draw": "table",
+    "size": "full",
+    "describe": "This week, last week and the change, per nutrient.",
+    "fits": "a weekly review",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "name",
+            "label": "Nutrient"
+          },
+          {
+            "field": "value",
+            "label": "This week",
+            "format": "number"
+          },
+          {
+            "field": "previous",
+            "label": "Last week",
+            "format": "number"
+          },
+          {
+            "field": "change",
+            "label": "Change",
+            "format": "number"
+          }
+        ]
+      },
+      "params": {
+        "days": 7,
+        "shape": [
+          "average",
+          "unpivot",
+          "previous-period"
+        ]
+      },
+      "title": "This week against last"
+    }
+  },
+  {
+    "id": "ui.food-stored-table@1",
+    "legacy": true,
+    "draw": "table",
+    "size": "full",
+    "describe": "Foods stored for this person with their nutrients.",
+    "fits": "what the app knows about my foods",
+    "group": "rows",
+    "options": {
+      "density": "compact",
+      "sortable": true,
+      "rowLimit": 20,
+      "paging": true
+    },
+    "defaults": {
+      "source": "health.owner-foods@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "name",
+            "label": "Food"
+          },
+          {
+            "field": "basisAmount",
+            "label": "Per",
+            "format": "number"
+          },
+          {
+            "field": "unit",
+            "label": "Unit"
+          },
+          {
+            "field": "energyKcal",
+            "label": "kcal",
+            "format": "number"
+          },
+          {
+            "field": "proteinG",
+            "label": "Protein g",
+            "format": "number"
+          }
+        ]
+      },
+      "title": "Stored foods"
+    }
+  },
+  {
+    "id": "ui.weight-latest@1",
+    "legacy": true,
+    "draw": "number",
+    "size": "third",
+    "describe": "Latest weight with the change over the period.",
+    "fits": "where am I now",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "deltaGood": "down",
+      "compare": "previous-period",
+      "icon": "scale",
+      "format": "decimal1"
+    },
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "weightKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Weight",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-trend@1",
+    "legacy": true,
+    "draw": "line",
+    "size": "full",
+    "describe": "Each weigh-in over a month with the average line.",
+    "fits": "how is my weight going",
+    "group": "trend",
+    "options": {
+      "reference": "average",
+      "points": "all",
+      "missing": "gap",
+      "rangeChips": "7-14-30",
+      "format": "decimal1"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "weightKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Weight",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-goal-line@1",
+    "legacy": true,
+    "draw": "line",
+    "size": "full",
+    "describe": "Weigh-ins with the goal weight as a dashed line.",
+    "fits": "how far from the goal",
+    "group": "trend",
+    "options": {
+      "reference": "target",
+      "format": "decimal1"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "weightKg",
+        "targetField": "weightKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Weight against goal",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-smooth@1",
+    "legacy": true,
+    "draw": "line",
+    "size": "full",
+    "describe": "Seven-day average weight, smooth.",
+    "fits": "the trend without daily noise",
+    "group": "trend",
+    "options": {
+      "curve": "smooth",
+      "points": "last",
+      "format": "decimal1"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "averageKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Seven-day average",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-days@1",
+    "legacy": true,
+    "draw": "calendar",
+    "size": "half",
+    "describe": "A month showing weigh-in days.",
+    "fits": "how often I weigh in",
+    "group": "calendar",
+    "options": {
+      "scale": "binary",
+      "cellLabel": "day"
+    },
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "weightKg"
+      },
+      "params": {
+        "days": 31
+      },
+      "title": "Weigh-in days"
+    }
+  },
+  {
+    "id": "ui.weight-table@1",
+    "legacy": true,
+    "draw": "table",
+    "size": "half",
+    "describe": "Each weigh-in as a row.",
+    "fits": "the exact readings",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "localDate",
+            "label": "Date",
+            "format": "date"
+          },
+          {
+            "field": "weightKg",
+            "label": "kg",
+            "format": "number"
+          }
+        ]
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Weigh-ins"
+    }
+  },
+  {
+    "id": "ui.weight-spark@1",
+    "legacy": true,
+    "draw": "sparkline",
+    "size": "third",
+    "describe": "Tiny weight line.",
+    "fits": "weight inside a summary page",
+    "group": "trend",
+    "options": {
+      "points": "last"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "number"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "averageKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Weight"
+    }
+  },
+  {
+    "id": "ui.tracker-line@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "A tracker's number over a month.",
+    "fits": "how a tracked number is going",
+    "group": "trend",
+    "options": {
+      "reference": "average",
+      "rangeChips": "7-14-30"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-goal-line@1",
+    "draw": "line",
+    "size": "full",
+    "describe": "A tracker's number with a dashed target.",
+    "fits": "a tracked number against its goal",
+    "group": "trend",
+    "options": {
+      "reference": "target"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-columns@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "A tracker's number per day as upright bars.",
+    "fits": "a daily count or amount",
+    "group": "trend",
+    "options": {
+      "highlight": "last",
+      "reference": "average"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 14,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-today@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Today's value with the change from yesterday.",
+    "fits": "today against yesterday",
+    "group": "numbers",
+    "options": {
+      "delta": "absolute",
+      "compare": "previous-period",
+      "spark": "bars"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 7,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-total@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Total for the period.",
+    "fits": "how much this week",
+    "group": "numbers",
+    "options": {
+      "aggregation": "sum"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 7,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-average@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Average per day.",
+    "fits": "a typical day",
+    "group": "numbers",
+    "options": {
+      "aggregation": "average"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-best@1",
+    "draw": "number",
+    "size": "third",
+    "describe": "Highest day of the period.",
+    "fits": "the personal best",
+    "group": "numbers",
+    "options": {
+      "aggregation": "max",
+      "icon": "trophy"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-ring@1",
+    "draw": "ring",
+    "size": "third",
+    "describe": "Today against the tracker's target.",
+    "fits": "how close today is",
+    "group": "progress",
+    "options": {
+      "centre": "percent"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 1,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-week-ring@1",
+    "draw": "ring",
+    "size": "third",
+    "describe": "This week's total against a weekly target.",
+    "fits": "a weekly goal",
+    "group": "progress",
+    "options": {
+      "centre": "remaining"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 7,
+        "name": "(tracker name)",
+        "shape": [
+          "sum"
+        ],
+        "field": "value"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-calendar@1",
+    "draw": "calendar",
+    "size": "full",
+    "describe": "A month coloured by the tracker's value.",
+    "fits": "strong and weak days",
+    "group": "calendar",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 31,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-done-calendar@1",
+    "draw": "calendar",
+    "size": "half",
+    "describe": "A month showing the days it was done.",
+    "fits": "did I do it each day",
+    "group": "calendar",
+    "options": {
+      "scale": "binary",
+      "cellLabel": "day"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 31,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-week-dots@1",
+    "draw": "dots",
+    "size": "half",
+    "describe": "The last seven days as named dots.",
+    "fits": "this week at a glance",
+    "group": "calendar",
+    "options": {
+      "cellLabel": "day"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 7,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-weekdays@1",
+    "draw": "columns",
+    "size": "half",
+    "describe": "Average per weekday.",
+    "fits": "which weekdays are strongest",
+    "group": "trend",
+    "options": {
+      "labels": "all",
+      "highlight": "max"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "weekday",
+        "yField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)",
+        "shape": [
+          "by-weekday",
+          "average"
+        ],
+        "field": "value"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-spark@1",
+    "draw": "sparkline",
+    "size": "third",
+    "describe": "Tiny line of the tracker.",
+    "fits": "a tracker inside a summary page",
+    "group": "trend",
+    "options": {
+      "points": "last"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-hours@1",
+    "draw": "columns",
+    "size": "full",
+    "describe": "A tracked length of time per day.",
+    "fits": "sleep or study time",
+    "group": "trend",
+    "options": {
+      "format": "duration",
+      "reference": "average"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 14,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-score-calendar@1",
+    "draw": "calendar",
+    "size": "full",
+    "describe": "A month coloured by a tracked score.",
+    "fits": "mood or energy over a month",
+    "group": "calendar",
+    "options": {
+      "scale": "steps",
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 31,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.spend-total@1",
+    "legacy": true,
+    "draw": "number",
+    "size": "third",
+    "describe": "Total spent this month.",
+    "fits": "how much have I spent",
+    "group": "numbers",
+    "options": {
+      "format": "currency",
+      "aggregation": "sum",
+      "icon": "wallet"
+    },
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "minorUnits"
+      },
+      "title": "Spent this month"
+    }
+  },
+  {
+    "id": "ui.spend-total-change@1",
+    "legacy": true,
+    "draw": "number",
+    "size": "third",
+    "describe": "Total spent with the change from last month.",
+    "fits": "am I spending more",
+    "group": "numbers",
+    "options": {
+      "format": "currency",
+      "aggregation": "sum",
+      "delta": "percent",
+      "deltaGood": "down",
+      "compare": "previous-period",
+      "icon": "wallet"
+    },
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "minorUnits"
+      },
+      "title": "Spent this month"
+    }
+  },
+  {
+    "id": "ui.spend-categories@1",
+    "legacy": true,
+    "draw": "bars",
+    "size": "half",
+    "describe": "Spend per category, biggest first.",
+    "fits": "where the money went",
+    "group": "compare",
+    "options": {
+      "format": "currency",
+      "sort": "value-desc",
+      "limit": 8,
+      "others": true,
+      "labels": "all"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "category",
+        "yField": "minorUnits"
+      },
+      "title": "By category"
+    }
+  },
+  {
+    "id": "ui.spend-table@1",
+    "legacy": true,
+    "draw": "table",
+    "size": "full",
+    "describe": "Categories with amount and share drawn as a bar.",
+    "fits": "the exact amounts",
+    "group": "rows",
+    "options": {
+      "density": "compact",
+      "totals": "sum",
+      "sortable": true
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "category",
+            "label": "Category"
+          },
+          {
+            "field": "minorUnits",
+            "label": "Spent",
+            "format": "currency"
+          },
+          {
+            "field": "share",
+            "label": "Share",
+            "format": "bar"
+          }
+        ]
+      },
+      "title": "By category"
+    }
+  },
+  {
+    "id": "ui.spend-compare-table@1",
+    "legacy": true,
+    "draw": "table",
+    "size": "full",
+    "describe": "This month, last month and the change per category.",
+    "fits": "a month-end review",
+    "group": "rows",
+    "options": {
+      "density": "compact",
+      "sortable": true
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "category",
+            "label": "Category"
+          },
+          {
+            "field": "minorUnits",
+            "label": "This month",
+            "format": "currency"
+          },
+          {
+            "field": "previous",
+            "label": "Last month",
+            "format": "currency"
+          },
+          {
+            "field": "change",
+            "label": "Change",
+            "format": "delta"
+          }
+        ]
+      },
+      "params": {
+        "shape": [
+          "previous-period"
+        ]
+      },
+      "title": "Month against month"
+    }
+  },
+  {
+    "id": "ui.records-bars@1",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Saved numbers as bars.",
+    "fits": "comparing my own numbers",
+    "group": "compare",
+    "options": {
+      "labels": "all",
+      "sort": "value-desc"
+    },
+    "defaults": {
+      "source": "records.file@1",
+      "fields": {
+        "xField": "name",
+        "yField": "value"
+      },
+      "title": "Saved records"
+    }
+  },
+  {
+    "id": "ui.records-table@1",
+    "draw": "table",
+    "size": "full",
+    "describe": "Saved names, numbers and notes.",
+    "fits": "the exact saved rows",
+    "group": "rows",
+    "options": {
+      "density": "compact",
+      "sortable": true
+    },
+    "defaults": {
+      "source": "records.file@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "name",
+            "label": "Name"
+          },
+          {
+            "field": "value",
+            "label": "Value",
+            "format": "number"
+          },
+          {
+            "field": "note",
+            "label": "Note"
+          }
+        ]
+      },
+      "title": "Saved records"
+    }
+  },
+  {
+    "id": "ui.measures-table@1",
+    "draw": "table",
+    "size": "half",
+    "describe": "Spoken measures and what they convert to.",
+    "fits": "what a spoon or a cup means for me",
+    "group": "rows",
+    "options": {
+      "density": "compact"
+    },
+    "defaults": {
+      "source": "records.measures@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "item",
+            "label": "Item"
+          },
+          {
+            "field": "measure",
+            "label": "Measure"
+          },
+          {
+            "field": "toAmount",
+            "label": "Equals",
+            "format": "number"
+          },
+          {
+            "field": "toMeasure",
+            "label": "Unit"
+          }
+        ]
+      },
+      "title": "My measures"
+    }
+  },
+  {
+    "id": "ui.callout-info@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "full",
+    "describe": "Tinted box with an info icon.",
+    "fits": "context to read before the numbers",
+    "options": {
+      "tone": "accent",
+      "icon": "info"
+    }
+  },
+  {
+    "id": "ui.callout-good@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "full",
+    "describe": "Green box with a tick.",
+    "fits": "a goal that was met",
+    "options": {
+      "tone": "good",
+      "icon": "check"
+    }
+  },
+  {
+    "id": "ui.callout-warn@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "full",
+    "describe": "Amber box with a warning sign.",
+    "fits": "something drifting away from a target",
+    "options": {
+      "tone": "warn",
+      "icon": "alert"
+    }
+  },
+  {
+    "id": "ui.callout-danger@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "full",
+    "describe": "Red box with a warning sign.",
+    "fits": "a limit that was crossed",
+    "options": {
+      "tone": "danger",
+      "icon": "alert"
+    }
+  },
+  {
+    "id": "ui.tip@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "half",
+    "describe": "Quiet box with a lightbulb.",
+    "fits": "one suggestion",
+    "options": {
+      "tone": "neutral",
+      "icon": "lightbulb"
+    }
+  },
+  {
+    "id": "ui.quote@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "half",
+    "describe": "Quiet box with quote marks.",
+    "fits": "the person's own words or a saved note",
+    "options": {
+      "tone": "neutral",
+      "icon": "quote"
+    }
+  },
+  {
+    "id": "ui.missing-note@1",
+    "group": "words",
+    "draw": "callout",
+    "size": "half",
+    "describe": "Quiet box that says a value is missing.",
+    "fits": "explaining a gap instead of showing zero",
+    "options": {
+      "tone": "neutral",
+      "icon": "help"
+    }
+  },
+  {
+    "id": "ui.insight@1",
+    "group": "words",
+    "draw": "sentence",
+    "size": "full",
+    "describe": "One large sentence with live numbers in it.",
+    "fits": "the headline finding of a page",
+    "options": {
+      "textSize": "large"
+    }
+  },
+  {
+    "id": "ui.insight-small@1",
+    "group": "words",
+    "draw": "sentence",
+    "size": "half",
+    "describe": "One sentence with live numbers in it.",
+    "fits": "a finding next to a chart",
+    "options": {
+      "textSize": "regular"
+    }
+  },
+  {
+    "id": "ui.insight-average@1",
+    "group": "words",
+    "draw": "sentence",
+    "size": "half",
+    "describe": "A sentence built on the period average.",
+    "fits": "a typical day in words",
+    "options": {
+      "aggregation": "average"
+    }
+  },
+  {
+    "id": "ui.tags@1",
+    "group": "words",
+    "draw": "tags",
+    "size": "full",
+    "describe": "Row of pills, one per row of data.",
+    "fits": "labels, categories or food names"
+  },
+  {
+    "id": "ui.tag-counts@1",
+    "group": "words",
+    "draw": "tags",
+    "size": "full",
+    "describe": "Pills with a count, biggest first.",
+    "fits": "how often each label appears",
+    "options": {
+      "sort": "value-desc",
+      "limit": 12
+    }
+  },
+  {
+    "id": "ui.divider@1",
+    "group": "words",
+    "draw": "divider",
+    "size": "full",
+    "describe": "Thin line across the page.",
+    "fits": "splitting a long page"
+  },
+  {
+    "id": "ui.empty-state@1",
+    "group": "words",
+    "draw": "empty",
+    "size": "full",
+    "describe": "Friendly card with things to try.",
+    "fits": "a page that has no data yet",
+    "options": {
+      "icon": "sparkle"
+    }
+  },
+  {
+    "id": "ui.big-number@1",
+    "group": "numbers",
+    "draw": "hero",
+    "size": "full",
+    "describe": "Very large number with one sentence under it.",
+    "fits": "the top of a page"
+  },
+  {
+    "id": "ui.hero-trend@1",
+    "group": "numbers",
+    "draw": "hero",
+    "size": "full",
+    "describe": "Very large number with a faint trend behind and the change.",
+    "fits": "the top of a trend page",
+    "options": {
+      "spark": "line",
+      "delta": "absolute",
+      "compare": "previous-period"
+    }
+  },
+  {
+    "id": "ui.pair@1",
+    "group": "numbers",
+    "draw": "pair",
+    "size": "half",
+    "describe": "Two numbers side by side.",
+    "fits": "this week against last week"
+  },
+  {
+    "id": "ui.pair-change@1",
+    "group": "numbers",
+    "draw": "pair",
+    "size": "half",
+    "describe": "Two numbers side by side with the difference.",
+    "fits": "start against now",
+    "options": {
+      "delta": "absolute"
+    }
+  },
+  {
+    "id": "ui.stat-row@1",
+    "group": "numbers",
+    "draw": "stat-row",
+    "size": "full",
+    "describe": "Three to five small numbers in one strip.",
+    "fits": "a quick summary line"
+  },
+  {
+    "id": "ui.stat-row-average@1",
+    "group": "numbers",
+    "draw": "stat-row",
+    "size": "full",
+    "describe": "Three to five period averages in one strip.",
+    "fits": "a typical day across several numbers",
+    "options": {
+      "aggregation": "average"
+    }
+  },
+  {
+    "id": "ui.range@1",
+    "group": "numbers",
+    "draw": "range",
+    "size": "half",
+    "describe": "Lowest and highest with a marker for the latest.",
+    "fits": "where today sits in the period"
+  },
+  {
+    "id": "ui.top-item@1",
+    "group": "numbers",
+    "draw": "top",
+    "size": "third",
+    "describe": "The biggest row with its share.",
+    "fits": "the largest category",
+    "options": {
+      "sort": "value-desc"
+    }
+  },
+  {
+    "id": "ui.bottom-item@1",
+    "group": "numbers",
+    "draw": "top",
+    "size": "third",
+    "describe": "The smallest row with its share.",
+    "fits": "the smallest category",
+    "options": {
+      "sort": "value-asc"
+    }
+  },
+  {
+    "id": "ui.countdown@1",
+    "group": "numbers",
+    "draw": "countdown",
+    "size": "third",
+    "describe": "Days left until a date.",
+    "fits": "a deadline"
+  },
+  {
+    "id": "ui.remaining@1",
+    "group": "numbers",
+    "draw": "countdown",
+    "size": "third",
+    "describe": "Amount left before a target.",
+    "fits": "what is left of a budget or a goal",
+    "options": {
+      "aggregation": "sum"
+    }
+  },
+  {
+    "id": "ui.streak@1",
+    "group": "numbers",
+    "draw": "streak",
+    "size": "third",
+    "describe": "Days in a row with an entry.",
+    "fits": "keeping a habit going"
+  },
+  {
+    "id": "ui.streak-week@1",
+    "group": "numbers",
+    "draw": "streak",
+    "size": "half",
+    "describe": "Days in a row, with the last seven days named.",
+    "fits": "this week's habit",
+    "options": {
+      "cellLabel": "day"
+    }
+  },
+  {
+    "id": "ui.rings@1",
+    "group": "progress",
+    "draw": "rings",
+    "size": "half",
+    "describe": "Two to four rings inside each other.",
+    "fits": "several daily targets at once",
+    "options": {
+      "legend": "right"
+    }
+  },
+  {
+    "id": "ui.gauge@1",
+    "group": "progress",
+    "draw": "gauge",
+    "size": "third",
+    "describe": "Half-circle dial.",
+    "fits": "one value on a known scale"
+  },
+  {
+    "id": "ui.gauge-zones@1",
+    "group": "progress",
+    "draw": "gauge",
+    "size": "third",
+    "describe": "Half-circle dial with low, middle and high ranges.",
+    "fits": "is it in the healthy range",
+    "options": {
+      "zones": "low-mid-high"
+    }
+  },
+  {
+    "id": "ui.bullet@1",
+    "group": "progress",
+    "draw": "bullet",
+    "size": "half",
+    "describe": "Slim bar with a tick at the target.",
+    "fits": "actual against plan"
+  },
+  {
+    "id": "ui.bullet-zones@1",
+    "group": "progress",
+    "draw": "bullet",
+    "size": "half",
+    "describe": "Slim bar with coloured ranges behind it.",
+    "fits": "actual against plan with a safe range",
+    "options": {
+      "zones": "low-mid-high"
+    }
+  },
+  {
+    "id": "ui.bullet-list@1",
+    "group": "progress",
+    "draw": "bullet",
+    "size": "full",
+    "describe": "One slim bar per label, each with its own target.",
+    "fits": "several budgets or goals",
+    "options": {
+      "sort": "value-desc",
+      "limit": 12
+    }
+  },
+  {
+    "id": "ui.pace@1",
+    "group": "progress",
+    "draw": "pace",
+    "size": "full",
+    "describe": "Running total against a straight line to the target.",
+    "fits": "am I on pace"
+  },
+  {
+    "id": "ui.milestones@1",
+    "group": "progress",
+    "draw": "steps",
+    "size": "full",
+    "describe": "Track with milestones.",
+    "fits": "a long goal with stages"
+  },
+  {
+    "id": "ui.checklist@1",
+    "group": "progress",
+    "draw": "checklist",
+    "size": "half",
+    "describe": "Items with a tick and done over total.",
+    "fits": "things to do today"
+  },
+  {
+    "id": "ui.waffle@1",
+    "group": "progress",
+    "draw": "waffle",
+    "size": "third",
+    "describe": "Hundred squares filled to a share.",
+    "fits": "a percentage that should feel concrete",
+    "options": {
+      "cells": "100"
+    }
+  },
+  {
+    "id": "ui.icon-count@1",
+    "group": "progress",
+    "draw": "waffle",
+    "size": "half",
+    "describe": "A row of icons, filled up to the count.",
+    "fits": "glasses, tablets or sessions",
+    "options": {
+      "cells": "10",
+      "cellIcon": "droplet"
+    }
+  },
+  {
+    "id": "ui.waffle-share@1",
+    "group": "progress",
+    "draw": "waffle",
+    "size": "half",
+    "describe": "Hundred squares coloured by share.",
+    "fits": "parts of a whole when there are few parts",
+    "options": {
+      "cells": "100",
+      "palette": "categorical",
+      "legend": "right"
+    }
+  },
+  {
+    "id": "ui.month-columns@1",
+    "group": "trend",
+    "draw": "columns",
+    "size": "full",
+    "describe": "One upright bar per month.",
+    "fits": "a year at a glance",
+    "options": {
+      "rangeChips": "30-90-365"
+    }
+  },
+  {
+    "id": "ui.combo@1",
+    "group": "trend",
+    "draw": "combo",
+    "size": "full",
+    "describe": "Upright bars and a line, each with its own axis.",
+    "fits": "two numbers with different units",
+    "options": {
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.band@1",
+    "group": "trend",
+    "draw": "band",
+    "size": "full",
+    "describe": "Shaded low-to-high range per week with the average.",
+    "fits": "how much a number swings"
+  },
+  {
+    "id": "ui.slope@1",
+    "group": "trend",
+    "draw": "slope",
+    "size": "half",
+    "describe": "Start joined to end for several items.",
+    "fits": "what rose and what fell",
+    "options": {
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.diverging@1",
+    "group": "compare",
+    "draw": "diverging",
+    "size": "half",
+    "describe": "Bars left and right of a middle line.",
+    "fits": "gains and losses per label",
+    "options": {
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.over-under@1",
+    "group": "compare",
+    "draw": "diverging",
+    "size": "half",
+    "describe": "Bars showing how far over or under a target.",
+    "fits": "difference from plan per label",
+    "options": {
+      "palette": "good-bad",
+      "labels": "all",
+      "sort": "value-desc"
+    }
+  },
+  {
+    "id": "ui.two-sided@1",
+    "group": "compare",
+    "draw": "diverging",
+    "size": "full",
+    "describe": "Two numbers per label, one each side.",
+    "fits": "income against spending per month",
+    "options": {
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.lollipop@1",
+    "group": "compare",
+    "draw": "lollipop",
+    "size": "half",
+    "describe": "A dot on a stem per label.",
+    "fits": "many labels without heavy bars",
+    "options": {
+      "sort": "value-desc"
+    }
+  },
+  {
+    "id": "ui.dot-plot@1",
+    "group": "compare",
+    "draw": "lollipop",
+    "size": "half",
+    "describe": "Dots only, on one shared scale.",
+    "fits": "reading exact positions",
+    "options": {
+      "stem": "none",
+      "sort": "value-desc",
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.dumbbell@1",
+    "group": "compare",
+    "draw": "dumbbell",
+    "size": "full",
+    "describe": "Before and after dots joined by a line.",
+    "fits": "how far each label moved",
+    "options": {
+      "legend": "top",
+      "sort": "value-desc"
+    }
+  },
+  {
+    "id": "ui.waterfall@1",
+    "group": "compare",
+    "draw": "waterfall",
+    "size": "full",
+    "describe": "Steps up and down to a final total.",
+    "fits": "what added to and took from a total",
+    "options": {
+      "labels": "all",
+      "palette": "good-bad"
+    }
+  },
+  {
+    "id": "ui.radar@1",
+    "group": "compare",
+    "draw": "radar",
+    "size": "half",
+    "describe": "Web shape with one spoke per label.",
+    "fits": "a balance across five to eight areas",
+    "options": {
+      "fill": "soft"
+    }
+  },
+  {
+    "id": "ui.radar-compare@1",
+    "group": "compare",
+    "draw": "radar",
+    "size": "half",
+    "describe": "Two web shapes on the same spokes.",
+    "fits": "this period against the last across areas",
+    "options": {
+      "legend": "top",
+      "fill": "soft",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.share-donut@1",
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "Shares of a total with the total in the middle.",
+    "fits": "what a total is made of",
+    "options": {
+      "hole": "large",
+      "centre": "total",
+      "legend": "right"
+    }
+  },
+  {
+    "id": "ui.pie@1",
+    "group": "share",
+    "draw": "donut",
+    "size": "third",
+    "describe": "Shares of a total with no hole.",
+    "fits": "two or three parts",
+    "options": {
+      "hole": "none",
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.donut-top@1",
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "The five biggest shares, the rest as Other.",
+    "fits": "many small parts",
+    "options": {
+      "limit": 5,
+      "others": true,
+      "centre": "top-share",
+      "legend": "right"
+    }
+  },
+  {
+    "id": "ui.donut-money@1",
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "Shares of an amount of money.",
+    "fits": "where the money went",
+    "options": {
+      "format": "currency",
+      "centre": "total",
+      "legend": "right"
+    }
+  },
+  {
+    "id": "ui.donut-compact@1",
+    "group": "share",
+    "draw": "donut",
+    "size": "third",
+    "describe": "Small donut with no key.",
+    "fits": "a share picture in a tight row",
+    "options": {
+      "hole": "large",
+      "centre": "top-share",
+      "legend": "none"
+    }
+  },
+  {
+    "id": "ui.segmented-bar@1",
+    "group": "share",
+    "draw": "segmented",
+    "size": "full",
+    "describe": "One bar cut into shares.",
+    "fits": "a mix in very little height",
+    "options": {
+      "legend": "top",
+      "labels": "all",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.segmented-compact@1",
+    "group": "share",
+    "draw": "segmented",
+    "size": "third",
+    "describe": "One thin bar cut into shares, no key.",
+    "fits": "a mix inside a small card",
+    "options": {
+      "legend": "none",
+      "labels": "none",
+      "palette": "categorical",
+      "height": "short"
+    }
+  },
+  {
+    "id": "ui.treemap@1",
+    "group": "share",
+    "draw": "treemap",
+    "size": "full",
+    "describe": "Rectangles sized by value.",
+    "fits": "many parts of a total",
+    "options": {
+      "labels": "all",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.treemap-nested@1",
+    "group": "share",
+    "draw": "treemap",
+    "size": "full",
+    "describe": "Rectangles grouped inside bigger rectangles.",
+    "fits": "groups and the parts inside them",
+    "options": {
+      "labels": "all",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.funnel@1",
+    "group": "share",
+    "draw": "funnel",
+    "size": "half",
+    "describe": "Stages that narrow.",
+    "fits": "how many get through each stage",
+    "options": {
+      "labels": "all"
+    }
+  },
+  {
+    "id": "ui.histogram@1",
+    "group": "spread",
+    "draw": "histogram",
+    "size": "half",
+    "describe": "How often values fall in each range.",
+    "fits": "what a normal day looks like"
+  },
+  {
+    "id": "ui.histogram-average@1",
+    "group": "spread",
+    "draw": "histogram",
+    "size": "half",
+    "describe": "Spread with a dashed average.",
+    "fits": "spread around the typical value",
+    "options": {
+      "reference": "average"
+    }
+  },
+  {
+    "id": "ui.histogram-fine@1",
+    "group": "spread",
+    "draw": "histogram",
+    "size": "full",
+    "describe": "Spread cut into twenty ranges.",
+    "fits": "a long history of values",
+    "options": {
+      "bins": "20"
+    }
+  },
+  {
+    "id": "ui.box@1",
+    "group": "spread",
+    "draw": "box",
+    "size": "half",
+    "describe": "Box with whiskers.",
+    "fits": "the middle half and the extremes"
+  },
+  {
+    "id": "ui.box-groups@1",
+    "group": "spread",
+    "draw": "box",
+    "size": "full",
+    "describe": "One box per group.",
+    "fits": "comparing spread across groups",
+    "options": {
+      "orientation": "vertical"
+    }
+  },
+  {
+    "id": "ui.heat-grid@1",
+    "group": "relate",
+    "draw": "heat-grid",
+    "size": "full",
+    "describe": "Grid of coloured cells.",
+    "fits": "a number across two kinds of label",
+    "options": {
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.heat-grid-values@1",
+    "group": "relate",
+    "draw": "heat-grid",
+    "size": "full",
+    "describe": "Grid of coloured cells with values written in.",
+    "fits": "a small grid to read exactly",
+    "options": {
+      "cellLabel": "value"
+    }
+  },
+  {
+    "id": "ui.year-grid@1",
+    "group": "calendar",
+    "draw": "year-grid",
+    "size": "full",
+    "describe": "A year of small squares.",
+    "fits": "a long habit or a long trend",
+    "options": {
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.year-grid-done@1",
+    "group": "calendar",
+    "draw": "year-grid",
+    "size": "full",
+    "describe": "A year of squares: done or not done.",
+    "fits": "how steady a habit was",
+    "options": {
+      "scale": "binary"
+    }
+  },
+  {
+    "id": "ui.week-hours@1",
+    "group": "calendar",
+    "draw": "week-hours",
+    "size": "full",
+    "describe": "Seven days by 24 hours.",
+    "fits": "what time of day things happen",
+    "options": {
+      "legend": "top"
+    }
+  },
+  {
+    "id": "ui.timeline@1",
+    "group": "calendar",
+    "draw": "timeline",
+    "size": "full",
+    "describe": "Events along a line.",
+    "fits": "what happened and when"
+  },
+  {
+    "id": "ui.timeline-vertical@1",
+    "group": "calendar",
+    "draw": "timeline",
+    "size": "half",
+    "describe": "Events down the page with times.",
+    "fits": "one day in order",
+    "options": {
+      "orientation": "vertical",
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.timeline-grouped@1",
+    "group": "calendar",
+    "draw": "timeline",
+    "size": "full",
+    "describe": "Events in rows, one row per group.",
+    "fits": "several kinds of event over the same days"
+  },
+  {
+    "id": "ui.ranked-list@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "Numbered list with a faint bar per row.",
+    "fits": "a top ten",
+    "options": {
+      "rank": true,
+      "bar": true,
+      "sort": "value-desc",
+      "limit": 10
+    }
+  },
+  {
+    "id": "ui.value-list@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "Name on the left, number on the right.",
+    "fits": "a short list of amounts",
+    "options": {
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.icon-list@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "List with an icon per row.",
+    "fits": "categories or kinds of entry"
+  },
+  {
+    "id": "ui.photo-list@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "List with a small photo per row.",
+    "fits": "meals or items with pictures"
+  },
+  {
+    "id": "ui.time-list@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "List with the time first.",
+    "fits": "things in the order they happened",
+    "options": {
+      "density": "compact"
+    }
+  },
+  {
+    "id": "ui.cards@1",
+    "group": "rows",
+    "draw": "cards",
+    "size": "full",
+    "describe": "Small cards, one per row.",
+    "fits": "a handful of items to scan",
+    "options": {
+      "columns": "3"
+    }
+  },
+  {
+    "id": "ui.cards-wide@1",
+    "group": "rows",
+    "draw": "cards",
+    "size": "full",
+    "describe": "Two wide cards per row.",
+    "fits": "items with a longer second line",
+    "options": {
+      "columns": "2"
+    }
+  },
+  {
+    "id": "ui.cards-small@1",
+    "group": "rows",
+    "draw": "cards",
+    "size": "full",
+    "describe": "Four small cards per row.",
+    "fits": "many short items",
+    "options": {
+      "columns": "4"
+    }
+  },
+  {
+    "id": "ui.key-value@1",
+    "group": "rows",
+    "draw": "key-value",
+    "size": "half",
+    "describe": "Field names and values of one record.",
+    "fits": "the details of one thing"
+  },
+  {
+    "id": "ui.pivot@1",
+    "group": "rows",
+    "draw": "pivot",
+    "size": "full",
+    "describe": "Table with labels down and across.",
+    "fits": "a number broken down two ways",
+    "options": {
+      "totals": "sum"
+    }
+  },
+  {
+    "id": "ui.pivot-heat@1",
+    "group": "rows",
+    "draw": "pivot",
+    "size": "full",
+    "describe": "Two-way table with shaded cells.",
+    "fits": "a two-way breakdown you want to scan",
+    "options": {
+      "scale": "sequential"
+    }
+  },
+  {
+    "id": "ui.section@1",
+    "group": "layout",
+    "draw": "section",
+    "size": "full",
+    "describe": "Titled group of legos.",
+    "fits": "a page with several topics"
+  },
+  {
+    "id": "ui.section-folded@1",
+    "group": "layout",
+    "draw": "section",
+    "size": "full",
+    "describe": "Titled group that starts shut.",
+    "fits": "detail most people skip",
+    "options": {
+      "collapsed": true
+    }
+  },
+  {
+    "id": "ui.tile-grid@1",
+    "group": "layout",
+    "draw": "section",
+    "size": "full",
+    "describe": "Four small tiles per row.",
+    "fits": "a block of totals",
+    "options": {
+      "columns": "4"
+    }
+  },
+  {
+    "id": "ui.tabs@1",
+    "group": "layout",
+    "draw": "tabs",
+    "size": "full",
+    "describe": "Several groups, one shown at a time.",
+    "fits": "week, month and year of the same thing"
+  },
+  {
+    "id": "ui.split@1",
+    "group": "layout",
+    "draw": "split",
+    "size": "full",
+    "describe": "Two sides next to each other.",
+    "fits": "a chart beside its table"
+  },
+  {
+    "id": "ui.split-wide@1",
+    "group": "layout",
+    "draw": "split",
+    "size": "full",
+    "describe": "A wide side and a narrow side.",
+    "fits": "a chart beside its totals",
+    "options": {
+      "ratio": "two-thirds"
+    }
+  },
+  {
+    "id": "ui.tile-strip@1",
+    "group": "layout",
+    "draw": "strip",
+    "size": "full",
+    "describe": "A row of small cards that scrolls sideways.",
+    "fits": "many totals on a phone"
+  },
+  {
+    "id": "ui.quick-add@1",
+    "group": "input",
+    "draw": "quick-add",
+    "size": "half",
+    "describe": "Buttons for amounts used often.",
+    "fits": "logging the same thing every day"
+  },
+  {
+    "id": "ui.quick-add-money@1",
+    "group": "input",
+    "draw": "quick-add",
+    "size": "half",
+    "describe": "Buttons for money amounts used often.",
+    "fits": "logging small regular spends",
+    "options": {
+      "format": "currency"
+    }
+  },
+  {
+    "id": "ui.stepper@1",
+    "group": "input",
+    "draw": "stepper",
+    "size": "third",
+    "describe": "Minus and plus around a value.",
+    "fits": "counting cups or sets"
+  },
+  {
+    "id": "ui.stepper-fine@1",
+    "group": "input",
+    "draw": "stepper",
+    "size": "third",
+    "describe": "Minus and plus in small steps.",
+    "fits": "logging weight",
+    "options": {
+      "step": 0.1,
+      "format": "decimal1"
+    }
+  },
+  {
+    "id": "ui.slider@1",
+    "group": "input",
+    "draw": "slider",
+    "size": "half",
+    "describe": "Drag to pick a value.",
+    "fits": "a rough amount on a known scale"
+  },
+  {
+    "id": "ui.check-in@1",
+    "group": "input",
+    "draw": "toggle",
+    "size": "third",
+    "describe": "One tap for done today.",
+    "fits": "a yes or no habit",
+    "options": {
+      "icon": "check"
+    }
+  },
+  {
+    "id": "ui.rating-stars@1",
+    "group": "input",
+    "draw": "rating",
+    "size": "half",
+    "describe": "Five stars.",
+    "fits": "scoring a meal or a day",
+    "options": {
+      "ratingIcon": "star",
+      "ratingMax": "5"
+    }
+  },
+  {
+    "id": "ui.rating-faces@1",
+    "group": "input",
+    "draw": "rating",
+    "size": "half",
+    "describe": "Five faces from sad to happy.",
+    "fits": "logging mood",
+    "options": {
+      "ratingIcon": "face",
+      "ratingMax": "5"
+    }
+  },
+  {
+    "id": "ui.rating-ten@1",
+    "group": "input",
+    "draw": "rating",
+    "size": "half",
+    "describe": "Ten dots.",
+    "fits": "energy or pain on a ten-point scale",
+    "options": {
+      "ratingIcon": "dot",
+      "ratingMax": "10"
+    }
+  },
+  {
+    "id": "ui.choice@1",
+    "group": "input",
+    "draw": "choice",
+    "size": "half",
+    "describe": "Pick one of a tracker's choices.",
+    "fits": "logging a kind of workout"
+  },
+  {
+    "id": "ui.timer@1",
+    "group": "input",
+    "draw": "timer",
+    "size": "half",
+    "describe": "Start and stop.",
+    "fits": "timing a session",
+    "options": {
+      "format": "duration"
+    }
+  },
+  {
+    "id": "ui.asks@1",
+    "group": "input",
+    "draw": "asks",
+    "size": "full",
+    "describe": "Buttons with ready-made questions.",
+    "fits": "what to ask next"
+  },
+  {
+    "id": "ui.food-today-list@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "Today's foods with energy at the end of each line.",
+    "fits": "a quick look at today",
+    "options": {
+      "density": "compact",
+      "sort": "value-desc"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "name",
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-day-timeline@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "timeline",
+    "size": "half",
+    "describe": "Today's foods in the order they were eaten.",
+    "fits": "when did I eat",
+    "options": {
+      "orientation": "vertical",
+      "density": "compact"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "time",
+        "labelField": "name",
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today, in order",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-goal-rings@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "rings",
+    "size": "half",
+    "describe": "Energy and protein rings together.",
+    "fits": "today against both goals",
+    "options": {
+      "legend": "right"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueFields": [
+          "energyKcal",
+          "proteinG"
+        ]
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today against goals"
+    }
+  },
+  {
+    "id": "ui.food-energy-budget@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "bullet",
+    "size": "half",
+    "describe": "Energy today as a slim bar with the goal tick.",
+    "fits": "energy against the goal in little space",
+    "options": {
+      "zones": "under-over"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "energyKcal",
+        "targetField": "energyKcal"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Energy today",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-energy-left@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "countdown",
+    "size": "third",
+    "describe": "Energy left before the goal.",
+    "fits": "how much can I still eat",
+    "options": {
+      "icon": "flame"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "energyKcal",
+        "targetField": "energyKcal"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Left today",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-macro-donut@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "Protein, fat and carbs as shares.",
+    "fits": "what today was made of",
+    "options": {
+      "hole": "large",
+      "centre": "none",
+      "legend": "right",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "labelField": "name",
+        "valueField": "value"
+      },
+      "params": {
+        "days": 1,
+        "shape": [
+          "unpivot"
+        ]
+      },
+      "title": "Protein, fat, carbs",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-macro-bar@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "segmented",
+    "size": "full",
+    "describe": "Protein, fat and carbs as one bar.",
+    "fits": "the mix in little height",
+    "options": {
+      "legend": "top",
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "labelField": "name",
+        "valueField": "value"
+      },
+      "params": {
+        "days": 1,
+        "shape": [
+          "unpivot"
+        ]
+      },
+      "title": "Protein, fat, carbs",
+      "unit": "g"
+    }
+  },
+  {
+    "id": "ui.food-macro-row@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "stat-row",
+    "size": "full",
+    "describe": "Energy, protein, fat and carbs in one strip.",
+    "fits": "today in four numbers",
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueFields": [
+          "energyKcal",
+          "proteinG",
+          "fatG",
+          "carbsG"
+        ]
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today"
+    }
+  },
+  {
+    "id": "ui.food-logging-streak@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "streak",
+    "size": "third",
+    "describe": "Days in a row with food logged.",
+    "fits": "keeping the log going",
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "meals"
+      },
+      "params": {
+        "days": 31
+      },
+      "title": "Logging streak"
+    }
+  },
+  {
+    "id": "ui.food-energy-year@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "year-grid",
+    "size": "full",
+    "describe": "A year of energy per day.",
+    "fits": "the long view",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "energyKcal"
+      },
+      "params": {
+        "days": 366
+      },
+      "title": "Energy this year",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-energy-treemap@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "treemap",
+    "size": "full",
+    "describe": "Every food sized by its energy.",
+    "fits": "the whole week in one box",
+    "options": {
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "name",
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 7,
+        "shape": [
+          "group-by"
+        ],
+        "field": "energyKcal"
+      },
+      "title": "Energy by food",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-frequent@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "Foods logged most often.",
+    "fits": "what I eat most",
+    "options": {
+      "rank": true,
+      "bar": true,
+      "sort": "value-desc",
+      "limit": 10
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "name",
+        "valueField": "count"
+      },
+      "params": {
+        "days": 30,
+        "shape": [
+          "group-by",
+          "count"
+        ]
+      },
+      "title": "Eaten most often",
+      "unit": "times"
+    }
+  },
+  {
+    "id": "ui.food-energy-spread@1",
+    "legacy": true,
+    "group": "spread",
+    "draw": "histogram",
+    "size": "half",
+    "describe": "How daily energy is spread.",
+    "fits": "what a normal day looks like",
+    "options": {
+      "reference": "average"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Spread of daily energy",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-energy-weight@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "combo",
+    "size": "full",
+    "describe": "Energy as bars and weight as a line.",
+    "fits": "does eating more show up on the scale",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "energyKcal",
+        "lineField": "weight7Kg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Energy and weight",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-hours@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "week-hours",
+    "size": "full",
+    "describe": "Energy by weekday and hour.",
+    "fits": "late-night eating",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "fields": {
+        "dayField": "localDate",
+        "hourField": "time",
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "When the energy comes in",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-stored-cards@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "cards",
+    "size": "full",
+    "describe": "Stored foods as small cards.",
+    "fits": "browsing my foods",
+    "options": {
+      "columns": "4"
+    },
+    "defaults": {
+      "source": "health.owner-foods@1",
+      "fields": {
+        "labelField": "name",
+        "valueField": "energyKcal",
+        "secondaryField": "unit"
+      },
+      "title": "Stored foods",
+      "unit": "kcal"
+    }
+  },
+  {
+    "id": "ui.food-insight@1",
+    "legacy": true,
+    "group": "words",
+    "draw": "sentence",
+    "size": "full",
+    "describe": "One sentence: energy and protein logged today.",
+    "fits": "the headline for today",
+    "options": {
+      "textSize": "large"
+    },
+    "defaults": {
+      "source": "health.daily-summary@1",
+      "fields": {},
+      "template": "You have logged {energyKcal} kcal and {proteinG} g of protein today.",
+      "params": {
+        "days": 1
+      }
+    }
+  },
+  {
+    "id": "ui.food-quick-add@1",
+    "legacy": true,
+    "group": "input",
+    "draw": "asks",
+    "size": "full",
+    "describe": "Buttons that log the foods eaten most often.",
+    "fits": "logging a usual breakfast in one tap"
+  },
+  {
+    "id": "ui.weight-hero@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "hero",
+    "size": "full",
+    "describe": "Large latest weight with a faint trend.",
+    "fits": "the top of a weight page",
+    "options": {
+      "spark": "line",
+      "delta": "absolute",
+      "deltaGood": "down",
+      "format": "decimal1",
+      "compare": "previous-period"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "weightKg",
+        "xField": "localDate"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Weight",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-week-band@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "band",
+    "size": "full",
+    "describe": "Lowest to highest weight each week with the average.",
+    "fits": "how much weight swings in a week",
+    "defaults": {
+      "fields": {
+        "xField": "week",
+        "lowField": "low",
+        "highField": "high",
+        "yField": "average"
+      },
+      "params": {
+        "days": 31,
+        "shape": [
+          "range-by-period"
+        ],
+        "field": "weightKg"
+      },
+      "title": "Weekly range",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-range@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "range",
+    "size": "half",
+    "describe": "Lowest and highest this month with today marked.",
+    "fits": "where today sits",
+    "options": {
+      "format": "decimal1"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "weightKg",
+        "xField": "localDate"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "This month's range",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-change@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "pair",
+    "size": "half",
+    "describe": "First and latest weight of the period with the difference.",
+    "fits": "what changed this month",
+    "options": {
+      "delta": "absolute",
+      "deltaGood": "down",
+      "format": "decimal1"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "first",
+        "secondField": "last"
+      },
+      "params": {
+        "days": 30,
+        "shape": [
+          "range-by-period"
+        ],
+        "field": "weightKg"
+      },
+      "title": "Start and now",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-goal-bar@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "bullet",
+    "size": "half",
+    "describe": "Latest weight on a bar with the goal tick.",
+    "fits": "distance to the goal",
+    "options": {
+      "format": "decimal1"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "weightKg",
+        "targetField": "weightKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "To goal",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-streak@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "streak",
+    "size": "third",
+    "describe": "Days in a row with a weigh-in.",
+    "fits": "keeping the habit",
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "weightKg"
+      },
+      "params": {
+        "days": 31
+      },
+      "title": "Weigh-in streak"
+    }
+  },
+  {
+    "id": "ui.weight-months@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Average weight per month.",
+    "fits": "the year so far",
+    "options": {
+      "labels": "all",
+      "yStart": "data",
+      "format": "decimal1"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "month",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "weightKg"
+      },
+      "params": {
+        "days": 366,
+        "shape": [
+          "by-month",
+          "average"
+        ],
+        "field": "weightKg"
+      },
+      "title": "By month",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-year@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "year-grid",
+    "size": "full",
+    "describe": "A year of weigh-ins.",
+    "fits": "the long view",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "weightKg"
+      },
+      "params": {
+        "days": 366
+      },
+      "title": "This year",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-quick-log@1",
+    "legacy": true,
+    "group": "input",
+    "draw": "stepper",
+    "size": "third",
+    "describe": "Minus and plus around the last weight, then ask to save.",
+    "fits": "logging this morning's weight",
+    "options": {
+      "step": 0.1,
+      "format": "decimal1"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "weightKg"
+      },
+      "params": {
+        "days": 30
+      },
+      "title": "Log weight",
+      "unit": "kg"
+    }
+  },
+  {
+    "id": "ui.weight-insight@1",
+    "legacy": true,
+    "group": "words",
+    "draw": "sentence",
+    "size": "full",
+    "describe": "One sentence: latest weight and the change this month.",
+    "fits": "the headline for weight",
+    "options": {
+      "textSize": "large"
+    },
+    "defaults": {
+      "fields": {},
+      "template": "You are at {last} kg, {change} kg from the start of the month.",
+      "params": {
+        "days": 30,
+        "shape": [
+          "range-by-period"
+        ],
+        "field": "weightKg"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-pace@1",
+    "group": "progress",
+    "draw": "pace",
+    "size": "full",
+    "describe": "Running total this month against the target line.",
+    "fits": "am I on pace this month",
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 31,
+        "name": "(tracker name)",
+        "shape": [
+          "running"
+        ],
+        "field": "value"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-year@1",
+    "group": "calendar",
+    "draw": "year-grid",
+    "size": "full",
+    "describe": "A year of the tracker.",
+    "fits": "how steady the habit was",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 366,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-streak@1",
+    "group": "numbers",
+    "draw": "streak",
+    "size": "third",
+    "describe": "Days in a row with an entry.",
+    "fits": "keeping it going",
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "value"
+      },
+      "params": {
+        "days": 31,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-spread@1",
+    "group": "spread",
+    "draw": "histogram",
+    "size": "half",
+    "describe": "How the daily values are spread.",
+    "fits": "what a normal day looks like",
+    "options": {
+      "reference": "average"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-range@1",
+    "group": "numbers",
+    "draw": "range",
+    "size": "half",
+    "describe": "Lowest and highest with today marked.",
+    "fits": "where today sits",
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value",
+        "xField": "localDate"
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-icon-count@1",
+    "group": "progress",
+    "draw": "waffle",
+    "size": "half",
+    "describe": "Today's count as a row of icons.",
+    "fits": "glasses of water or tablets taken",
+    "options": {
+      "cells": "10",
+      "cellIcon": "droplet"
+    },
+    "defaults": {
+      "source": "health.tracker.series@1",
+      "fields": {
+        "valueField": "value"
+      },
+      "params": {
+        "days": 1,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-quick-add@1",
+    "group": "input",
+    "draw": "quick-add",
+    "size": "half",
+    "describe": "Buttons for a tracker's usual amounts.",
+    "fits": "logging the same amount daily"
+  },
+  {
+    "id": "ui.tracker-stepper@1",
+    "group": "input",
+    "draw": "stepper",
+    "size": "third",
+    "describe": "Minus and plus for a tracker.",
+    "fits": "counting through the day"
+  },
+  {
+    "id": "ui.tracker-check-in@1",
+    "group": "input",
+    "draw": "toggle",
+    "size": "third",
+    "describe": "One tap: done today.",
+    "fits": "a yes or no habit",
+    "options": {
+      "icon": "check"
+    }
+  },
+  {
+    "id": "ui.tracker-rating@1",
+    "group": "input",
+    "draw": "rating",
+    "size": "half",
+    "describe": "Score today for a tracker.",
+    "fits": "mood, energy or sleep quality",
+    "options": {
+      "ratingIcon": "face"
+    }
+  },
+  {
+    "id": "ui.tracker-timer@1",
+    "group": "input",
+    "draw": "timer",
+    "size": "half",
+    "describe": "Time a session for a tracker.",
+    "fits": "workouts or focus time",
+    "options": {
+      "format": "duration"
+    }
+  },
+  {
+    "id": "ui.spend-top-category@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "top",
+    "size": "third",
+    "describe": "The category that took the most.",
+    "fits": "my biggest cost",
+    "options": {
+      "format": "currency",
+      "sort": "value-desc"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "category",
+        "valueField": "minorUnits"
+      },
+      "title": "Biggest category"
+    }
+  },
+  {
+    "id": "ui.spend-donut@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "Spend per category as shares.",
+    "fits": "the split of this month",
+    "options": {
+      "format": "currency",
+      "centre": "total",
+      "legend": "right",
+      "limit": 6,
+      "others": true,
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "category",
+        "valueField": "minorUnits"
+      },
+      "title": "This month"
+    }
+  },
+  {
+    "id": "ui.spend-treemap@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "treemap",
+    "size": "full",
+    "describe": "Every category sized by its spend.",
+    "fits": "the whole month in one box",
+    "options": {
+      "format": "currency",
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "category",
+        "valueField": "minorUnits"
+      },
+      "title": "This month"
+    }
+  },
+  {
+    "id": "ui.spend-bar@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "segmented",
+    "size": "full",
+    "describe": "Spend per category as one bar.",
+    "fits": "the split in little height",
+    "options": {
+      "format": "currency",
+      "legend": "top",
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "category",
+        "valueField": "minorUnits"
+      },
+      "title": "This month"
+    }
+  },
+  {
+    "id": "ui.spend-slope@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "slope",
+    "size": "half",
+    "describe": "Each category last month against this month.",
+    "fits": "what went up and what went down",
+    "options": {
+      "format": "currency",
+      "labels": "all"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "category",
+        "startField": "previous",
+        "endField": "minorUnits"
+      },
+      "params": {
+        "shape": [
+          "previous-period"
+        ]
+      },
+      "title": "Last month to this month"
+    }
+  },
+  {
+    "id": "ui.spend-insight@1",
+    "legacy": true,
+    "group": "words",
+    "draw": "sentence",
+    "size": "full",
+    "describe": "One sentence: total spent and the biggest category.",
+    "fits": "the headline for money",
+    "options": {
+      "textSize": "large"
+    },
+    "defaults": {
+      "fields": {},
+      "template": "You have spent {minorUnits} this month. {category} is the biggest part.",
+      "params": {
+        "shape": [
+          "top5"
+        ],
+        "field": "minorUnits"
+      }
+    }
+  },
+  {
+    "id": "ui.records-list@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "Saved names and their numbers.",
+    "fits": "numbers I asked the app to keep",
+    "options": {
+      "density": "compact"
+    },
+    "defaults": {
+      "source": "records.file@1",
+      "fields": {
+        "labelField": "name",
+        "valueField": "value",
+        "secondaryField": "note"
+      },
+      "title": "Saved records"
+    }
+  },
+  {
+    "id": "ui.records-cards@1",
+    "group": "rows",
+    "draw": "cards",
+    "size": "full",
+    "describe": "Saved numbers as small cards.",
+    "fits": "a wall of my own numbers",
+    "options": {
+      "columns": "4"
+    },
+    "defaults": {
+      "source": "records.file@1",
+      "fields": {
+        "labelField": "name",
+        "valueField": "value",
+        "secondaryField": "note"
+      },
+      "title": "Saved records"
+    }
+  },
+  {
+    "id": "ui.bump@1",
+    "group": "trend",
+    "draw": "bump",
+    "size": "full",
+    "describe": "Ranking over time.",
+    "fits": "who is in first place each month",
+    "options": {
+      "legend": "inline"
+    }
+  },
+  {
+    "id": "ui.candles@1",
+    "group": "trend",
+    "draw": "candle",
+    "size": "full",
+    "describe": "First, highest, lowest and last of each week.",
+    "fits": "weekly swings"
+  },
+  {
+    "id": "ui.pareto@1",
+    "group": "compare",
+    "draw": "pareto",
+    "size": "full",
+    "describe": "Sorted bars with a running-share line.",
+    "fits": "the few rows that make most of the total",
+    "options": {
+      "limit": 10
+    }
+  },
+  {
+    "id": "ui.radial-bars@1",
+    "group": "compare",
+    "draw": "radial-bars",
+    "size": "half",
+    "describe": "Bars bent round a circle.",
+    "fits": "a decorative ranking of a few labels",
+    "options": {
+      "sort": "value-desc",
+      "limit": 6
+    }
+  },
+  {
+    "id": "ui.sunburst@1",
+    "group": "share",
+    "draw": "sunburst",
+    "size": "half",
+    "describe": "Two rings of shares.",
+    "fits": "groups and their parts",
+    "options": {
+      "centre": "total"
+    }
+  },
+  {
+    "id": "ui.flow@1",
+    "group": "share",
+    "draw": "sankey",
+    "size": "full",
+    "describe": "Ribbons from sources to uses.",
+    "fits": "where money or time flows",
+    "options": {
+      "labels": "all",
+      "palette": "categorical"
+    }
+  },
+  {
+    "id": "ui.dot-strip@1",
+    "group": "spread",
+    "draw": "dot-strip",
+    "size": "half",
+    "describe": "Every value as a dot on one line.",
+    "fits": "seeing each day without hiding any"
+  },
+  {
+    "id": "ui.day-clock@1",
+    "group": "calendar",
+    "draw": "day-clock",
+    "size": "third",
+    "describe": "A 24-hour dial with marks.",
+    "fits": "meal or sleep times"
+  },
+  {
+    "id": "ui.gantt@1",
+    "group": "calendar",
+    "draw": "gantt",
+    "size": "full",
+    "describe": "Bars from start to end.",
+    "fits": "projects or plans that overlap"
+  },
+  {
+    "id": "ui.route@1",
+    "group": "map",
+    "draw": "route",
+    "size": "full",
+    "describe": "Points joined in order.",
+    "fits": "a walk or a trip"
+  },
+  {
+    "id": "ui.before-after@1",
+    "group": "media",
+    "draw": "before-after",
+    "size": "half",
+    "describe": "Two photos with a divider to drag.",
+    "fits": "progress photos"
+  },
+  {
+    "id": "ui.food-meal-clock@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "day-clock",
+    "size": "third",
+    "describe": "Times of day food was logged.",
+    "fits": "when I usually eat",
+    "defaults": {
+      "fields": {
+        "timeField": "time",
+        "valueField": "energyKcal"
+      },
+      "params": {
+        "days": 7
+      },
+      "title": "Eating times"
+    }
+  },
+  {
+    "id": "ui.spend-pareto@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "pareto",
+    "size": "full",
+    "describe": "Categories sorted, with the running share.",
+    "fits": "the few categories that make most of the spend",
+    "options": {
+      "format": "currency",
+      "limit": 10
+    },
+    "defaults": {
+      "fields": {
+        "xField": "category",
+        "yField": "minorUnits"
+      },
+      "title": "What makes up the spend"
+    }
+  },
+  {
+    "id": "ui.tracker-entries@1",
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Every entry of a tracker with all its fields.",
+    "fits": "the exact entries",
+    "options": {
+      "density": "compact",
+      "sortable": true
+    },
+    "defaults": {
+      "source": "health.tracker.entries@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "localDate",
+            "label": "Date",
+            "format": "date"
+          },
+          {
+            "field": "field",
+            "label": "Field"
+          },
+          {
+            "field": "value",
+            "label": "Value",
+            "format": "number"
+          },
+          {
+            "field": "text",
+            "label": "Note"
+          }
+        ]
+      },
+      "params": {
+        "days": 30,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.tracker-day-timeline@1",
+    "group": "calendar",
+    "draw": "timeline",
+    "size": "half",
+    "describe": "Today's entries in order with times.",
+    "fits": "when did I log it",
+    "options": {
+      "orientation": "vertical",
+      "density": "compact"
+    },
+    "defaults": {
+      "source": "health.tracker.entries@1",
+      "fields": {
+        "xField": "time",
+        "labelField": "field",
+        "valueField": "value"
+      },
+      "params": {
+        "days": 1,
+        "name": "(tracker name)"
+      }
+    }
+  },
+  {
+    "id": "ui.trackers-grid@1",
+    "group": "relate",
+    "draw": "heat-grid",
+    "size": "full",
+    "describe": "Every tracker down the side, days across.",
+    "fits": "all habits in one grid",
+    "options": {
+      "scale": "binary"
+    },
+    "defaults": {
+      "source": "health.trackers.daily@1",
+      "fields": {
+        "rowField": "tracker",
+        "columnField": "localDate",
+        "valueField": "value"
+      },
+      "params": {
+        "days": 14
+      },
+      "title": "All trackers"
+    }
+  },
+  {
+    "id": "ui.trackers-rings@1",
+    "group": "progress",
+    "draw": "rings",
+    "size": "half",
+    "describe": "One ring per tracker for today.",
+    "fits": "today across habits",
+    "options": {
+      "legend": "right"
+    },
+    "defaults": {
+      "source": "health.trackers.daily@1",
+      "fields": {
+        "valueFields": [
+          "value"
+        ]
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today"
+    }
+  },
+  {
+    "id": "ui.trackers-checklist@1",
+    "group": "progress",
+    "draw": "checklist",
+    "size": "half",
+    "describe": "Today's trackers with a tick when logged.",
+    "fits": "what is still to log today",
+    "defaults": {
+      "source": "health.trackers.daily@1",
+      "fields": {
+        "labelField": "tracker",
+        "doneField": "done"
+      },
+      "params": {
+        "days": 1
+      },
+      "title": "Today"
+    }
+  },
+  {
+    "id": "ui.trackers-radar@1",
+    "group": "compare",
+    "draw": "radar",
+    "size": "half",
+    "describe": "How complete each tracker was this week.",
+    "fits": "the balance across habits",
+    "options": {
+      "fill": "soft"
+    },
+    "defaults": {
+      "source": "health.trackers.daily@1",
+      "fields": {
+        "labelField": "tracker",
+        "yField": "value"
+      },
+      "params": {
+        "days": 7,
+        "shape": [
+          "group-by",
+          "average"
+        ],
+        "field": "value"
+      },
+      "title": "This week"
+    }
+  },
+  {
+    "id": "ui.spend-months@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Spend per month for a year.",
+    "fits": "the year so far",
+    "options": {
+      "format": "currency",
+      "reference": "average",
+      "highlight": "last"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "month",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "month",
+        "yField": "minorUnits"
+      },
+      "params": {
+        "filter": {
+          "field": "flow",
+          "equals": "Expense"
+        }
+      },
+      "title": "Spend by month"
+    }
+  },
+  {
+    "id": "ui.spend-months-groups@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Spend per month split by group.",
+    "fits": "which groups grew",
+    "options": {
+      "format": "currency",
+      "stack": "stacked",
+      "legend": "top",
+      "palette": "categorical"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "month",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "month",
+        "yField": "minorUnits",
+        "seriesField": "group"
+      },
+      "params": {
+        "filter": {
+          "field": "flow",
+          "equals": "Expense"
+        }
+      },
+      "title": "Spend by month and group"
+    }
+  },
+  {
+    "id": "ui.money-in-out@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "diverging",
+    "size": "full",
+    "describe": "Income one side and spending the other, per month.",
+    "fits": "did I spend less than I earned",
+    "options": {
+      "format": "currency",
+      "legend": "top"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "month",
+        "yField": "minorUnits"
+      },
+      "params": {
+        "shape": [
+          "pivot"
+        ]
+      },
+      "title": "In and out"
+    }
+  },
+  {
+    "id": "ui.money-waterfall@1",
+    "group": "compare",
+    "draw": "waterfall",
+    "size": "full",
+    "describe": "Income, then each group taken away, to what is left.",
+    "fits": "where the month's income went",
+    "options": {
+      "format": "currency",
+      "labels": "all",
+      "palette": "good-bad"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "group",
+        "yField": "minorUnits"
+      },
+      "title": "From income to what is left"
+    }
+  },
+  {
+    "id": "ui.money-flow@1",
+    "group": "share",
+    "draw": "sankey",
+    "size": "full",
+    "describe": "Ribbons from income to groups and categories.",
+    "fits": "the full picture of a month",
+    "options": {
+      "format": "currency",
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "fromField": "group",
+        "toField": "category",
+        "valueField": "minorUnits"
+      },
+      "params": {
+        "shape": [
+          "group-by"
+        ],
+        "field": "minorUnits"
+      },
+      "title": "Money flow"
+    }
+  },
+  {
+    "id": "ui.money-saved-rate@1",
+    "group": "progress",
+    "draw": "gauge",
+    "size": "third",
+    "describe": "Share of income not spent.",
+    "fits": "my savings rate",
+    "options": {
+      "format": "percent",
+      "zones": "low-mid-high",
+      "yMin": 0,
+      "yMax": 100
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "share"
+      },
+      "params": {
+        "shape": [
+          "share"
+        ],
+        "field": "minorUnits"
+      },
+      "title": "Saved"
+    }
+  },
+  {
+    "id": "ui.budget-bars@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "bullet",
+    "size": "full",
+    "describe": "One slim bar per category with the plan tick.",
+    "fits": "spent against plan",
+    "options": {
+      "format": "currency",
+      "zones": "under-over",
+      "sort": "value-desc",
+      "limit": 12
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "category",
+        "valueField": "spentMinorUnits",
+        "targetField": "plannedMinorUnits"
+      },
+      "title": "Budgets"
+    }
+  },
+  {
+    "id": "ui.budget-left@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "countdown",
+    "size": "third",
+    "describe": "Money left in this month's budgets.",
+    "fits": "how much can I still spend",
+    "options": {
+      "format": "currency",
+      "aggregation": "sum",
+      "icon": "piggy-bank"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "leftMinorUnits"
+      },
+      "title": "Left this month"
+    }
+  },
+  {
+    "id": "ui.budget-over-under@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "diverging",
+    "size": "half",
+    "describe": "How far over or under plan each category is.",
+    "fits": "which budgets broke",
+    "options": {
+      "format": "currency",
+      "palette": "good-bad",
+      "labels": "all",
+      "sort": "value-desc"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "category",
+        "yField": "leftMinorUnits"
+      },
+      "title": "Over and under"
+    }
+  },
+  {
+    "id": "ui.budget-ring@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "ring",
+    "size": "third",
+    "describe": "Total spent against total planned.",
+    "fits": "the month in one ring",
+    "options": {
+      "format": "currency",
+      "centre": "remaining",
+      "zones": "under-over"
+    },
+    "slots": {
+      "valueField": [
+        "number"
+      ],
+      "target": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "spentMinorUnits",
+        "targetField": "plannedMinorUnits"
+      },
+      "title": "Budget used"
+    }
+  },
+  {
+    "id": "ui.budget-pace@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "pace",
+    "size": "full",
+    "describe": "Running spend this month against the plan line.",
+    "fits": "will the budget last the month",
+    "options": {
+      "format": "currency"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "running"
+      },
+      "params": {
+        "shape": [
+          "by-day",
+          "running"
+        ],
+        "field": "minorUnits"
+      },
+      "title": "Spending pace"
+    }
+  },
+  {
+    "id": "ui.budget-table@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Planned, spent and left per category.",
+    "fits": "the exact budget numbers",
+    "options": {
+      "density": "compact",
+      "totals": "sum"
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "category",
+            "label": "Category"
+          },
+          {
+            "field": "plannedMinorUnits",
+            "label": "Planned",
+            "format": "currency"
+          },
+          {
+            "field": "spentMinorUnits",
+            "label": "Spent",
+            "format": "currency"
+          },
+          {
+            "field": "leftMinorUnits",
+            "label": "Left",
+            "format": "currency"
+          }
+        ]
+      },
+      "title": "Budgets"
+    }
+  },
+  {
+    "id": "ui.transactions-table@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Transactions, newest first.",
+    "fits": "the list of what I spent",
+    "options": {
+      "density": "compact",
+      "sortable": true,
+      "rowLimit": 20,
+      "paging": true
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "localDate",
+            "label": "Date",
+            "format": "date"
+          },
+          {
+            "field": "payee",
+            "label": "Payee"
+          },
+          {
+            "field": "category",
+            "label": "Category",
+            "format": "pill"
+          },
+          {
+            "field": "minorUnits",
+            "label": "Amount",
+            "format": "currency"
+          }
+        ]
+      },
+      "title": "Transactions"
+    }
+  },
+  {
+    "id": "ui.transactions-days@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "calendar",
+    "size": "full",
+    "describe": "A month coloured by spend per day.",
+    "fits": "heavy spending days",
+    "options": {
+      "format": "currency",
+      "legend": "top",
+      "cellLabel": "day"
+    },
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "minorUnits"
+      },
+      "params": {
+        "shape": [
+          "by-day",
+          "sum"
+        ],
+        "field": "minorUnits"
+      },
+      "title": "Spend by day"
+    }
+  },
+  {
+    "id": "ui.transactions-weekdays@1",
+    "legacy": true,
+    "group": "trend",
+    "draw": "columns",
+    "size": "half",
+    "describe": "Average spend per weekday.",
+    "fits": "do weekends cost more",
+    "options": {
+      "format": "currency",
+      "labels": "all",
+      "highlight": "max"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "month",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "weekday",
+        "yField": "minorUnits"
+      },
+      "params": {
+        "shape": [
+          "by-weekday",
+          "average"
+        ],
+        "field": "minorUnits"
+      },
+      "title": "By weekday"
+    }
+  },
+  {
+    "id": "ui.transactions-payees@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "Payees that took the most.",
+    "fits": "who I pay most",
+    "options": {
+      "format": "currency",
+      "rank": true,
+      "bar": true,
+      "sort": "value-desc",
+      "limit": 10
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "payee",
+        "valueField": "minorUnits"
+      },
+      "params": {
+        "shape": [
+          "group-by"
+        ],
+        "field": "minorUnits"
+      },
+      "title": "Top payees"
+    }
+  },
+  {
+    "id": "ui.transactions-largest@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "list",
+    "size": "half",
+    "describe": "The largest single transactions.",
+    "fits": "the big one-off costs",
+    "options": {
+      "format": "currency",
+      "sort": "value-desc",
+      "limit": 5
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "payee",
+        "valueField": "minorUnits",
+        "secondaryField": "localDate"
+      },
+      "title": "Largest"
+    }
+  },
+  {
+    "id": "ui.transactions-spread@1",
+    "legacy": true,
+    "group": "spread",
+    "draw": "histogram",
+    "size": "half",
+    "describe": "How transaction sizes are spread.",
+    "fits": "many small spends or a few big ones",
+    "options": {
+      "format": "currency"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "minorUnits"
+      },
+      "title": "Sizes of transactions"
+    }
+  },
+  {
+    "id": "ui.holdings-table@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Funds with invested, value and gain.",
+    "fits": "my holdings",
+    "options": {
+      "density": "compact",
+      "totals": "sum",
+      "sortable": true
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "fund",
+            "label": "Fund"
+          },
+          {
+            "field": "investedMinorUnits",
+            "label": "Invested",
+            "format": "currency"
+          },
+          {
+            "field": "valueMinorUnits",
+            "label": "Value",
+            "format": "currency"
+          },
+          {
+            "field": "gainMinorUnits",
+            "label": "Gain",
+            "format": "delta"
+          },
+          {
+            "field": "navDate",
+            "label": "Price date",
+            "format": "date"
+          }
+        ]
+      },
+      "title": "Holdings"
+    }
+  },
+  {
+    "id": "ui.holdings-split@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "Value per fund as shares.",
+    "fits": "how my money is spread",
+    "options": {
+      "format": "currency",
+      "centre": "total",
+      "legend": "right",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "fund",
+        "valueField": "valueMinorUnits"
+      },
+      "title": "By fund"
+    }
+  },
+  {
+    "id": "ui.holdings-buckets@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "treemap",
+    "size": "full",
+    "describe": "Funds grouped by goal, sized by value.",
+    "fits": "which goals hold the most",
+    "options": {
+      "format": "currency",
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "fund",
+        "parentField": "bucket",
+        "valueField": "valueMinorUnits"
+      },
+      "title": "By goal"
+    }
+  },
+  {
+    "id": "ui.holdings-gain@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "diverging",
+    "size": "half",
+    "describe": "Gain or loss per fund.",
+    "fits": "which funds are up",
+    "options": {
+      "format": "currency",
+      "palette": "good-bad",
+      "labels": "all",
+      "sort": "value-desc"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "fund",
+        "yField": "gainMinorUnits"
+      },
+      "title": "Gain and loss"
+    }
+  },
+  {
+    "id": "ui.holdings-invested-value@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "dumbbell",
+    "size": "full",
+    "describe": "Invested against current value per fund.",
+    "fits": "how far each fund moved",
+    "options": {
+      "format": "currency",
+      "legend": "top"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "fund",
+        "startField": "investedMinorUnits",
+        "endField": "valueMinorUnits"
+      },
+      "title": "Invested and value"
+    }
+  },
+  {
+    "id": "ui.holdings-total@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "pair",
+    "size": "half",
+    "describe": "Total invested and total value with the difference.",
+    "fits": "am I up overall",
+    "options": {
+      "format": "currency",
+      "aggregation": "sum",
+      "delta": "percent",
+      "deltaGood": "up"
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "investedMinorUnits",
+        "secondField": "valueMinorUnits"
+      },
+      "title": "Invested and value"
+    }
+  },
+  {
+    "id": "ui.career-timeline@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "timeline",
+    "size": "full",
+    "describe": "Career records along a line.",
+    "fits": "what I did and when",
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "labelField": "title",
+        "groupField": "area"
+      },
+      "title": "Career timeline"
+    }
+  },
+  {
+    "id": "ui.career-status-bar@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "segmented",
+    "size": "full",
+    "describe": "Records split by planned, in progress, done and paused.",
+    "fits": "how much is finished",
+    "options": {
+      "legend": "top",
+      "labels": "all",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "status",
+        "valueField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "count"
+        ]
+      },
+      "title": "By progress"
+    }
+  },
+  {
+    "id": "ui.career-areas@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Records per area.",
+    "fits": "where the effort goes",
+    "options": {
+      "labels": "all",
+      "sort": "value-desc"
+    },
+    "slots": {
+      "xField": [
+        "date",
+        "text",
+        "string"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "xField": "area",
+        "yField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "count"
+        ]
+      },
+      "title": "By area"
+    }
+  },
+  {
+    "id": "ui.career-balance@1",
+    "legacy": true,
+    "group": "compare",
+    "draw": "radar",
+    "size": "half",
+    "describe": "Effort across skills, projects and opportunities.",
+    "fits": "is one area neglected",
+    "options": {
+      "fill": "soft"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "area",
+        "yField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "count"
+        ]
+      },
+      "title": "Balance"
+    }
+  },
+  {
+    "id": "ui.career-effort-year@1",
+    "legacy": true,
+    "group": "calendar",
+    "draw": "year-grid",
+    "size": "full",
+    "describe": "A year of days with a career record.",
+    "fits": "how steady the effort was",
+    "options": {
+      "scale": "binary"
+    },
+    "defaults": {
+      "fields": {
+        "xField": "localDate",
+        "yField": "count"
+      },
+      "params": {
+        "shape": [
+          "by-day",
+          "count"
+        ]
+      },
+      "title": "Effort this year"
+    }
+  },
+  {
+    "id": "ui.career-next@1",
+    "legacy": true,
+    "group": "progress",
+    "draw": "checklist",
+    "size": "half",
+    "describe": "Next actions with a tick when done.",
+    "fits": "what to do next",
+    "options": {
+      "limit": 8
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "next",
+        "doneField": "done"
+      },
+      "title": "Next actions"
+    }
+  },
+  {
+    "id": "ui.career-cards@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "cards",
+    "size": "full",
+    "describe": "One card per record with area and progress.",
+    "fits": "scanning what is in flight",
+    "options": {
+      "columns": "3"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "title",
+        "secondaryField": "status"
+      },
+      "title": "Records"
+    }
+  },
+  {
+    "id": "ui.career-table@1",
+    "legacy": true,
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Records with date, area, progress and next action.",
+    "fits": "the full list",
+    "options": {
+      "density": "compact",
+      "sortable": true
+    },
+    "slots": {
+      "columns": [
+        "any"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "columns": [
+          {
+            "field": "localDate",
+            "label": "Date",
+            "format": "date"
+          },
+          {
+            "field": "area",
+            "label": "Area",
+            "format": "pill"
+          },
+          {
+            "field": "title",
+            "label": "Record"
+          },
+          {
+            "field": "status",
+            "label": "Progress",
+            "format": "pill"
+          },
+          {
+            "field": "next",
+            "label": "Next action"
+          }
+        ]
+      },
+      "title": "Career records"
+    }
+  },
+  {
+    "id": "ui.career-pipeline@1",
+    "legacy": true,
+    "group": "share",
+    "draw": "funnel",
+    "size": "half",
+    "describe": "Opportunities by stage.",
+    "fits": "how many get through",
+    "options": {
+      "labels": "all"
+    },
+    "defaults": {
+      "fields": {
+        "labelField": "status",
+        "valueField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "count"
+        ],
+        "filter": {
+          "field": "area",
+          "equals": "opportunities"
+        }
+      },
+      "title": "Opportunities"
+    }
+  },
+  {
+    "id": "ui.career-done@1",
+    "legacy": true,
+    "group": "numbers",
+    "draw": "number",
+    "size": "third",
+    "describe": "Records finished this month.",
+    "fits": "what I got done",
+    "options": {
+      "icon": "check",
+      "delta": "absolute",
+      "deltaGood": "up",
+      "compare": "previous-period"
+    },
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    },
+    "defaults": {
+      "fields": {
+        "valueField": "count"
+      },
+      "params": {
+        "shape": [
+          "count"
+        ],
+        "filter": {
+          "field": "status",
+          "equals": "Done"
+        }
+      },
+      "title": "Done"
+    }
+  },
+  {
+    "id": "ui.chat-per-day@1",
+    "group": "trend",
+    "draw": "columns",
+    "size": "full",
+    "describe": "Questions asked per day.",
+    "fits": "how much I use the chat",
+    "options": {
+      "highlight": "last"
+    },
+    "defaults": {
+      "source": "chat.exchanges@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "count"
+      },
+      "params": {
+        "shape": [
+          "by-day",
+          "count"
+        ]
+      },
+      "title": "Questions per day"
+    }
+  },
+  {
+    "id": "ui.chat-outcomes@1",
+    "group": "share",
+    "draw": "donut",
+    "size": "half",
+    "describe": "Replies split by answered, fallback, error and stopped.",
+    "fits": "how often the chat fails me",
+    "options": {
+      "centre": "top-share",
+      "legend": "right",
+      "palette": "categorical"
+    },
+    "defaults": {
+      "source": "chat.exchanges@1",
+      "fields": {
+        "labelField": "outcome",
+        "valueField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "count"
+        ]
+      },
+      "title": "How replies ended"
+    }
+  },
+  {
+    "id": "ui.chat-reply-time@1",
+    "group": "trend",
+    "draw": "line",
+    "size": "full",
+    "describe": "Average seconds per reply by day.",
+    "fits": "is the chat getting slower",
+    "options": {
+      "reference": "average",
+      "format": "duration"
+    },
+    "defaults": {
+      "source": "chat.exchanges@1",
+      "fields": {
+        "xField": "localDate",
+        "yField": "elapsedMs"
+      },
+      "params": {
+        "shape": [
+          "by-day",
+          "average"
+        ],
+        "field": "elapsedMs"
+      },
+      "title": "Reply time"
+    }
+  },
+  {
+    "id": "ui.chat-reply-spread@1",
+    "group": "spread",
+    "draw": "histogram",
+    "size": "half",
+    "describe": "How reply times are spread.",
+    "fits": "how long a normal reply takes",
+    "options": {
+      "reference": "median",
+      "format": "duration"
+    },
+    "defaults": {
+      "source": "chat.exchanges@1",
+      "fields": {
+        "valueField": "elapsedMs"
+      },
+      "title": "Spread of reply times"
+    }
+  },
+  {
+    "id": "ui.chat-hours@1",
+    "group": "calendar",
+    "draw": "week-hours",
+    "size": "full",
+    "describe": "Questions by weekday and hour.",
+    "fits": "when I use the chat",
+    "options": {
+      "legend": "top"
+    },
+    "defaults": {
+      "source": "chat.exchanges@1",
+      "fields": {
+        "dayField": "weekday",
+        "hourField": "hour",
+        "valueField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "count"
+        ]
+      },
+      "title": "When I ask"
+    }
+  },
+  {
+    "id": "ui.chat-slow-tools@1",
+    "group": "compare",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Tools by average time.",
+    "fits": "what makes replies slow",
+    "options": {
+      "sort": "value-desc",
+      "limit": 8,
+      "labels": "all",
+      "format": "duration"
+    },
+    "defaults": {
+      "source": "chat.tools@1",
+      "fields": {
+        "xField": "tool",
+        "yField": "averageMs"
+      },
+      "title": "Slowest tools"
+    }
+  },
+  {
+    "id": "ui.chat-tool-table@1",
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Tools with calls, failures and average time.",
+    "fits": "the exact tool numbers",
+    "options": {
+      "density": "compact",
+      "sortable": true
+    },
+    "defaults": {
+      "source": "chat.tools@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "tool",
+            "label": "Tool"
+          },
+          {
+            "field": "calls",
+            "label": "Calls",
+            "format": "number"
+          },
+          {
+            "field": "failed",
+            "label": "Failed",
+            "format": "number"
+          },
+          {
+            "field": "averageMs",
+            "label": "Average ms",
+            "format": "number"
+          }
+        ]
+      },
+      "title": "Tools"
+    }
+  },
+  {
+    "id": "ui.chat-failed@1",
+    "group": "rows",
+    "draw": "table",
+    "size": "full",
+    "describe": "Questions that ended in an error or a fallback.",
+    "fits": "what the chat could not do",
+    "options": {
+      "density": "compact",
+      "rowLimit": 20,
+      "paging": true
+    },
+    "defaults": {
+      "source": "chat.exchanges@1",
+      "fields": {
+        "columns": [
+          {
+            "field": "localDate",
+            "label": "Date",
+            "format": "date"
+          },
+          {
+            "field": "question",
+            "label": "Question"
+          },
+          {
+            "field": "outcome",
+            "label": "Ended as",
+            "format": "pill"
+          }
+        ]
+      },
+      "params": {
+        "filter": {
+          "field": "outcome",
+          "equals": "fallback"
+        }
+      },
+      "title": "Not answered"
+    }
+  },
+  {
+    "id": "ui.chat-learnings@1",
+    "group": "rows",
+    "draw": "list",
+    "size": "full",
+    "describe": "Findings from the review of stored chats.",
+    "fits": "what the app learned",
+    "options": {
+      "density": "compact",
+      "limit": 20
+    },
+    "defaults": {
+      "source": "chat.learnings@1",
+      "fields": {
+        "labelField": "body",
+        "secondaryField": "kind",
+        "valueField": "count"
+      },
+      "title": "Learnings"
+    }
+  },
+  {
+    "id": "ui.chat-learning-kinds@1",
+    "group": "compare",
+    "draw": "bars",
+    "size": "half",
+    "describe": "Findings per kind.",
+    "fits": "what kind of problems come up",
+    "options": {
+      "labels": "all",
+      "sort": "value-desc"
+    },
+    "defaults": {
+      "source": "chat.learnings@1",
+      "fields": {
+        "xField": "kind",
+        "yField": "count"
+      },
+      "params": {
+        "shape": [
+          "group-by",
+          "sum"
+        ],
+        "field": "count"
+      },
+      "title": "Kinds of finding"
+    }
+  },
+  {
+    "id": "ui.region-map@1",
+    "draw": "regions",
+    "group": "map",
+    "size": "full",
+    "describe": "A figure coloured from stored rows for the chosen period. Rows are written in the table, not on this block.",
+    "fits": "training coverage on a figure",
+    "slots": {
+      "tracker": ["text"],
+      "query": ["text"]
+    }
+  },
+  {
+    "id": "ui.matrix@1",
+    "draw": "matrix",
+    "group": "compare",
+    "size": "full",
+    "describe": "Cards in a grid. rowField and columnField choose the cell. labelField is the card name.",
+    "fits": "records grouped two ways",
+    "slots": {
+      "query": ["text"],
+      "rowField": ["text"],
+      "columnField": ["text"],
+      "labelField": ["text"]
+    }
+  },
+  {
+    "id": "ui.focus-now@1",
+    "draw": "focus-now",
+    "group": "focus",
+    "size": "full",
+    "describe": "Spotlight on one row at a time, with a starter timer and a tucked queue.",
+    "fits": "one next item to start now",
+    "slots": {
+      "query": ["text"],
+      "labelField": ["text"]
+    }
+  }
+]

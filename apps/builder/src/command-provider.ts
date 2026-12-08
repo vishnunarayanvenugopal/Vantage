@@ -36,7 +36,8 @@ export const modelChildEnvAllowlist = [
   'NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS',
   'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY',
   'SSL_CERT_FILE', 'SSL_CERT_DIR',
-  'VERTEX_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'VERTEX_LOCATION', 'VERTEX_MODEL', 'VANTAGE_VERTEX_DAILY_CAP',
+  'VERTEX_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'VERTEX_LOCATION', 'VERTEX_MODEL', 'VERTEX_FORCE_MODEL', 'VANTAGE_VERTEX_DAILY_CAP',
+  'LIFE_OS_COMPOSER_MODEL', 'LIFE_OS_COMPOSER_TIMEOUT_MS',
   'SYSTEMROOT', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'PATHEXT'
 ] as const;
 
@@ -65,7 +66,7 @@ export class CommandBuilder implements BuilderAdapter {
     const model = process.env.LIFE_OS_COMPOSER_MODEL;
     if (!raw || !model) return null;
     return new CommandBuilder(commandSchema.parse(JSON.parse(raw)), model,
-      Number(process.env.LIFE_OS_COMPOSER_TIMEOUT_MS ?? 8_000));
+      Number(process.env.LIFE_OS_COMPOSER_TIMEOUT_MS ?? 35_000));
   }
 
   static fromEnvironmentAudit(): CommandBuilder | null {

@@ -328,7 +328,7 @@ const MAX_TURNS = 24;
 const KEEP_TURNS = 20;
 const MAX_SUMMARY = 480;
 let modelBackoffUntil = 0;
-const MODEL_COOLDOWN_MS = 15_000;
+const MODEL_COOLDOWN_MS = 2_000;
 
 const truncate = (value: string, max: number) => value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
 const clip = (value: string, max: number) => value.length <= max ? value : value.slice(0, max);
@@ -2022,7 +2022,8 @@ async function modelLoop(
         }
       }), config.limits.modelTimeoutMs, 'conversation model');
     } catch (error) {
-      console.error('conversation-model-failed', error instanceof Error ? error.message : 'unknown error');
+      const errMsg = error instanceof Error ? error.message : 'unknown error';
+      console.error('conversation-model-failed', errMsg);
       const goodSummaries = trace.filter(item => item.ok !== false && item.summary).map(item => item.summary!);
       if (step > 0 && goodSummaries.length > 0) {
         const recoveredReply = truncate(cleanReply(goodSummaries.join(' ')), config.limits.replyChars);
@@ -2035,7 +2036,9 @@ async function modelLoop(
           };
         }
       }
-      modelBackoffUntil = Date.now() + MODEL_COOLDOWN_MS;
+      if (!/deadline exceeded|timed out|timeout/i.test(errMsg)) {
+        modelBackoffUntil = Date.now() + MODEL_COOLDOWN_MS;
+      }
       return null;
     }
     const raw = generation.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -3505,11 +3508,20 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
     }
     try {
       const aside = await withTimeout(input.generate([
-        { role: 'system', content: 'The tools did not return a page. Reply to the person in one or two plain sentences. Do not use JSON. Do not invent numbers.' },
+        { role: 'system', content: 'The tools did not return a page. Reply to the person in one or two plain sentences as JSON {"reply":"..."}. Do not invent numbers.' },
         { role: 'user', content: text }
       ], 61), 20_000, 'conversation aside');
-      const spoken = cleanReply(aside.text);
-      if (spoken && !spoken.startsWith('{')) {
+      let rawAside = aside.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      if (rawAside.startsWith('{')) {
+        try {
+          const parsedAside = JSON.parse(rawAside) as Record<string, unknown>;
+          const candidate = [parsedAside.reply, parsedAside.message, parsedAside.text, parsedAside.response, ...Object.values(parsedAside)]
+            .find((val): val is string => typeof val === 'string' && val.trim().length > 0);
+          if (candidate) rawAside = candidate.trim();
+        } catch { /* fall through to cleanReply check */ }
+      }
+      const spoken = cleanReply(rawAside);
+      if (spoken && !spoken.startsWith('{') && !spoken.startsWith('[')) {
         noteTool(tools, input, 'model');
         return { reply: truncate(spoken, 400), model: aside.model };
       }

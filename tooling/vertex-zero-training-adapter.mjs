@@ -64,7 +64,7 @@ function resolveModels(requestedModel) {
     typeof requestedModel === 'string' && /^gemini-[\w.-]+$/.test(requestedModel.trim())
       ? requestedModel.trim()
       : '';
-  const fallbacks = ['gemini-3-flash-preview', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const fallbacks = ['gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
   if (!forceEnvModel && inputModel && inputModel !== composerModel) {
     return [...new Set([inputModel, envModel, ...fallbacks].filter(Boolean))];
   }
@@ -179,10 +179,20 @@ const payload = {
 };
 
 const models = resolveModels(input.model);
+const startedAt = Date.now();
+const rawOuterTimeout = Number(process.env.LIFE_OS_COMPOSER_TIMEOUT_MS ?? 35_000);
+const totalBudgetMs = Math.max(
+  12_000,
+  (Number.isFinite(rawOuterTimeout) && rawOuterTimeout > 0 ? rawOuterTimeout : 35_000) - 2_000
+);
 
 try {
   let lastStatus = 500;
-  for (const model of models) {
+  for (let modelIdx = 0; modelIdx < models.length; modelIdx += 1) {
+    const model = models[modelIdx];
+    const remainingBeforeModel = totalBudgetMs - (Date.now() - startedAt);
+    if (remainingBeforeModel < 2_500) break;
+
     const apiHost = VERTEX_LOCATION === 'global'
       ? 'https://aiplatform.googleapis.com'
       : `https://${encodeURIComponent(VERTEX_LOCATION)}-aiplatform.googleapis.com`;
@@ -206,10 +216,15 @@ try {
       : payload;
 
     let res;
-    const maxAttempts = isProModel ? 1 : 3;
+    const hasNextFallback = modelIdx + 1 < models.length;
+    const maxAttempts = isProModel ? 1 : 2;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const remaining = totalBudgetMs - (Date.now() - startedAt);
+      if (remaining < 2_000) break;
+      const reserveForFallback = hasNextFallback ? 5_000 : 0;
+      const perCallCap = isProModel ? 34_000 : 13_000;
+      const timeoutMs = Math.max(2_500, Math.min(perCallCap, remaining - reserveForFallback));
       try {
-        const timeoutMs = isProModel ? 34_000 : attempt === 0 ? 9_000 : 12_000;
         res = await fetch(endpoint, {
           method: 'POST',
           headers: {
@@ -220,8 +235,10 @@ try {
           signal: AbortSignal.timeout(timeoutMs)
         });
       } catch (fetchErr) {
+        const isTimeout = fetchErr?.name === 'TimeoutError' || fetchErr?.name === 'AbortError';
+        if (isTimeout && hasNextFallback) break;
         if (attempt + 1 < maxAttempts) continue;
-        if (isProModel) break;
+        if (isProModel || hasNextFallback) break;
         throw fetchErr;
       }
       lastStatus = res.status;
@@ -231,8 +248,8 @@ try {
           continue;
         } catch { /* fall through */ }
       }
-      if ((res.status === 429 || res.status === 503) && attempt + 1 < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1500));
+      if ((res.status === 429 || res.status === 503) && attempt + 1 < maxAttempts && (totalBudgetMs - (Date.now() - startedAt)) > 9_000) {
+        await new Promise(resolve => setTimeout(resolve, 1_000));
         continue;
       }
       break;

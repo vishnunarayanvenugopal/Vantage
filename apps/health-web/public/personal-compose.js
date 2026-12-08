@@ -2430,7 +2430,15 @@ function setUserDelivery(row, state, options = {}) {
     tick.title = 'Sent';
     delivery.replaceChildren(tick);
   } else if (state === 'failed') {
-    const label = node('span', 'conversation-delivery-label', 'Waiting for connection · ');
+    const isConnection = options.reason === 'offline' || options.reason === 'network';
+    const failureText = isConnection
+      ? 'Waiting for connection · '
+      : options.reason === 'timeout'
+        ? 'Timed out · '
+        : options.reason === 'aborted'
+          ? 'Stopped · '
+          : 'Didn’t get a reply · ';
+    const label = node('span', 'conversation-delivery-label', failureText);
     const retry = node('button', 'conversation-inline-retry', 'Retry');
     retry.type = 'button';
     if (options.error) retry.title = options.error;
@@ -2476,6 +2484,10 @@ function restoreOutboxForCurrentThread() {
   if (log.hidden) setHistoryExpanded(true);
   let autoFlush = false;
   for (const item of items) {
+    if (item.reason === 'model') {
+      removeOutboxItem(item.id);
+      continue;
+    }
     let row = findUserRow(item.id);
     if (!row) row = history('You', item.text, item.id, item.createdAt);
     const canAutoSend = globalThis.navigator?.onLine !== false && (item.status === 'pending' || item.reason === 'offline');
@@ -2484,6 +2496,7 @@ function restoreOutboxForCurrentThread() {
       autoFlush = true;
     } else {
       setUserDelivery(row, 'failed', {
+        reason: item.reason || 'offline',
         error: item.error || '',
         onRetry: () => { retryOutboxItem(item.id); }
       });
@@ -3017,6 +3030,7 @@ function enqueue(request, turnId = globalThis.crypto.randomUUID(), session, opti
   if (globalThis.navigator?.onLine === false) {
     upsertOutboxItem({ ...outboxItem, status: 'failed', reason: 'offline', error: 'Waiting for connection' });
     setUserDelivery(userRow, 'failed', {
+      reason: 'offline',
       error: 'Waiting for connection',
       onRetry: () => { retryOutboxItem(turnId); }
     });
@@ -3039,6 +3053,7 @@ function enqueue(request, turnId = globalThis.crypto.randomUUID(), session, opti
     if (turn.signal.aborted || session?.signal.aborted) {
       upsertOutboxItem({ ...outboxItem, threadId: outboxItem.threadId ?? threadId ?? null, status: 'failed', reason: 'aborted' });
       setUserDelivery(userRow, 'failed', {
+        reason: 'aborted',
         onRetry: () => { retryOutboxItem(turnId); }
       });
       return;
@@ -3065,6 +3080,7 @@ function enqueue(request, turnId = globalThis.crypto.randomUUID(), session, opti
       } else {
         upsertOutboxItem({ ...outboxItem, threadId: outboxItem.threadId ?? threadId ?? null, status: 'failed', reason: 'aborted' });
         setUserDelivery(userRow, 'failed', {
+          reason: 'aborted',
           onRetry: () => { retryOutboxItem(turnId); }
         });
       }
@@ -3076,14 +3092,19 @@ function enqueue(request, turnId = globalThis.crypto.randomUUID(), session, opti
       setUserDelivery(userRow, 'sent');
     } else {
       const reason = result?.reason || 'server';
-      upsertOutboxItem({
-        ...outboxItem,
-        threadId: outboxItem.threadId ?? threadId ?? null,
-        status: 'failed',
-        reason,
-        error: result?.error || ''
-      });
+      if (reason === 'model') {
+        removeOutboxItem(turnId);
+      } else {
+        upsertOutboxItem({
+          ...outboxItem,
+          threadId: outboxItem.threadId ?? threadId ?? null,
+          status: 'failed',
+          reason,
+          error: result?.error || ''
+        });
+      }
       setUserDelivery(userRow, 'failed', {
+        reason,
         error: result?.error || '',
         onRetry: () => { retryOutboxItem(turnId); }
       });
@@ -3104,6 +3125,7 @@ function enqueue(request, turnId = globalThis.crypto.randomUUID(), session, opti
       error: error?.message || ''
     });
     setUserDelivery(userRow, 'failed', {
+      reason: 'network',
       error: error?.message || '',
       onRetry: () => { retryOutboxItem(turnId); }
     });

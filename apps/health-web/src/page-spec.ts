@@ -315,7 +315,7 @@ const placementSchema = z.preprocess(input => {
     ...(wide !== undefined ? { w: wide } : {})
   };
 }, z.strictObject({
-  row: z.number().int().min(1).max(40), column: z.number().int().min(1).max(12),
+  row: z.number().int().min(1).max(120), column: z.number().int().min(1).max(12),
   size: z.enum(['full', 'two-thirds', 'half', 'third', 'quarter']).optional(),
   span: z.number().int().min(1).max(12), mobileSpan: z.union([z.literal(6), z.literal(12)]),
   /** Percent across the board, and percent down it. Kept when the person places a card. */
@@ -491,7 +491,7 @@ export const pageComponentSchema = z.unknown().transform((input, ctx): PageCompo
 
 export const pageSpecSchema = z.strictObject({
   schemaVersion: z.literal(1), title: label,
-  queries: z.array(querySchema).max(48), components: z.array(pageComponentSchema).min(1).max(64)
+  queries: z.array(querySchema).max(48), components: z.array(pageComponentSchema).min(1).max(128)
 });
 export type PageSpec = z.infer<typeof pageSpecSchema>;
 
@@ -648,7 +648,7 @@ export function validatePageSpec(input: unknown, options?: PageCheckOptions): Pa
 const loosePage = z.object({
   title: label,
     queries: z.array(querySchema).min(1).max(48),
-    components: z.array(z.record(z.string(), z.unknown())).min(1).max(64)
+    components: z.array(z.record(z.string(), z.unknown())).min(1).max(128)
 });
 
 /** Places blocks in rows. size is full, two-thirds, half, third, or quarter. The model does not choose columns. */

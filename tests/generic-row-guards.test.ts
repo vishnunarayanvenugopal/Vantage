@@ -809,4 +809,68 @@ describe('generic row guards, scaling, dedup, and claim safety (Supplies & Pages
     const latestEntry = pool.entries[pool.entries.length - 1];
     expect(latestEntry?.values.drill).toBe('Cable pulldown');
   });
+
+  it('allows keyless unit-bearing tables in misparsedRowReason and preserves explicitly spoken override numbers during stored scaling', async () => {
+    // 1. Keyless table with (on_date, amount, unit) must never treat unit="cup" as an item-name column
+    const keylessVolumeFields: TrackerField[] = [
+      { name: 'on_date', label: 'Date', type: 'date', required: true },
+      { name: 'amount', label: 'Amount', type: 'number', required: true },
+      { name: 'unit', label: 'Unit', type: 'text', required: false }
+    ];
+    expect(
+      misparsedRowReason(keylessVolumeFields, 'on_date', 'unit', { on_date: '2026-12-23', amount: 4, unit: 'cup' })
+    ).toBeUndefined();
+
+    // 2. Keyed table with stored row ("Notebook", qty=2, unit="count", pages=70, chapters=4):
+    // When user explicitly says "Add 2 Notebook pages 110", pages=110 is preserved while chapters=4 still reuses/scales!
+    const readingContract: TrackerContract = {
+      name: 'Reading log',
+      timeField: 'on_date',
+      fields: [
+        { name: 'on_date', label: 'Date', type: 'date', required: true },
+        { name: 'book', label: 'Book', type: 'text', required: true },
+        { name: 'amount', label: 'Amount', type: 'number', required: false },
+        { name: 'unit', label: 'Unit', type: 'text', required: false },
+        { name: 'pages', label: 'Pages', type: 'number', required: false },
+        { name: 'chapters', label: 'Chapters', type: 'number', required: false }
+      ]
+    };
+    const pool = createMemoryPool();
+    const savedTracker = await saveTracker(pool as unknown as Pool, workspace, owner, readingContract);
+    await saveEntry(
+      pool as unknown as Pool,
+      workspace,
+      owner,
+      owner,
+      savedTracker.id,
+      { on_date: '2026-12-20', book: 'Notebook', amount: 2, unit: 'count', pages: 70, chapters: 4 },
+      '2026-12-20T08:00:00.000Z',
+      'UTC',
+      'seed-nb-1'
+    );
+
+    let step = 0;
+    await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-override-1',
+      message: 'Add 2 Notebook pages 110',
+      generate: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'tracker.propose',
+              input: { name: 'Reading log', values: { book: 'Notebook', amount: 2, unit: 'count', pages: 110 } }
+            }),
+            model: 'test'
+          };
+        }
+        return { text: JSON.stringify({ action: 'final', reply: 'Saved.', did: ['saved'] }), model: 'test' };
+      }
+    }));
+
+    const saved = pool.entries[pool.entries.length - 1];
+    expect(saved?.values.pages).toBe(110);
+    expect(saved?.values.chapters).toBe(4);
+  });
 });

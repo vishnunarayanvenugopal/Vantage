@@ -804,7 +804,12 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
     console.error('table-settings-read-failed', error instanceof Error ? error.message : 'unknown error');
     return undefined;
   });
-  const keyField = settings?.labelField ?? tracker.fields.find(field => field.type === 'text' && field.name !== tracker.timeField)?.name;
+  const prelimUnitField = detectUnitField(tracker.fields, tracker.timeField, settings?.labelField);
+  const keyField =
+    settings?.labelField ??
+    tracker.fields.find(
+      field => field.type === 'text' && field.name !== tracker.timeField && field.name !== prelimUnitField?.name
+    )?.name;
   const unitField = detectUnitField(tracker.fields, tracker.timeField, keyField);
   const qtyField = detectQuantityField(tracker.fields, tracker.timeField, keyField);
   const measurementFields = tracker.fields.filter(
@@ -943,9 +948,17 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
           skipFill = true;
         }
       } else if (primaryQtyGiven && unitField) {
+        const explicitOverrides: Record<string, number> = {};
+        for (const f of measurementFields) {
+          if (qtyField && f.name === qtyField.name) continue;
+          const num = Number(values[f.name]);
+          if (values[f.name] != null && values[f.name] !== '' && Number.isFinite(num) && spokenNumbers.has(num)) {
+            explicitOverrides[f.name] = num;
+          }
+        }
         const scaled = scaleFromStored(tracker.fields, tracker.timeField, keyField, values, hit.values);
         if ('values' in scaled) {
-          values = scaled.values;
+          values = { ...scaled.values, ...explicitOverrides };
           if (scaled.scaled.length) {
             extra += ` Saved from your stored row for ${String(hit.values[keyField])}.`;
             skipFill = true;

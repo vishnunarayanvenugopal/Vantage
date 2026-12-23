@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,7 +11,7 @@ import {
 } from '../apps/health-web/src/device-adapter-api.js';
 import { replyClaimsNewSave } from '../apps/health-web/src/turn-claim.js';
 import { createHmac } from 'node:crypto';
-import { verifyTelegramWebAppInitData } from '../tooling/telegram-adapter/miniapp.mjs';
+import { startTelegramMiniAppServer, verifyTelegramWebAppInitData } from '../tooling/telegram-adapter/miniapp.mjs';
 
 describe('generic device adapter pairing & strict product isolation', () => {
   it('mints one-time 6-digit pairing codes with multi-user workspace isolation and expiry', async () => {
@@ -68,13 +70,41 @@ describe('generic device adapter pairing & strict product isolation', () => {
 
     const fakeBotTok = '123456:TEST_BOT_SECRET_TOKEN_XYZ';
     const nowSec = Math.floor(Date.now() / 1000);
-    const userJson = JSON.stringify({ id: 9164210257, first_name: 'Vishnu' });
+    const userJson = JSON.stringify({ id: 100200300, first_name: 'Reader' });
     const dataCheck = `auth_date=${nowSec}\nuser=${userJson}`;
     const secret = createHmac('sha256', 'WebAppData').update(fakeBotTok).digest();
     const hash = createHmac('sha256', secret).update(dataCheck).digest('hex');
     const qs = new URLSearchParams({ auth_date: String(nowSec), user: userJson, hash }).toString();
 
-    expect(verifyTelegramWebAppInitData(qs, fakeBotTok)).toEqual({ id: 9164210257, first_name: 'Vishnu' });
+    expect(verifyTelegramWebAppInitData(qs, fakeBotTok)).toEqual({ id: 100200300, first_name: 'Reader' });
     expect(verifyTelegramWebAppInitData(qs, 'wrong-token')).toBeNull();
+  });
+
+  it('renders valid, parseable browser ES module JavaScript inside MINI_APP_HTML with zero broken escapes', async () => {
+    const srv = startTelegramMiniAppServer({
+      port: 0,
+      botToken: '123456:TEST_BOT_SECRET_TOKEN_XYZ',
+      vantageLocalUrl: 'http://127.0.0.1:4180',
+      vantagePublicUrl: 'http://127.0.0.1:4180',
+      getLinkedUser: () => null
+    });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const addr = srv.address() as { port: number };
+      const html = await (await fetch(`http://127.0.0.1:${addr.port}/`)).text();
+      const match = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+      expect(match).not.toBeNull();
+      const inlineScript = match![1]!;
+      expect(inlineScript).not.toContain('\x08');
+      const tmpPath = join(tmpdir(), `miniapp-inline-${Date.now()}.mjs`);
+      writeFileSync(tmpPath, inlineScript, 'utf8');
+      try {
+        execFileSync(process.execPath, ['--check', tmpPath], { stdio: 'pipe' });
+      } finally {
+        unlinkSync(tmpPath);
+      }
+    } finally {
+      srv.close();
+    }
   });
 });

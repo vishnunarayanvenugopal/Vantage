@@ -730,7 +730,7 @@ export async function querySharedLocation(
   if (!rows.length) {
     return {
       summary:
-        'No one has shared their live location with your account yet. Ask them to open Vantage (or the Telegram Mini App → Location) and add your account under Trusted Relationships.',
+        'No one has shared their live location with your account yet. Ask them to open Vantage (or the connected messaging Mini App → Location) and add your account under Trusted Relationships.',
       matches: []
     };
   }

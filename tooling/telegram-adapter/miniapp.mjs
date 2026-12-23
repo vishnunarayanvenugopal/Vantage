@@ -1686,7 +1686,7 @@ import { formatValue } from '/legos/format.js';
   }
 
   function fmt12h(hhmm) {
-    const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || '').trim());
+    const m = /^(\\d{2}):(\\d{2})$/.exec(String(hhmm || '').trim());
     if (!m) return String(hhmm || '');
     const h = parseInt(m[1], 10);
     const sfx = h >= 12 ? 'PM' : 'AM';
@@ -2135,7 +2135,7 @@ import { formatValue } from '/legos/format.js';
       if (first && first.placeText) {
         state.locNotice = '📍 ' + first.person + ': ' + first.placeText + ' (' + first.ageText + ')' + (first.pingSent ? ' · Sent refresh ping!' : '');
       } else {
-        state.locNotice = (res && res.summary ? String(res.summary).split('\n')[0] : 'Sent refresh ping.');
+        state.locNotice = (res && res.summary ? String(res.summary).split('\\n')[0] : 'Sent refresh ping.');
       }
       state.locStatus = await api('/api/location').catch(() => state.locStatus);
     } catch (e) {
@@ -2327,7 +2327,7 @@ import { formatValue } from '/legos/format.js';
     sendBtn.disabled = true;
     sendBtn.textContent = '…';
     try {
-      const isDesignOrSystem = /\b(create|design|build|compose|dashboard|chart|tracker|reminder|reminders|remind|where|location|relationship|undo|yes|no)\b/i.test(txt);
+      const isDesignOrSystem = /\\b(create|design|build|compose|dashboard|chart|tracker|reminder|reminders|remind|where|location|relationship|undo|yes|no)\\b/i.test(txt);
       const prefix = (state.viewMode === 'tracker' && state.activeTracker && !isDesignOrSystem && !txt.toLowerCase().includes(state.activeTracker.name.toLowerCase()))
         ? ('In ' + state.activeTracker.name + ': ' + txt)
         : txt;

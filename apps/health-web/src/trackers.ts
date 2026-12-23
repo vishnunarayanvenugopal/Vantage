@@ -651,7 +651,14 @@ export function parseEntryValues(contract: TrackerContract, values: Record<strin
   for (const field of contract.fields) {
     const raw = values[field.name];
     if (raw === undefined || raw === null || raw === '') {
-      if (field.required) throw new Error(`Missing ${field.label}`);
+      if (field.required) {
+        if (field.type === 'choice' && field.choices?.length) {
+          throw new Error(
+            `Missing ${field.label} (${field.name}: choose one of ${field.choices.join(', ')} and call tracker.propose again)`
+          );
+        }
+        throw new Error(`Missing ${field.label}`);
+      }
       continue;
     }
     let next: unknown = raw;
@@ -1272,16 +1279,18 @@ export function misparsedRowReason(
   keyField: string | undefined,
   values: Record<string, unknown>
 ): string | undefined {
-  if (keyField) {
-    const tokens = String(values[keyField] ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const prelimUnit = detectUnitField(fields, timeField, undefined);
+  const effectiveKeyField = keyField && keyField !== prelimUnit?.name ? keyField : undefined;
+  if (effectiveKeyField) {
+    const tokens = String(values[effectiveKeyField] ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const unitWord = (token: string) => {
       const id = measureId(token);
       const known = id ? measureById(id) : undefined;
       return Boolean(known && known.family !== 'count');
     };
-    if (tokens.length > 0 && tokens.every(unitWord)) return `“${String(values[keyField]).trim()}” is a unit, not a name`;
+    if (tokens.length > 0 && tokens.every(unitWord)) return `“${String(values[effectiveKeyField]).trim()}” is a unit, not a name`;
   }
-  const unitField = detectUnitField(fields, timeField, keyField);
+  const unitField = detectUnitField(fields, timeField, effectiveKeyField);
   if (unitField && unitField.type === 'text') {
     const unit = String(values[unitField.name] ?? '').trim();
     if (unit) {

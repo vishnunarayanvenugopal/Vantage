@@ -1300,7 +1300,7 @@
     }
   }
 
-  const INTEGRATION_PANEL_IDS = ['alexa-settings', 'siri-settings', 'connectors-settings', 'reminders-settings'];
+  const INTEGRATION_PANEL_IDS = ['alexa-settings', 'siri-settings', 'connectors-settings', 'reminders-settings', 'location-settings'];
   const SETTINGS_TAB_STORAGE_KEY = 'vantage_settings_active_tab_v1';
   const SETTINGS_TABS = ['profile', 'voice', 'privacy'];
 
@@ -1374,6 +1374,9 @@
     }
     if (willOpen && targetId === 'reminders-settings') {
       void loadNotificationSettings();
+    }
+    if (willOpen && targetId === 'location-settings') {
+      void loadLocationSettingsUi();
     }
     if (willOpen && targetId === 'connectors-settings') {
       void loadConnectorsPanel();
@@ -2182,6 +2185,20 @@
         void addReminderFromUi();
         return;
       }
+      if (target.closest('#loc-update-gps-btn')) {
+        void updateWebBrowserGpsUi();
+        return;
+      }
+      if (target.closest('#loc-rel-add-btn')) {
+        void addLocationRelationshipUi();
+        return;
+      }
+      const locRevokeBtn = target.closest('[data-loc-revoke-id]');
+      if (locRevokeBtn) {
+        const rid = locRevokeBtn.getAttribute('data-loc-revoke-id');
+        if (rid) void revokeLocationRelationshipUi(rid);
+        return;
+      }
       const remActionBtn = target.closest('[data-rem-action]');
       if (remActionBtn) {
         const act = remActionBtn.getAttribute('data-rem-action');
@@ -2579,6 +2596,139 @@
   setTimeout(() => {
     void loadNotificationSettings();
   }, 3_500);
+
+  function setLocSettingsStatus(msg) {
+    const el = document.getElementById('loc-settings-status');
+    if (el) el.textContent = msg || '';
+  }
+
+  async function loadLocationSettingsUi() {
+    try {
+      const res = await fetch('/api/v1/location/status', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const curEl = document.getElementById('loc-current-text');
+      if (curEl) {
+        curEl.textContent = data.myLocation && data.myLocation.placeText
+          ? `Latest recorded location: ${data.myLocation.placeText}`
+          : 'No GPS reading recorded yet.';
+      }
+      const listEl = document.getElementById('loc-rel-list');
+      const badgeEl = document.getElementById('location-tile-badge');
+      const sharing = Array.isArray(data.sharingWith) ? data.sharingWith : [];
+      if (badgeEl) {
+        const active = sharing.filter((r) => r.canViewLocation).length;
+        badgeEl.textContent = active > 0 ? `${active} shared` : 'Share';
+      }
+      if (!listEl) return;
+      listEl.textContent = '';
+      if (!sharing.length) {
+        const p = document.createElement('p');
+        p.className = 'hint';
+        p.textContent = 'No family location-sharing relationships added yet.';
+        listEl.appendChild(p);
+        return;
+      }
+      for (const r of sharing) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line,#e5e7eb);border-radius:10px;margin-bottom:6px;flex-wrap:wrap;';
+        const title = document.createElement('strong');
+        title.textContent = `${r.relationLabel} (${r.viewerUsername})`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'quiet';
+        btn.textContent = 'Revoke';
+        btn.setAttribute('data-loc-revoke-id', r.id);
+        row.appendChild(title);
+        row.appendChild(btn);
+        listEl.appendChild(row);
+      }
+    } catch {
+      // Ignore offline
+    }
+  }
+
+  async function updateWebBrowserGpsUi() {
+    if (!navigator.geolocation) {
+      setLocSettingsStatus('Geolocation is not supported in this browser.');
+      return;
+    }
+    setLocSettingsStatus('Reading GPS…');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+          const res = await fetch('/api/v1/location/update', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracyMeters: pos.coords.accuracy,
+              source: 'web',
+              timeZone: tz
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Failed to save location.');
+          setLocSettingsStatus(`Updated: ${data.location?.placeText || 'saved'}.`);
+          await loadLocationSettingsUi();
+        } catch (err) {
+          setLocSettingsStatus(err instanceof Error ? err.message : 'Unable to save location.');
+        }
+      },
+      (err) => {
+        setLocSettingsStatus(err && err.message ? err.message : 'Location permission denied.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
+  async function addLocationRelationshipUi() {
+    const cEl = document.getElementById('loc-rel-contact');
+    const lEl = document.getElementById('loc-rel-label');
+    const aEl = document.getElementById('loc-rel-alias');
+    const contactIdentifier = cEl ? cEl.value.trim() : '';
+    const relationLabel = lEl && lEl.value.trim() ? lEl.value.trim() : 'Family';
+    const ownerAlias = aEl ? aEl.value.trim() : '';
+    if (!contactIdentifier) {
+      setLocSettingsStatus('Enter their Vantage email or username.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/v1/location/relationships', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contactIdentifier, relationLabel, ownerAlias, canViewLocation: true })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not add relationship.');
+      if (cEl) cEl.value = '';
+      if (lEl) lEl.value = '';
+      if (aEl) aEl.value = '';
+      setLocSettingsStatus(`Allowed ${relationLabel} (${contactIdentifier}) to ask where you are.`);
+      await loadLocationSettingsUi();
+    } catch (err) {
+      setLocSettingsStatus(err instanceof Error ? err.message : 'Could not add relationship.');
+    }
+  }
+
+  async function revokeLocationRelationshipUi(id) {
+    try {
+      await fetch('/api/v1/location/relationships', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id })
+      });
+      setLocSettingsStatus('Revoked location access.');
+      await loadLocationSettingsUi();
+    } catch {
+      setLocSettingsStatus('Unable to revoke access.');
+    }
+  }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init, { once: true });

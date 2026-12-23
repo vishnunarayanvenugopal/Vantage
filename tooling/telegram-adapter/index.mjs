@@ -412,6 +412,72 @@ async function vantageDeleteReminder(token, id) {
   return res.ok;
 }
 
+async function vantageUpdateLocation(token, payload) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/location/update`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      origin: VANTAGE_LOCAL_URL
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12_000)
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+}
+
+async function vantageLocationStatus(token) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/location/status`, {
+    method: 'GET',
+    headers: {
+      authorization: `Bearer ${token}`,
+      origin: VANTAGE_LOCAL_URL
+    },
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+}
+
+async function showLocationMenu(chatId, linked) {
+  const st = await vantageLocationStatus(linked.token);
+  const myLoc = st?.myLocation;
+  const sharing = Array.isArray(st?.sharingWith) ? st.sharingWith.filter(r => r.canViewLocation) : [];
+  const withMe = Array.isArray(st?.sharedWithMe) ? st.sharedWithMe : [];
+
+  const lines = [
+    `📍 <b>Family &amp; Location Sharing</b>`,
+    myLoc && myLoc.placeText
+      ? `Your latest location: <b>${escapeTgHtml(myLoc.placeText)}</b>`
+      : `Your location: <i>Not recorded yet — open Location UI below once to allow GPS.</i>`,
+    sharing.length
+      ? `Allowed to ask where you are: <b>${escapeTgHtml(sharing.map(r => `${r.relationLabel} (${r.viewerUsername})`).join(', '))}</b>`
+      : `Allowed to ask where you are: <i>none yet</i>`
+  ];
+  if (withMe.length) {
+    lines.push(
+      `Sharing with you: <b>${escapeTgHtml(withMe.map(r => r.ownerDisplayName || r.ownerUsername).join(', '))}</b>`
+    );
+  }
+
+  await tgSendRichMessage(
+    chatId,
+    lines.join('\n'),
+    lines.map(l => l.replace(/<[^>]+>/g, '')).join('\n'),
+    {
+      inline_keyboard: [
+        [
+          {
+            text: '📍 Open Family & Location UI',
+            web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=location` }
+          }
+        ]
+      ]
+    }
+  );
+}
+
 function formatTime12hTg(hhmm) {
   const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || '').trim());
   if (!m) return String(hhmm || '');
@@ -504,7 +570,23 @@ async function deliverPendingOutboxOnce() {
         let plain = '';
         let replyMarkup = undefined;
 
-        if (item.kind === 'checkin') {
+        if (item.kind === 'location_ping') {
+          html = `📍 <b>${escapeTgHtml(item.title)}</b>\n\n${escapeTgHtml(item.body || 'Tap below to refresh and send your plain-text location.')}`;
+          plain = `📍 ${item.title}\n\n${item.body || ''}`;
+          replyMarkup = {
+            inline_keyboard: [
+              [
+                {
+                  text: '📍 Refresh & Send Location Now',
+                  web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=location&autoping=1` }
+                }
+              ]
+            ]
+          };
+        } else if (item.kind === 'notice') {
+          html = `📍 <b>${escapeTgHtml(item.title)}</b>\n\n${escapeTgHtml(item.body || item.title)}`;
+          plain = `📍 ${item.title}\n\n${item.body || item.title}`;
+        } else if (item.kind === 'checkin') {
           html = `✨ <b>${escapeTgHtml(item.title)}</b>${timeBadge}\n\n${escapeTgHtml(item.body || item.title)}`;
           plain = `${item.title}\n\n${item.body || item.title}`;
           replyMarkup = {
@@ -2145,6 +2227,15 @@ async function handleMessage(msg) {
       }
       return;
     }
+    if (cmd === '/location' || cmd === '/family' || cmd === '/where') {
+      await reactSeen(chatId, msg.message_id);
+      if (arg) {
+        enqueueCoalescedTurn(chatId, tgUser.id, `Where is ${arg}?`, { immediate: true });
+      } else {
+        await showLocationMenu(chatId, linked);
+      }
+      return;
+    }
     if (cmd === '/help' || cmd === '/capabilities') {
       await reactSeen(chatId, msg.message_id);
       await sendCapabilitiesGuide(chatId, linked);
@@ -2186,7 +2277,32 @@ async function handleMessage(msg) {
   }
 
   // Acknowledge receipt immediately (WhatsApp-style seen reaction)
-  await reactSeen(chatId, msg.message_id);
+  if (!msg._isEditedLiveLocation) {
+    await reactSeen(chatId, msg.message_id);
+  }
+
+  // Native Telegram Location Pin or Live Location Stream
+  if (msg.location && typeof msg.location.latitude === 'number' && typeof msg.location.longitude === 'number') {
+    const updated = await vantageUpdateLocation(linked.token, {
+      latitude: msg.location.latitude,
+      longitude: msg.location.longitude,
+      ...(typeof msg.location.horizontal_accuracy === 'number'
+        ? { accuracyMeters: msg.location.horizontal_accuracy }
+        : {}),
+      source: msg.location.live_period ? 'telegram_live' : 'telegram_pin',
+      timeZone: linked.timeZone || DEFAULT_TZ
+    });
+    if (!msg._isEditedLiveLocation) {
+      const place = updated?.location?.placeText || `${msg.location.latitude.toFixed(4)}, ${msg.location.longitude.toFixed(4)}`;
+      const extra = updated?.notifiedViewers > 0 ? '\n✅ Sent live text update to your family contact!' : '';
+      await tgSendRichMessage(
+        chatId,
+        `📍 <b>Location updated:</b> ${escapeTgHtml(place)}${msg.location.live_period ? '\n<i>Live Location active — Vantage will keep your text location fresh automatically while active.</i>' : ''}${escapeTgHtml(extra)}`,
+        `📍 Location updated: ${place}${extra}`
+      );
+    }
+    return;
+  }
 
   // Check if user is answering a ForceReply prompt
   const promptState = pendingPrompts.get(chatId);
@@ -2314,6 +2430,7 @@ async function startPollingLoop() {
         { command: 'status', description: 'Visual progress card for today' },
         { command: 'log', description: '1-tap guided logging & progression buttons' },
         { command: 'reminders', description: 'View, test, pause or add scheduled reminders' },
+        { command: 'location', description: 'Family location sharing & live GPS status' },
         { command: 'align', description: 'Evaluate & realign targets or change objective' },
         { command: 'help', description: 'QR/barcode scan, photo, voice & Mini App guide' },
         { command: 'undo', description: 'Undo last saved entry' },
@@ -2335,7 +2452,7 @@ async function startPollingLoop() {
         {
           offset,
           timeout: 15,
-          allowed_updates: ['message', 'callback_query']
+          allowed_updates: ['message', 'edited_message', 'callback_query']
         },
         25_000
       );
@@ -2349,6 +2466,10 @@ async function startPollingLoop() {
           } else if (upd.message) {
             void handleMessage(upd.message).catch(err =>
               console.error('[vantage-telegram] message error:', err)
+            );
+          } else if (upd.edited_message?.location) {
+            void handleMessage({ ...upd.edited_message, _isEditedLiveLocation: true }).catch(err =>
+              console.error('[vantage-telegram] live location error:', err)
             );
           }
         }

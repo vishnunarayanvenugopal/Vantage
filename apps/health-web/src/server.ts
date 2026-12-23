@@ -78,6 +78,14 @@ import {
   updateReminder
 } from './reminder-notifications.js';
 import {
+  deleteLocationRelationship,
+  listLocationRelationships,
+  querySharedLocation,
+  recordUserLocation,
+  saveLocationAutoSharePreference,
+  upsertLocationRelationship
+} from './location-sharing.js';
+import {
   dailyAuditDecideInputSchema,
   dailyAuditSettingsPatchSchema,
   decideDailyAuditItem,
@@ -1663,6 +1671,62 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       );
       return json(200, res);
     }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/status') {
+      const status = await listLocationRelationships(pool, session.workspace, session.username);
+      return json(200, status);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/update') {
+      const parsed = z.strictObject({
+        latitude: z.number().finite().min(-90).max(90),
+        longitude: z.number().finite().min(-180).max(180),
+        accuracyMeters: z.number().finite().min(0).max(100_000).nullable().optional(),
+        source: z.string().trim().min(1).max(32).optional(),
+        timeZone: z.string().trim().min(1).max(64).optional(),
+        syncReminderTimeZone: z.boolean().optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid location payload' });
+      try {
+        const updated = await recordUserLocation(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, ...updated });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to record location' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/preferences') {
+      const parsed = z.strictObject({ autoShareMiniapp: z.boolean() }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid location preference payload' });
+      await saveLocationAutoSharePreference(pool, session.workspace, session.username, parsed.data.autoShareMiniapp);
+      return json(200, { ok: true, autoShareMiniapp: parsed.data.autoShareMiniapp });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/relationships') {
+      const parsed = z.strictObject({
+        contactIdentifier: z.string().trim().min(1).max(160),
+        relationLabel: z.string().trim().min(1).max(60),
+        ownerDisplayName: z.string().trim().max(80).optional(),
+        ownerAlias: z.string().trim().max(60).optional(),
+        canViewLocation: z.boolean().optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid relationship payload' });
+      const res = await upsertLocationRelationship(pool, session.workspace, session.username, parsed.data);
+      if ('problem' in res) return json(400, { error: res.problem });
+      return json(200, { ok: true, relationship: res.relationship });
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/location/relationships') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(160) }).safeParse(
+        await body(req, 4_096).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing relationship id' });
+      const deleted = await deleteLocationRelationship(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Relationship not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/query') {
+      const person = (url.searchParams.get('person') ?? '').trim() || undefined;
+      const res = await querySharedLocation(pool, session.workspace, session.username, person);
+      return json(200, res);
+    }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/reminders') {
       const [preferences, reminders] = await Promise.all([
         readNotificationPreferences(pool, session.workspace, session.username),
@@ -1787,6 +1851,62 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         parsed.data.action,
         parsed.data.minutes ?? 30
       );
+      return json(200, res);
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/status') {
+      const status = await listLocationRelationships(pool, session.workspace, session.username);
+      return json(200, status);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/update') {
+      const parsed = z.strictObject({
+        latitude: z.number().finite().min(-90).max(90),
+        longitude: z.number().finite().min(-180).max(180),
+        accuracyMeters: z.number().finite().min(0).max(100_000).nullable().optional(),
+        source: z.string().trim().min(1).max(32).optional(),
+        timeZone: z.string().trim().min(1).max(64).optional(),
+        syncReminderTimeZone: z.boolean().optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid location payload' });
+      try {
+        const updated = await recordUserLocation(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, ...updated });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to record location' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/preferences') {
+      const parsed = z.strictObject({ autoShareMiniapp: z.boolean() }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid location preference payload' });
+      await saveLocationAutoSharePreference(pool, session.workspace, session.username, parsed.data.autoShareMiniapp);
+      return json(200, { ok: true, autoShareMiniapp: parsed.data.autoShareMiniapp });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/relationships') {
+      const parsed = z.strictObject({
+        contactIdentifier: z.string().trim().min(1).max(160),
+        relationLabel: z.string().trim().min(1).max(60),
+        ownerDisplayName: z.string().trim().max(80).optional(),
+        ownerAlias: z.string().trim().max(60).optional(),
+        canViewLocation: z.boolean().optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid relationship payload' });
+      const res = await upsertLocationRelationship(pool, session.workspace, session.username, parsed.data);
+      if ('problem' in res) return json(400, { error: res.problem });
+      return json(200, { ok: true, relationship: res.relationship });
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/location/relationships') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(160) }).safeParse(
+        await body(req, 4_096).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing relationship id' });
+      const deleted = await deleteLocationRelationship(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Relationship not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/query') {
+      const person = (url.searchParams.get('person') ?? '').trim() || undefined;
+      const res = await querySharedLocation(pool, session.workspace, session.username, person);
       return json(200, res);
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/targets/status') {

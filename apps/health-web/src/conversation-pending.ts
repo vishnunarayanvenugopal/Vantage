@@ -84,6 +84,15 @@ export type PendingReminderChange = {
   operations: ReminderProposalOperation[];
   summary: string;
 };
+export type PendingRelationshipChange = {
+  kind: 'relationship-change';
+  op: 'share' | 'revoke';
+  contact: string;
+  relationLabel: string;
+  ownerDisplayName?: string;
+  ownerAlias?: string;
+  summary: string;
+};
 
 export type Pending =
   | PendingTableSetup
@@ -95,6 +104,7 @@ export type Pending =
   | PendingPageUpdate
   | PendingPageRemove
   | PendingReminderChange
+  | PendingRelationshipChange
   | PendingRetired
   | PendingTracker
   | PendingTrackerBatch
@@ -116,7 +126,7 @@ const dbColumnKinds = new Set<string>([
 ]);
 
 const extendedActiveKinds = new Set<string>([
-  'table-undo', 'tracker-rename', 'tracker-remove', 'tracker-recover', 'page-update', 'page-remove', 'reminder-change'
+  'table-undo', 'tracker-rename', 'tracker-remove', 'tracker-recover', 'page-update', 'page-remove', 'reminder-change', 'relationship-change'
 ]);
 
 function isRetiredStoreKind(kind: string): boolean {

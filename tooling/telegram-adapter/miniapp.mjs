@@ -748,6 +748,11 @@ import { formatValue } from '/legos/format.js';
     remDays: 'daily',
     remLog: '',
     remNotice: '',
+    locLoading: false,
+    locStatus: null,
+    locNotice: '',
+    locSyncing: false,
+    lastAutoGpsAt: 0,
     initialRouted: false
   };
 
@@ -853,6 +858,7 @@ import { formatValue } from '/legos/format.js';
         adaptiveData: d.adaptiveData || null
       };
       render();
+      void syncDeviceLocationNow(false);
     } catch (e) {
       state.viewMode = 'picker';
       render();
@@ -908,6 +914,7 @@ import { formatValue } from '/legos/format.js';
         adaptiveData: d.adaptiveData || null
       };
       render();
+      void syncDeviceLocationNow(false);
     } catch (e) {
       await launchFullStudio(revision);
     }
@@ -990,6 +997,7 @@ import { formatValue } from '/legos/format.js';
       });
       state.scanOverlay = { mode: 'result', item: res.analyzed || null, rawCode: codeText };
       render();
+      void syncDeviceLocationNow(false);
     } catch (e) {
       state.scanOverlay = { mode: 'error', message: e.message || 'Could not decode QR/barcode' };
       render();
@@ -1062,6 +1070,7 @@ import { formatValue } from '/legos/format.js';
     try {
       state.alignStatus = await api('/api/targets/status');
       render();
+      void syncDeviceLocationNow(false);
     } catch (e) {
       /* keep view interactive even if status fetch fails */
     }
@@ -1274,6 +1283,7 @@ import { formatValue } from '/legos/format.js';
       '<div><div class="brand">⚡ Vantage</div><div class="sub">' + esc(h.username) + ' · ' + esc(h.localDate) + ' · Choose a dashboard</div></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
         '<button class="pill" type="button" onclick="__openScanMenu()">📷 Scan QR</button>' +
+        '<button class="pill" type="button" onclick="__openLocationView()">📍 Location</button>' +
         '<button class="pill" type="button" onclick="__openRemindersView()">🔔 Reminders</button>' +
         '<button class="pill" type="button" onclick="__openAlignView()">🎯 Align</button>' +
         '<button class="btn-ghost" type="button" onclick="__launchStudio(0)">🖥 Studio ↗</button>' +
@@ -1910,11 +1920,318 @@ import { formatValue } from '/legos/format.js';
     appEl.innerHTML = html;
   }
 
+  function captureDeviceGps(forcePrompt) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (err, coords) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(coords);
+      };
+
+      const tryWebGeo = () => {
+        if (!navigator.geolocation) {
+          done(new Error('GPS is not available on this device.'));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          pos => {
+            done(null, {
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracyMeters: pos.coords.accuracy
+            });
+          },
+          err => {
+            done(new Error(err && err.message ? err.message : 'Location permission was not granted.'));
+          },
+          { enableHighAccuracy: true, timeout: 11000, maximumAge: forcePrompt ? 0 : 60000 }
+        );
+      };
+
+      const lm = tg && tg.LocationManager;
+      if (lm && typeof lm.init === 'function' && typeof lm.getLocation === 'function') {
+        const timer = setTimeout(() => {
+          tryWebGeo();
+        }, 5000);
+        try {
+          const onReady = () => {
+            clearTimeout(timer);
+            if (!lm.isLocationAvailable) {
+              tryWebGeo();
+              return;
+            }
+            if (lm.isAccessRequested && !lm.isAccessGranted) {
+              if (forcePrompt && typeof lm.openSettings === 'function') {
+                lm.openSettings();
+              }
+              tryWebGeo();
+              return;
+            }
+            lm.getLocation(loc => {
+              if (loc && typeof loc.latitude === 'number' && typeof loc.longitude === 'number') {
+                done(null, {
+                  latitude: loc.latitude,
+                  longitude: loc.longitude,
+                  accuracyMeters: typeof loc.horizontal_accuracy === 'number' ? loc.horizontal_accuracy : null
+                });
+              } else {
+                tryWebGeo();
+              }
+            });
+          };
+          if (lm.isInited) onReady();
+          else lm.init(onReady);
+          return;
+        } catch {
+          clearTimeout(timer);
+        }
+      }
+      tryWebGeo();
+    });
+  }
+
+  async function syncDeviceLocationNow(forcePrompt) {
+    if (state.locSyncing) return;
+    if (!forcePrompt && Date.now() - state.lastAutoGpsAt < 180000) return;
+    try {
+      if (!state.locStatus) {
+        state.locStatus = await api('/api/location').catch(() => null);
+      }
+      if (!forcePrompt && state.locStatus && state.locStatus.myLocation && state.locStatus.myLocation.autoShareMiniapp === false) {
+        return;
+      }
+      state.locSyncing = true;
+      if (forcePrompt) {
+        state.locNotice = 'Reading GPS location…';
+        render();
+      }
+      const coords = await captureDeviceGps(Boolean(forcePrompt));
+      const clientTz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || '';
+      const updated = await api('/api/location/update', {
+        method: 'POST',
+        body: JSON.stringify({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracyMeters: coords.accuracyMeters,
+          source: 'miniapp',
+          ...(clientTz ? { timeZone: clientTz } : {})
+        })
+      });
+      state.lastAutoGpsAt = Date.now();
+      state.locStatus = await api('/api/location').catch(() => state.locStatus);
+      if (forcePrompt || (updated && updated.notifiedViewers > 0)) {
+        const place = (updated && updated.location && updated.location.placeText) || 'Updated';
+        state.locNotice = updated && updated.notifiedViewers > 0
+          ? ('✅ Updated to "' + place + '" and sent live text reply!')
+          : ('📍 Updated: ' + place);
+      }
+    } catch (e) {
+      if (forcePrompt) {
+        state.locNotice = (e && e.message) ? e.message : 'Allow Location permission when prompted.';
+      }
+    } finally {
+      state.locSyncing = false;
+      if (state.viewMode === 'location') render();
+    }
+  }
+
+  window.__syncLocationNow = function() {
+    void syncDeviceLocationNow(true);
+  };
+
+  window.__openLocationView = async function(autoPing) {
+    state.viewMode = 'location';
+    state.locLoading = true;
+    state.locNotice = '';
+    render();
+    try {
+      state.locStatus = await api('/api/location');
+    } catch (e) {
+      state.locNotice = e.message || 'Unable to load location settings';
+    } finally {
+      state.locLoading = false;
+      render();
+    }
+    if (autoPing) {
+      await syncDeviceLocationNow(true);
+    }
+  };
+
+  window.__toggleAutoShareMiniapp = async function(checked) {
+    try {
+      await api('/api/location/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ autoShareMiniapp: Boolean(checked) })
+      });
+      state.locStatus = await api('/api/location');
+      state.locNotice = checked ? 'Auto-GPS refresh on Mini App open enabled.' : 'Auto-GPS refresh paused.';
+    } catch (e) {
+      state.locNotice = e.message || 'Could not update preference';
+    }
+    render();
+  };
+
+  window.__addLocationRelationship = async function() {
+    const cEl = document.getElementById('ma-loc-contact');
+    const rEl = document.getElementById('ma-loc-relation');
+    const aEl = document.getElementById('ma-loc-alias');
+    const contactIdentifier = cEl ? cEl.value.trim() : '';
+    const relationLabel = rEl && rEl.value.trim() ? rEl.value.trim() : 'Family';
+    const ownerAlias = aEl ? aEl.value.trim() : '';
+    if (!contactIdentifier) {
+      state.locNotice = 'Enter their Vantage email or username.';
+      render();
+      return;
+    }
+    try {
+      await api('/api/location/relationships', {
+        method: 'POST',
+        body: JSON.stringify({ contactIdentifier, relationLabel, ownerAlias, canViewLocation: true })
+      });
+      state.locStatus = await api('/api/location');
+      state.locNotice = '✅ Saved! ' + relationLabel + ' (' + contactIdentifier + ') can now ask Vantage where you are.';
+    } catch (e) {
+      state.locNotice = e.message || 'Could not add relationship';
+    }
+    render();
+  };
+
+  window.__toggleRelationshipAccess = async function(contactIdentifier, relationLabel, nextAllowed) {
+    try {
+      await api('/api/location/relationships', {
+        method: 'POST',
+        body: JSON.stringify({ contactIdentifier, relationLabel, canViewLocation: Boolean(nextAllowed) })
+      });
+      state.locStatus = await api('/api/location');
+      state.locNotice = nextAllowed ? 'Location sharing resumed.' : 'Location sharing paused.';
+    } catch (e) {
+      state.locNotice = e.message || 'Could not update relationship';
+    }
+    render();
+  };
+
+  window.__revokeRelationship = async function(id) {
+    try {
+      await api('/api/location/relationships', {
+        method: 'DELETE',
+        body: JSON.stringify({ id })
+      });
+      state.locStatus = await api('/api/location');
+      state.locNotice = 'Revoked location access.';
+    } catch (e) {
+      state.locNotice = e.message || 'Could not revoke relationship';
+    }
+    render();
+  };
+
+  window.__checkSharedPersonNow = async function(personName) {
+    state.locNotice = 'Checking ' + personName + '…';
+    render();
+    try {
+      const res = await api('/api/location/query?person=' + encodeURIComponent(personName));
+      const first = res && Array.isArray(res.matches) && res.matches[0];
+      if (first && first.placeText) {
+        state.locNotice = '📍 ' + first.person + ': ' + first.placeText + ' (' + first.ageText + ')' + (first.pingSent ? ' · Sent refresh ping!' : '');
+      } else {
+        state.locNotice = (res && res.summary ? String(res.summary).split('\n')[0] : 'Sent refresh ping.');
+      }
+      state.locStatus = await api('/api/location').catch(() => state.locStatus);
+    } catch (e) {
+      state.locNotice = e.message || 'Lookup failed';
+    }
+    render();
+  };
+
+  function renderLocationView() {
+    const st = state.locStatus || {};
+    const myLoc = st.myLocation || null;
+    const autoOn = !myLoc || myLoc.autoShareMiniapp !== false;
+    const sharingWith = Array.isArray(st.sharingWith) ? st.sharingWith : [];
+    const sharedWithMe = Array.isArray(st.sharedWithMe) ? st.sharedWithMe : [];
+    const inpStyle = 'background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 10px;font-size:13px;';
+
+    let html = '<div class="top">' +
+      '<div><div class="brand">📍 Family & Location</div><div class="sub">Auto-sync GPS & let trusted family ask where you are</div></div>' +
+      '<button class="btn-ghost" type="button" onclick="__backToPicker()">← Back</button>' +
+    '</div>';
+
+    if (state.locNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.55);padding:9px 12px;font-size:12.5px;color:#bae6fd">' + esc(state.locNotice) + '</div>';
+    }
+
+    html += '<div class="card" style="margin-bottom:12px">' +
+      '<div class="row-between"><span class="card-title" style="font-size:14px">My Current Location</span>' +
+      '<button class="btn" type="button" ' + (state.locSyncing ? 'disabled' : '') + ' onclick="__syncLocationNow()">' +
+        (state.locSyncing ? 'Updating…' : '📍 Update GPS Now') +
+      '</button></div>' +
+      '<div style="font-size:13px;margin-top:8px;color:#e2e8f0">' +
+        (myLoc && myLoc.placeText
+          ? ('<b>' + esc(myLoc.placeText) + '</b><div class="muted" style="font-size:11.5px;margin-top:3px">Updated: ' + esc(myLoc.locationUpdatedAt ? new Date(myLoc.locationUpdatedAt).toLocaleString() : 'recently') + '</div>')
+          : '<span class="muted">Not captured yet — tap <b>Update GPS Now</b> once to allow Location permission.</span>') +
+      '</div>' +
+      '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin-top:10px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.08);cursor:pointer">' +
+        '<input type="checkbox" ' + (autoOn ? 'checked' : '') + ' onchange="__toggleAutoShareMiniapp(this.checked)">' +
+        '<span>Auto-update my location whenever I open this Mini App</span>' +
+      '</label>' +
+    '</div>';
+
+    html += '<div class="card" style="margin-bottom:12px">' +
+      '<div class="card-title" style="font-size:13.5px;margin-bottom:4px">👨‍👩‍👦 Allow Family / Trusted Contact to Ask Where I Am</div>' +
+      '<div class="muted" style="font-size:12px;margin-bottom:8px">Once added, they can message Vantage e.g. "where is …?" and get your location in plain text.</div>' +
+      '<input id="ma-loc-contact" type="text" placeholder="Their Vantage email or username" style="width:100%;margin-bottom:8px;' + inpStyle + '">' +
+      '<div style="display:flex;gap:8px;margin-bottom:10px">' +
+        '<input id="ma-loc-relation" type="text" placeholder="Relation (e.g. Mother)" style="flex:1;' + inpStyle + '">' +
+        '<input id="ma-loc-alias" type="text" placeholder="They call me (e.g. Son / Name)" style="flex:1;' + inpStyle + '">' +
+      '</div>' +
+      '<button class="btn" type="button" style="width:100%" onclick="__addLocationRelationship()">✅ Allow Location Access</button>' +
+    '</div>';
+
+    html += '<div class="sec-title">🔒 People Who Can Ask Where I Am (' + sharingWith.length + ')</div>';
+    if (!sharingWith.length) {
+      html += '<div class="card" style="margin-bottom:12px"><span class="muted">Nobody has access yet. Add a family member above or tell Vantage in chat.</span></div>';
+    } else {
+      html += '<div class="grid" style="margin-bottom:12px">';
+      for (const r of sharingWith) {
+        const cid = JSON.stringify(r.viewerUsername).replace(/"/g, '&quot;');
+        const rlbl = JSON.stringify(r.relationLabel).replace(/"/g, '&quot;');
+        const rid = JSON.stringify(r.id).replace(/"/g, '&quot;');
+        html += '<div class="card">' +
+          '<div class="row-between"><span class="card-title" style="font-size:13.5px">' + esc(r.relationLabel) + ' · ' + esc(r.viewerUsername) + '</span>' +
+          '<span class="badge ' + (r.canViewLocation ? '' : 'badge-blue') + '">' + (r.canViewLocation ? 'Allowed' : 'Paused') + '</span></div>' +
+          (r.ownerAlias ? ('<div class="muted" style="font-size:11.5px;margin-top:3px">Knows you as: ' + esc(r.ownerDisplayName) + ' / ' + esc(r.ownerAlias) + '</div>') : '') +
+          '<div style="display:flex;gap:6px;margin-top:8px">' +
+            '<button class="btn-ghost" type="button" onclick="__toggleRelationshipAccess(' + cid + ',' + rlbl + ',' + (!r.canViewLocation) + ')">' + (r.canViewLocation ? '⏸ Pause' : '▶ Resume') + '</button>' +
+            '<button class="btn-ghost" type="button" style="color:#fca5a5;border-color:rgba(248,113,113,0.35)" onclick="__revokeRelationship(' + rid + ')">🗑 Revoke</button>' +
+          '</div>' +
+        '</div>';
+      }
+      html += '</div>';
+    }
+
+    if (sharedWithMe.length) {
+      html += '<div class="sec-title">📍 Family Sharing Location With You (' + sharedWithMe.length + ')</div><div class="grid">';
+      for (const r of sharedWithMe) {
+        const pname = JSON.stringify(r.ownerDisplayName || r.ownerUsername).replace(/"/g, '&quot;');
+        html += '<div class="card">' +
+          '<div class="row-between"><span class="card-title" style="font-size:13.5px">' + esc(r.ownerDisplayName || r.ownerUsername) + '</span>' +
+          '<button class="btn-ghost" type="button" onclick="__checkSharedPersonNow(' + pname + ')">📍 Check Now</button></div>' +
+          '<div style="font-size:12.5px;margin-top:6px">' + (r.latestPlaceText ? esc(r.latestPlaceText) : '<span class="muted">Waiting for first GPS update</span>') + '</div>' +
+        '</div>';
+      }
+      html += '</div>';
+    }
+
+    appEl.innerHTML = html;
+  }
+
   function render() {
     if (!state.home) return;
-    formEl.hidden = state.viewMode === 'align' || state.viewMode === 'reminders';
+    formEl.hidden = state.viewMode === 'align' || state.viewMode === 'reminders' || state.viewMode === 'location';
     if (state.viewMode === 'align') renderAlignView();
     else if (state.viewMode === 'reminders') renderRemindersView();
+    else if (state.viewMode === 'location') renderLocationView();
     else if (state.viewMode === 'tracker') renderTrackerView();
     else if (state.viewMode === 'dashboard' || state.viewMode === 'dashboard_loading') renderDashboardView();
     else renderPicker();
@@ -1963,6 +2280,10 @@ import { formatValue } from '/legos/format.js';
           await window.__openRemindersView();
           return;
         }
+        if (vMode === 'location') {
+          await window.__openLocationView(qs.get('autoping') === '1');
+          return;
+        }
         if (vMode === 'scan') {
           state.scanOverlay = { mode: 'chooser' };
         }
@@ -1993,6 +2314,7 @@ import { formatValue } from '/legos/format.js';
         return;
       }
       render();
+      void syncDeviceLocationNow(false);
     } catch (e) {
       appEl.innerHTML = '<div class="center"><b>Account not linked yet</b><p class="muted">' + esc(e.message) + '</p></div>';
     }
@@ -2005,7 +2327,7 @@ import { formatValue } from '/legos/format.js';
     sendBtn.disabled = true;
     sendBtn.textContent = '…';
     try {
-      const isDesignOrSystem = /\b(create|design|build|compose|dashboard|chart|tracker|reminder|reminders|remind|undo|yes|no)\b/i.test(txt);
+      const isDesignOrSystem = /\b(create|design|build|compose|dashboard|chart|tracker|reminder|reminders|remind|where|location|relationship|undo|yes|no)\b/i.test(txt);
       const prefix = (state.viewMode === 'tracker' && state.activeTracker && !isDesignOrSystem && !txt.toLowerCase().includes(state.activeTracker.name.toLowerCase()))
         ? ('In ' + state.activeTracker.name + ': ' + txt)
         : txt;
@@ -2227,6 +2549,99 @@ export function startTelegramMiniAppServer({
         body: JSON.stringify({ id: body.id }),
         signal: AbortSignal.timeout(12_000)
       });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/location') {
+      const r = await fetch(`${vantageLocalUrl}/api/v1/location/status`, {
+        headers: { authorization: `Bearer ${linked.token}`, origin: vantageLocalUrl },
+        signal: AbortSignal.timeout(12_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/location/update') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/location/update`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({
+          latitude: Number(body.latitude),
+          longitude: Number(body.longitude),
+          ...(body.accuracyMeters != null ? { accuracyMeters: Number(body.accuracyMeters) } : {}),
+          source: String(body.source || 'miniapp'),
+          timeZone: String(body.timeZone || tz)
+        }),
+        signal: AbortSignal.timeout(15_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/location/preferences') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/location/preferences`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ autoShareMiniapp: Boolean(body.autoShareMiniapp) }),
+        signal: AbortSignal.timeout(10_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (url.pathname === '/api/location/relationships') {
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = await fetch(`${vantageLocalUrl}/api/v1/location/relationships`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: vantageLocalUrl
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(12_000)
+        });
+        const data = await r.json().catch(() => ({}));
+        return sendJson(r.status, data);
+      }
+      if (req.method === 'DELETE') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = await fetch(`${vantageLocalUrl}/api/v1/location/relationships`, {
+          method: 'DELETE',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: vantageLocalUrl
+          },
+          body: JSON.stringify({ id: body.id }),
+          signal: AbortSignal.timeout(12_000)
+        });
+        const data = await r.json().catch(() => ({}));
+        return sendJson(r.status, data);
+      }
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/location/query') {
+      const person = (url.searchParams.get('person') || '').trim();
+      const r = await fetch(
+        `${vantageLocalUrl}/api/v1/location/query${person ? `?person=${encodeURIComponent(person)}` : ''}`,
+        {
+          headers: { authorization: `Bearer ${linked.token}`, origin: vantageLocalUrl },
+          signal: AbortSignal.timeout(15_000)
+        }
+      );
       const data = await r.json().catch(() => ({}));
       return sendJson(r.status, data);
     }

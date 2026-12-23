@@ -65,6 +65,14 @@ import {
   type NotificationPreferencesPatch,
   type ReminderProposalOperation
 } from './reminder-notifications.js';
+import {
+  cleanDisplayNameFromUsername,
+  deleteLocationRelationship,
+  listLocationRelationships,
+  querySharedLocation,
+  resolveRegisteredAccount,
+  upsertLocationRelationship
+} from './location-sharing.js';
 
 type AdaptiveContracts = typeof contracts & typeof financeContracts;
 type Router = ReturnType<typeof createRouter<AdaptiveContracts>>;
@@ -305,6 +313,9 @@ function onePendingView(pending: Pending): ConversationPendingView | null {
     return { kind: pending.kind, summary: `This will delete saved dashboard “${pending.board}”.` };
   }
   if (pending.kind === 'reminder-change') {
+    return { kind: pending.kind, summary: pending.summary };
+  }
+  if (pending.kind === 'relationship-change') {
     return { kind: pending.kind, summary: pending.summary };
   }
   return null;
@@ -579,7 +590,11 @@ const toolInputSchema = z.object({
   logPrompt: z.string().trim().max(240).optional(),
   enabled: z.boolean().optional(),
   op: z.string().trim().min(1).max(16).optional(),
-  matchTitle: z.string().trim().min(1).max(200).optional()
+  matchTitle: z.string().trim().min(1).max(200).optional(),
+  person: z.string().trim().min(1).max(120).optional(),
+  contact: z.string().trim().min(1).max(160).optional(),
+  relation: z.string().trim().min(1).max(80).optional(),
+  alias: z.string().trim().min(1).max(80).optional()
 }).strip();
 type ToolInput = z.infer<typeof toolInputSchema>;
 type ToolOutcome = { summary: string; data?: unknown; ui?: ConversationUi; a2ui?: A2uiSurface[]; clarify?: ConversationClarify; download?: { days: number }; clearVisual?: boolean; saved?: boolean; table?: string; preview?: string };
@@ -2071,6 +2086,74 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     if (waiting) return { summary: waiting };
     return {
       summary: `Ready to save:\n${previewLines.map(l => `- ${l}`).join('\n')}\nShow every line clearly and ask yes or no once. Do not claim it is saved yet.`
+    };
+  }
+  if (name === 'location.read') {
+    const targetPerson = (args.person ?? args.name ?? '').trim();
+    if (!targetPerson) {
+      const rels = await listLocationRelationships(input.pool, input.workspace, input.owner);
+      if (rels.sharedWithMe.length > 0) {
+        const res = await querySharedLocation(input.pool, input.workspace, input.owner, undefined);
+        return { summary: res.summary, data: res };
+      }
+      const outNames = rels.sharingWith
+        .filter(r => r.canViewLocation)
+        .map(r => `${r.relationLabel} (${r.viewerUsername})`)
+        .join(', ');
+      return {
+        summary: outNames
+          ? `No one is sharing their location with you yet. You are sharing your location with: ${outNames}.`
+          : 'No location-sharing relationships are configured yet.',
+        data: rels
+      };
+    }
+    const res = await querySharedLocation(input.pool, input.workspace, input.owner, targetPerson);
+    return { summary: res.summary, data: res };
+  }
+  if (name === 'relationship.propose') {
+    const opRaw = (args.op ?? 'share').trim().toLowerCase();
+    const contact = (args.contact ?? args.person ?? args.name ?? '').trim();
+    const relationLabel = (args.relation ?? args.label ?? 'Trusted contact').trim();
+    if (!contact) {
+      return { summary: 'Ask for the trusted contact’s Vantage email or username first.' };
+    }
+    if (opRaw === 'revoke' || opRaw === 'remove' || opRaw === 'delete') {
+      const summary = `This will revoke location-sharing access for “${contact}”.`;
+      const waiting = await stageChange(input, {
+        kind: 'relationship-change',
+        op: 'revoke',
+        contact,
+        relationLabel,
+        summary
+      });
+      if (waiting) return { summary: waiting };
+      return { summary: `${summary} Ask yes or no once. Do not claim it is revoked yet.` };
+    }
+
+    const resolved = await resolveRegisteredAccount(input.pool, contact);
+    if (!resolved) {
+      return {
+        summary: `No Vantage account matched “${contact}”. Ask the person for the exact email or username their contact uses to sign in to Vantage.`
+      };
+    }
+    if (resolved.workspace === input.workspace && resolved.username.toLowerCase() === input.owner.toLowerCase()) {
+      return { summary: 'That is your own account — provide your family member or trusted contact’s email/username.' };
+    }
+    const ownerDisplayName = cleanDisplayNameFromUsername(input.owner);
+    const ownerAlias = (args.alias ?? '').trim();
+    const summary = `This will allow ${relationLabel} (${resolved.username}) to ask where you are and receive your location in plain text.`;
+    const waiting = await stageChange(input, {
+      kind: 'relationship-change',
+      op: 'share',
+      contact: resolved.username,
+      relationLabel,
+      ownerDisplayName,
+      ...(ownerAlias ? { ownerAlias } : {}),
+      summary
+    });
+    if (waiting) return { summary: waiting };
+    return {
+      summary: `Ready to save relationship: allow ${relationLabel} (${resolved.username}) to ask where you are and receive your location in plain text. Ask yes or no once. Do not claim it is saved yet.`
     };
   }
   if (name === 'page.list') {
@@ -3911,6 +3994,31 @@ async function confirmOne(input: ConversationTurnInput, pending: Pending, tableK
     });
     await clearPending(input.pool, input.workspace, tableKey);
     return { reply: applied.lines.join(' ') || 'Saved your reminder & notification settings.' };
+  }
+  if (pending.kind === 'relationship-change') {
+    if (pending.op === 'revoke') {
+      const removed = await deleteLocationRelationship(input.pool, input.workspace, input.owner, pending.contact);
+      await clearPending(input.pool, input.workspace, tableKey);
+      return {
+        reply: removed
+          ? `Revoked location sharing for “${pending.contact}”.`
+          : `No active location-sharing relationship matched “${pending.contact}”.`
+      };
+    }
+    const saved = await upsertLocationRelationship(input.pool, input.workspace, input.owner, {
+      contactIdentifier: pending.contact,
+      relationLabel: pending.relationLabel,
+      ownerDisplayName: pending.ownerDisplayName,
+      ownerAlias: pending.ownerAlias,
+      canViewLocation: true
+    });
+    await clearPending(input.pool, input.workspace, tableKey);
+    if ('problem' in saved) {
+      return { reply: saved.problem, failed: true };
+    }
+    return {
+      reply: `Saved relationship: ${saved.relationship.relationLabel} (${saved.relationship.viewerUsername}) can now ask Vantage where you are and get your location in plain text.`
+    };
   }
   if (pending.kind === 'entry-remove') {
     if (pending.table !== 'tracker' || !pending.id) {

@@ -41,7 +41,7 @@ export type ReminderSchedule = {
 export type OutboxNotification = {
   id: string;
   channel: NotificationChannel;
-  kind: 'reminder' | 'checkin' | 'notice';
+  kind: 'reminder' | 'checkin' | 'notice' | 'location_ping';
   reminderId: string | null;
   title: string;
   body: string;
@@ -136,7 +136,7 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
         workspace text NOT NULL,
         owner text NOT NULL,
         channel text NOT NULL CHECK (channel IN ('messaging', 'voice', 'web')),
-        kind text NOT NULL CHECK (kind IN ('reminder', 'checkin', 'notice')),
+        kind text NOT NULL CHECK (kind IN ('reminder', 'checkin', 'notice', 'location_ping')),
         reminder_id uuid REFERENCES reminder_schedules(id) ON DELETE SET NULL,
         title text NOT NULL,
         body text NOT NULL DEFAULT '',
@@ -367,7 +367,8 @@ function mapReminderRow(row: Record<string, unknown>): ReminderSchedule {
 
 function mapOutboxRow(row: Record<string, unknown>): OutboxNotification {
   const ch = normalizeChannelInput(row.channel) ?? 'messaging';
-  const kind = row.kind === 'checkin' || row.kind === 'notice' ? row.kind : 'reminder';
+  const kind =
+    row.kind === 'checkin' || row.kind === 'notice' || row.kind === 'location_ping' ? row.kind : 'reminder';
   const status =
     row.status === 'delivered' || row.status === 'acted' || row.status === 'dismissed' ? row.status : 'pending';
   return {
@@ -676,7 +677,7 @@ export async function dispatchNotificationToChannels(
   workspace: string,
   owner: string,
   payload: {
-    kind: 'reminder' | 'checkin' | 'notice';
+    kind: 'reminder' | 'checkin' | 'notice' | 'location_ping';
     reminderId?: string | null | undefined;
     title: string;
     body?: string | undefined;

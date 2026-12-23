@@ -445,6 +445,13 @@
             <span class="qf-tile-label">Reminders</span>
             <span class="qf-tile-badge" id="reminders-tile-badge">Alerts</span>
           </button>
+          <button type="button" class="qf-integration-tile" data-integration-target="location-settings" aria-expanded="false">
+            <span class="qf-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"/></svg>
+            </span>
+            <span class="qf-tile-label">Family &amp; GPS</span>
+            <span class="qf-tile-badge" id="location-tile-badge">Share</span>
+          </button>
         </div>
 
         <section id="alexa-settings" class="qf-integration-panel" aria-labelledby="alexa-title" hidden>
@@ -554,6 +561,24 @@
           </div>
           <div id="reminders-list" class="qf-conn-list" style="margin-top:8px;"></div>
           <p id="reminders-status" class="hint" role="status"></p>
+        </section>
+
+        <section id="location-settings" class="qf-integration-panel" aria-labelledby="location-settings-title" hidden>
+          <h2 id="location-settings-title">Family relationships &amp; plain-text location sharing</h2>
+          <p class="hint">Allow a trusted family member to ask Vantage where you are and receive your location in readable text. Location updates automatically whenever you open the Telegram Mini App (or click Update GPS below).</p>
+          <div class="setup-copy-actions">
+            <button id="loc-update-gps-btn" type="button">Update my GPS now</button>
+          </div>
+          <p id="loc-current-text" class="hint"></p>
+          <hr style="border:none;border-top:1px solid var(--line,#e5e7eb);margin:10px 0;">
+          <div class="setup-copy-actions">
+            <input id="loc-rel-contact" type="text" placeholder="Family member email or username…" maxlength="160" aria-label="Contact email or username" style="flex:2;min-width:170px;">
+            <input id="loc-rel-label" type="text" placeholder="Relation (e.g. Mother)" maxlength="60" aria-label="Relationship label" style="flex:1;min-width:120px;">
+            <input id="loc-rel-alias" type="text" placeholder="They call me (optional)" maxlength="60" aria-label="Optional alias" style="flex:1;min-width:120px;">
+            <button id="loc-rel-add-btn" type="button">Allow access</button>
+          </div>
+          <div id="loc-rel-list" class="qf-conn-list" style="margin-top:8px;"></div>
+          <p id="loc-settings-status" class="hint" role="status"></p>
         </section>
       </section>
 

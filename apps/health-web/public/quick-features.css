@@ -2247,3 +2247,163 @@ body[data-chat-preset="dark"] .qf-doc-preview-table th {
 .qf-doc-status-error {
   color: var(--chat-danger, #c43838);
 }
+
+/* Health Ecosystems & Custom IoT Connectors Panel */
+.qf-conn-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+.qf-conn-tab {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.qf-conn-tab.is-active {
+  background: var(--accent, #4f46e5);
+  border-color: var(--accent, #4f46e5);
+  color: #fff;
+}
+.qf-conn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 8px 0 10px;
+  padding-right: 2px;
+}
+.qf-conn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+}
+.qf-conn-row.is-mapped {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.06);
+}
+.qf-conn-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 140px;
+}
+.qf-conn-metric strong {
+  font-size: 0.82rem;
+}
+.qf-conn-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.qf-conn-select {
+  font-size: 0.8rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  max-width: 185px;
+}
+.qf-conn-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow-x: auto;
+  white-space: pre;
+  margin: 6px 0 8px;
+}
+
+.qf-target-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qf-target-drift {
+  margin: 8px 0 10px;
+  padding: 8px 12px 8px 26px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--chat-accent, #4f46e5) 35%, var(--chat-border, #e2e8f0));
+  background: color-mix(in srgb, var(--chat-accent, #4f46e5) 7%, var(--chat-card, #ffffff));
+  font-size: 0.8rem;
+  color: var(--chat-ink, #0f172a);
+}
+.qf-target-drift li {
+  margin: 2px 0;
+}
+.qf-target-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+.qf-target-preset-btn {
+  font-size: 0.78rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+}
+.qf-target-proposal {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--chat-accent, #4f46e5) 38%, var(--chat-border, #e2e8f0));
+  background: color-mix(in srgb, var(--chat-accent, #4f46e5) 4%, var(--chat-card, #ffffff));
+}
+.qf-target-proposal-title {
+  margin: 0 0 4px;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+.qf-target-proposal-diag {
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--chat-ink, #0f172a);
+}
+.qf-target-change-list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.qf-target-change-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--chat-border, #e2e8f0);
+  background: var(--chat-card, #ffffff);
+  cursor: pointer;
+}
+.qf-target-change-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.81rem;
+}
+.qf-target-diff-arrow {
+  font-weight: 650;
+  color: var(--chat-good, #16a34a);
+}
+.qf-target-reason {
+  font-size: 0.76rem;
+  color: var(--chat-muted, #64748b);
+}
+.qf-target-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

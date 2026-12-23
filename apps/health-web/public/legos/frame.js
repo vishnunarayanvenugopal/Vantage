@@ -15,7 +15,11 @@ export function chartBox(component) {
   const span = Math.min(12, Math.max(3, Number(component?.placement?.span) || 12));
   const room = phone ? screen - 84 : Math.min(screen - 340, 1180) * span / 12 - 40;
   const width = Math.round(Math.min(860, Math.max(300, room)));
-  const height = Math.round(Math.min(230, Math.max(150, width * 0.3)));
+  const heightChoice = component?.options?.height;
+  const ratio = heightChoice === 'tall' ? 0.34 : heightChoice === 'short' ? 0.22 : 0.28;
+  const minH = heightChoice === 'tall' ? 210 : heightChoice === 'short' ? 135 : 175;
+  const maxH = heightChoice === 'tall' ? 275 : heightChoice === 'short' ? 165 : 225;
+  const height = Math.round(Math.min(maxH, Math.max(minH, width * ratio)));
   return { width, height };
 }
 

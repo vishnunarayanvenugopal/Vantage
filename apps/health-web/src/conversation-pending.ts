@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import type { NotificationPreferencesPatch, ReminderProposalOperation } from './reminder-notifications.js';
 import type { FieldChangePreview, FieldChangeRequest } from './table-field-change.js';
 import type { TableChangeRequest, ChangePreview } from './table-change.js';
 import type { TableRow } from './table-query.js';
@@ -77,6 +78,12 @@ export type PendingTrackerRemove = { kind: 'tracker-remove'; name: string; rows?
 export type PendingTrackerRecover = { kind: 'tracker-recover'; name: string };
 export type PendingPageUpdate = { kind: 'page-update'; board: string; nextName?: string; expectedRevision: number; pageSpec: unknown; summary: string };
 export type PendingPageRemove = { kind: 'page-remove'; board: string };
+export type PendingReminderChange = {
+  kind: 'reminder-change';
+  preferencesPatch?: NotificationPreferencesPatch;
+  operations: ReminderProposalOperation[];
+  summary: string;
+};
 
 export type Pending =
   | PendingTableSetup
@@ -87,6 +94,7 @@ export type Pending =
   | PendingTrackerRecover
   | PendingPageUpdate
   | PendingPageRemove
+  | PendingReminderChange
   | PendingRetired
   | PendingTracker
   | PendingTrackerBatch
@@ -108,7 +116,7 @@ const dbColumnKinds = new Set<string>([
 ]);
 
 const extendedActiveKinds = new Set<string>([
-  'table-undo', 'tracker-rename', 'tracker-remove', 'tracker-recover', 'page-update', 'page-remove'
+  'table-undo', 'tracker-rename', 'tracker-remove', 'tracker-recover', 'page-update', 'page-remove', 'reminder-change'
 ]);
 
 function isRetiredStoreKind(kind: string): boolean {

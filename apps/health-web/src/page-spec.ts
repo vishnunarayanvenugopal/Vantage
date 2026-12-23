@@ -215,9 +215,10 @@ function declaredByRequest(request: string | undefined, stored: Record<string, s
   let raw: unknown;
   try { raw = JSON.parse(request); } catch { return {}; }
   if (!raw || typeof raw !== 'object') return {};
-  const read = raw as { groupBy?: unknown; measures?: unknown };
+  const read = raw as { groupBy?: unknown; measures?: unknown; series?: unknown };
   const groups = Array.isArray(read.groupBy) ? read.groupBy : [];
   const measures = Array.isArray(read.measures) ? read.measures : [];
+  const series = Array.isArray(read.series) ? read.series : [];
   const declared: Record<string, string> = {};
   for (const group of groups) {
     if (!group || typeof group !== 'object') continue;
@@ -226,10 +227,17 @@ function declaredByRequest(request: string | undefined, stored: Record<string, s
     declared[field] = typeof period === 'string' ? 'date' : stored?.[field] ?? 'string';
   }
   for (const measure of measures) {
-    if (!measure || typeof measure !== 'object') continue;
-    const { name, field } = measure as { name?: unknown; field?: unknown };
-    if (typeof name !== 'string') continue;
-    declared[typeof field === 'string' ? `${name}_${field}` : name] = 'number';
+    if (!measure || typeof measure === 'object') {
+      const { name, field } = (measure ?? {}) as { name?: unknown; field?: unknown };
+      if (typeof name !== 'string') continue;
+      declared[typeof field === 'string' ? `${name}_${field}` : name] = 'number';
+    }
+  }
+  for (const item of series) {
+    if (!item || typeof item !== 'object') continue;
+    const { key, name } = item as { key?: unknown; name?: unknown };
+    const fieldKey = typeof key === 'string' && key.trim() ? key.trim() : (typeof name === 'string' ? name.trim() : '');
+    if (fieldKey) declared[fieldKey] = 'number';
   }
   if (groups.length && !measures.length) declared.count = 'count';
   return declared;
@@ -413,7 +421,7 @@ function slotSchema(slot: string, types: string[]) {
   return z.string().trim().min(1).max(200);
 }
 
-const measuredDraws = new Set(['number', 'line', 'area', 'bars', 'ring', 'goal', 'calendar', 'dots', 'scatter', 'places', 'recipe']);
+const measuredDraws = new Set(['number', 'line', 'area', 'bars', 'columns', 'donut', 'ring', 'goal', 'calendar', 'dots', 'scatter', 'places', 'recipe']);
 
 function normalizeComponent(input: unknown): PageComponent {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Component must be an object');
@@ -450,7 +458,7 @@ function normalizeComponent(input: unknown): PageComponent {
   }
   for (const [slot, types] of Object.entries(slots)) {
     if (slot === 'query') continue;
-    if ((raw[slot] === undefined || raw[slot] === null) && slot === 'target') continue;
+    if ((raw[slot] === undefined || raw[slot] === null) && (slot === 'target' || (slot === 'yField' && Array.isArray(raw.yFields) && raw.yFields.length >= 2))) continue;
     const parsed = slotSchema(slot, types).safeParse(raw[slot]);
     if (!parsed.success) throw new Error(`${block.id} ${slot} must be ${types.join(' or ')}`);
     (result as Record<string, unknown>)[slot] = parsed.data;
@@ -569,7 +577,7 @@ export function validatePageSpec(input: unknown, options?: PageCheckOptions): Pa
       ? options?.trackerFields?.[String(query.params.name ?? '').toLowerCase()]
       : undefined;
     const fields = catalog[query.source as keyof typeof catalog].fields as Record<string, string>;
-    const declared = query.source === 'tables.query@1' ? declaredByRequest(query.params.request, trackerKnown) : {};
+    const declared = query.source === 'tables.query@1' || query.source === 'tables.series@1' ? declaredByRequest(query.params.request, trackerKnown) : {};
     const shaped: Record<string, string> = {};
     let pivoted = false;
     for (const step of query.params.shape ?? []) {
@@ -582,6 +590,7 @@ export function validatePageSpec(input: unknown, options?: PageCheckOptions): Pa
       if (step === 'range-by-period') Object.assign(shaped, { week: 'date', month: 'month', low: 'number', high: 'number', first: 'number', last: 'number', average: 'number' });
       if (step === 'bins') Object.assign(shaped, { name: 'string', value: 'count' });
       if (step === 'streak') Object.assign(shaped, { name: 'string', value: 'count' });
+      if (step === 'unpivot') Object.assign(shaped, { name: 'string', value: 'number' });
       if (step === 'pivot') pivoted = true;
     }
     const requireField = (field: string) => {
@@ -602,6 +611,7 @@ export function validatePageSpec(input: unknown, options?: PageCheckOptions): Pa
         }
         return query.source === 'tables.query@1' ? 'any' : 'number';
       }
+      if (query.source === 'tables.series@1' && declared[field]) return declared[field];
       if (!Object.hasOwn(fields, field)) throw new Error(`Field ${field} is not produced by ${query.source}`);
       return fields[field]!;
     };

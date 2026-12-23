@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Add or list whitelisted Google/Auth0 emails on vantage-prod.
+# Add or list whitelisted Google/Auth0 emails on a target Vantage VM.
 # Usage:
-#   bash deploy/gcp/whitelist-user.sh add friend@gmail.com
-#   bash deploy/gcp/whitelist-user.sh remove friend@gmail.com
-#   bash deploy/gcp/whitelist-user.sh list
+#   VANTAGE_VM=my-vm GCP_ZONE=us-central1-a bash deploy/gcp/whitelist-user.sh add friend@gmail.com
+#   VANTAGE_VM=my-vm GCP_ZONE=us-central1-a bash deploy/gcp/whitelist-user.sh remove friend@gmail.com
+#   VANTAGE_VM=my-vm GCP_ZONE=us-central1-a bash deploy/gcp/whitelist-user.sh list
 
+: "${VANTAGE_VM:?Set VANTAGE_VM}"
+: "${GCP_ZONE:?Set GCP_ZONE}"
 ACTION="${1:-list}"
 EMAIL="${2:-}"
 
-gcloud compute ssh --zone=asia-south1-a vantage-prod --command="sudo python3 - '$ACTION' '$EMAIL' << 'PY'
+gcloud compute ssh --zone="$GCP_ZONE" "$VANTAGE_VM" --command="sudo python3 - '$ACTION' '$EMAIL' << 'PY'
 import sys, subprocess
 action = sys.argv[1]
 email = sys.argv[2].strip().lower()

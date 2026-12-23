@@ -347,4 +347,22 @@ describe('a page from what is stored for a table', () => {
     ]);
     validatePageSpec(built.page, { trackerFields: storedTypes });
   });
+
+  it('includes explicitly requested single-point series lines beyond the default first 12', () => {
+    const many = trackerContract.parse({
+      name: 'Mark', timeField: 'on_date',
+      fields: [
+        { name: 'on_date', label: 'Date', type: 'date', required: true },
+        { name: 'm1', label: 'M1', type: 'number', required: false },
+        { name: 'm2', label: 'M2', type: 'number', required: false }
+      ]
+    });
+    const built = pageFromSettings({
+      contract: many,
+      rows: [{ id: 'a', at: `${day}T10:00:00.000Z`, values: { on_date: day, m1: 12, m2: 48.6 } }],
+      day,
+      seriesNames: ['m2']
+    });
+    expect(built.lines.find(item => item.name === 'M2')?.points).toEqual([{ day, value: 48.6 }]);
+  });
 });

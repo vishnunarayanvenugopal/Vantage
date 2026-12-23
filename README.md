@@ -5,7 +5,6 @@
 **A generic, data-driven personal intelligence & visualisation platform.**  
 *Create any table, set goals, link cross-table formulas, import statements, log by voice, and compose live dashboards from 370+ reusable Lego blocks — with zero hardcoded domain logic.*
 
-[![Live Demo](https://img.shields.io/badge/Live_App-myvantage.duckdns.org-5b4fd6?style=for-the-badge&logo=googlechrome&logoColor=white)](https://myvantage.duckdns.org)
 [![Node.js](https://img.shields.io/badge/Node.js-22+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org)
@@ -111,12 +110,6 @@ docker run -p 8080:8080 -e LIFE_OS_WEB_PORT=8080 vantage
 ```
 
 See [`deploy/gcp/`](./deploy/gcp/) for single-VM GCP deployment (Caddy HTTPS + systemd + automated encrypted backups) and [`deploy/alexa/SETUP.md`](./deploy/alexa/SETUP.md) for the Alexa voice bridge.
-
----
-
-## Live Deployment
-
-- **Live Web App:** [https://myvantage.duckdns.org](https://myvantage.duckdns.org) *(invite-only / Google & Auth0 sign-in)*
 
 ---
 

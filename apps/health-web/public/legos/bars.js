@@ -39,9 +39,12 @@ function showEndLabel(index, items, mode) {
   return true;
 }
 
-export function drawBars(component, rows) {
+export function drawBars(component, rows, meta = {}) {
   const options = component.options ?? {};
   const animate = options.animate !== false;
+  const labelsMap = meta?.labels && typeof meta.labels === 'object' ? meta.labels : {};
+  const labelFor = name => labelsMap[name] || name;
+  const palette = optionChoice(options, 'palette', ['accent', 'categorical', 'sequential', 'diverging', 'good-bad'], 'accent');
   const mode = stackMode(component);
   const items = prepareBars(rows, component, 12);
   const wrap = node('div', 'compose-bars');
@@ -124,7 +127,15 @@ export function drawBars(component, rows) {
       paint(track, { position: 'relative' });
       if (part) {
         const fill = node('div', 'compose-bar-fill');
-        paint(fill, { width: `${Math.max(0, Math.min(100, (Math.abs(part.value) / max) * 100))}%` });
+        const fillStyle = { width: `${Math.max(0, Math.min(100, (Math.abs(part.value) / max) * 100))}%` };
+        if (palette === 'good-bad') {
+          const threshold = Number.isFinite(Number(component.target)) ? Number(component.target) : (level ?? 0);
+          const ok = component.goalComparator === 'at-most' ? part.value <= threshold : part.value >= threshold;
+          fillStyle.background = ok ? 'var(--chat-good, #16a34a)' : 'var(--chat-danger, #dc2626)';
+        } else if (palette === 'categorical') {
+          fillStyle.background = seriesColour(index);
+        }
+        paint(fill, fillStyle);
         titled(fill, `${item.label}: ${formatBarValue(part.value, component, item.row)}`);
         track.append(fill);
       }
@@ -148,7 +159,7 @@ export function drawBars(component, rows) {
     wrap.append(row);
   });
   if (multi) {
-    const key = legend(names.map((name, index) => ({ name, colour: seriesColour(index) })));
+    const key = legend(names.map((name, index) => ({ name: labelFor(name), colour: seriesColour(index) })));
     if (key) wrap.append(key);
   }
   const fields = Array.isArray(component.yFields) && component.yFields.length

@@ -1,8 +1,8 @@
 /** Upright bars. Missing categories stay empty unless the picture asks to connect them. */
 
 import { finish, node, svgNode, titled } from './dom.js';
-import { emptyCopy, formatValue } from './format.js';
-import { appendReference, appendXLabels, appendYAxis, chartSvg, legend, round } from './frame.js';
+import { emptyCopy, formatValue, shortPeriod } from './format.js';
+import { appendReference, appendXLabels, appendYAxis, chartBox, chartSvg, legend, round } from './frame.js';
 import { bandSlot, domain, seriesColour, yAt } from './scale.js';
 import { coverageState, optionChoice, prepareBars, referenceLevel } from './stats.js';
 
@@ -19,9 +19,11 @@ function sumPresent(parts) {
   return any ? total : null;
 }
 
-export function drawColumns(component, rows) {
+export function drawColumns(component, rows, meta = {}) {
   const options = component.options ?? {};
   const animate = options.animate !== false;
+  const labelsMap = meta?.labels && typeof meta.labels === 'object' ? meta.labels : {};
+  const labelFor = name => labelsMap[name] || name;
   const missing = optionChoice(options, 'missing', ['gap', 'connect', 'mark'], 'gap');
   const stack = optionChoice(options, 'stack', ['none', 'stacked', 'percent'], 'none');
   const items = prepareBars(rows, component, Number.POSITIVE_INFINITY, { keepMissing: missing !== 'connect' });
@@ -41,14 +43,37 @@ export function drawColumns(component, rows) {
   const span = stack === 'percent'
     ? { min: 0, max: 100 }
     : domain(flat, { extra: level === null ? [] : [level], zero, yMin: Number.isFinite(Number(options.yMin)) ? Number(options.yMin) : null, yMax: Number.isFinite(Number(options.yMax)) ? Number(options.yMax) : null });
-  const width = 540;
-  const height = 188;
+  const box = chartBox(component);
+  const width = box.width;
+  const height = box.height;
   const left = 42;
   const right = 14;
   const top = 16;
   const bottom = 32;
   const innerW = width - left - right;
   const innerH = height - top - bottom;
+  const palette = optionChoice(options, 'palette', ['accent', 'categorical', 'sequential', 'diverging', 'good-bad'], 'categorical');
+  const goodBadFill = value => {
+    const threshold = Number.isFinite(Number(component.target)) ? Number(component.target) : (level ?? 0);
+    const ok = component.goalComparator === 'at-most' ? value <= threshold : value >= threshold;
+    return ok ? 'var(--chat-good, #16a34a)' : 'var(--chat-danger, #dc2626)';
+  };
+  const partFill = (part, fallbackIndex) => palette === 'good-bad' ? goodBadFill(part.value) : seriesColour(fallbackIndex);
+  const summary = node('div', 'compose-trend-summary');
+  const readout = node('span', 'compose-trend-value');
+  const date = node('span', 'compose-trend-date');
+  summary.append(readout, date);
+  const showItem = item => {
+    if (!item) return;
+    const total = sumPresent(item.parts);
+    readout.textContent = item.parts.filter(p => p.value !== null).length > 1
+      ? item.parts.filter(p => p.value !== null).map(p => `${labelFor(p.name)}: ${formatValue(p.value, component.unit)}`).join(' · ')
+      : (total !== null ? formatValue(total, component.unit) : '—');
+    date.textContent = shortPeriod(item.label) || item.label;
+  };
+  const lastActive = [...present].at(-1);
+  if (lastActive) showItem(lastActive);
+  wrap.append(summary);
   const svg = chartSvg(width, height, component.title || 'Columns');
   appendYAxis(svg, {
     span, top, inner: innerH, left, plotRight: width - right,
@@ -143,17 +168,23 @@ export function drawColumns(component, rows) {
       const x = slot.x + pieceWidth * pieceIndex;
       const y = yAt(part.value, span, top, innerH);
       const topY = Math.min(y, baseline);
+      const rectHeight = Math.max(Math.abs(baseline - y), part.value === 0 ? 1 : 0);
       const rect = svgNode('rect', {
-        x: round(x), y: round(topY), width: round(Math.max(pieceWidth - 2, 1)), height: round(Math.max(Math.abs(baseline - y), part.value === 0 ? 1 : 0)),
-        fill: seriesColour(names.indexOf(part.name))
+        x: round(x), y: round(topY), width: round(Math.max(pieceWidth - 2, 1)), height: round(rectHeight),
+        rx: round(Math.min(4, Math.max(pieceWidth - 2, 1) / 3, rectHeight / 2)),
+        fill: partFill(part, names.indexOf(part.name))
       });
-      const label = `${item.label}${pieces.length > 1 ? ` · ${part.name}` : ''}: ${formatValue(part.value, component.unit)}`;
+      const label = `${item.label}${pieces.length > 1 ? ` · ${labelFor(part.name)}` : ''}: ${formatValue(part.value, component.unit)}`;
       titled(rect, label);
       rect.setAttribute('role', 'img');
       rect.setAttribute('aria-label', label);
+      rect.addEventListener('pointerenter', () => showItem(item));
       svg.append(rect);
     });
     writeLabel(index, slot);
+  });
+  svg.addEventListener('pointerleave', () => {
+    if (lastActive) showItem(lastActive);
   });
   if (level !== null) {
     const name = referenceKind === 'target' ? 'Target' : referenceKind === 'median' ? 'Median' : 'Average';
@@ -169,7 +200,7 @@ export function drawColumns(component, rows) {
     maxLabels: items.length > 12 ? 6 : items.length
   });
   if (names.length > 1) {
-    const key = legend(names.map((name, index) => ({ name, colour: seriesColour(index) })));
+    const key = legend(names.map((name, index) => ({ name: labelFor(name), colour: seriesColour(index) })));
     if (key) wrap.append(key);
   }
   wrap.append(svg);

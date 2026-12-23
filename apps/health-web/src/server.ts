@@ -33,10 +33,16 @@ import { conversationThreadOwned, createConversationThread, deleteConversationTh
 import { readStoredProfile, saveProfile } from './profile-read.js';
 import { exportSetup, importSetup } from './setup-export.js';
 import {
+  connectorExportImportSchema,
+  connectorMappingDeleteSchema,
   connectorMappingRequestSchema,
+  connectorShortcutBatchSchema,
   connectorSyncRequestSchema,
   listConnectorMappings,
+  parseConnectorExportPayload,
+  parseShortcutMetricPayload,
   readConnectorCatalog,
+  removeConnectorMapping,
   saveConnectorMapping,
   syncConnectorSamples
 } from './connector-sync.js';
@@ -54,6 +60,23 @@ import {
   startEchoBriefings,
   stopEchoBriefings
 } from './echo-briefing.js';
+import {
+  ackOutboxItems,
+  actOnOutboxItem,
+  createReminder,
+  deleteReminder,
+  fireReminderNow,
+  listReminders,
+  normalizeChannelList,
+  normalizeDaysOfWeek,
+  notificationPreferencesPatchSchema,
+  pullPendingOutbox,
+  readNotificationPreferences,
+  saveNotificationPreferences,
+  startReminderNotifications,
+  stopReminderNotifications,
+  updateReminder
+} from './reminder-notifications.js';
 import {
   dailyAuditDecideInputSchema,
   dailyAuditSettingsPatchSchema,
@@ -106,6 +129,19 @@ import {
   verifyAlexaHttpSignature
 } from './alexa-bridge.js';
 import { forgetAll, forgetItem, learnEnabled, listMemory, setLearnEnabled, updateItem } from './user-memory.js';
+import {
+  claimDevicePairCode,
+  consumeDeviceLaunchTicket,
+  createDeviceLaunchTicket,
+  createDevicePairCode,
+  readGenericTableAutoPage,
+  readGenericWorkspaceSnapshot
+} from './device-adapter-api.js';
+import {
+  applyTargetAlignmentProposal,
+  collectWorkspaceTargetStatus,
+  evaluateWorkspaceTargets
+} from './target-alignment.js';
 import { clearConversationMemory } from './conversation-runtime.js';
 import { addField, correctEntry, detectQuantityField, listDeletedTrackers, listEntries, listTrackers, purgeDeletedTracker, recoverDeletedTracker, removeEntry, removeField, saveEntry, saveTracker, softDeleteTracker, trackerContract, trackerField } from './trackers.js';
 import { a2uiUserActionRequestSchema, buildEntryA2uiSurface, pageSpecToA2uiSurface, surfaceToWireEnvelopes } from './a2ui-protocol.js';
@@ -343,6 +379,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     ['/quick-features.css', ['quick-features.css', 'text/css; charset=utf-8']],
     ['/document-import.js', ['document-import.js', 'text/javascript; charset=utf-8']],
     ['/Vantage.shortcut', ['Vantage.shortcut', 'application/x-shortcut']],
+    ['/Vantage-Health-Sync.shortcut', ['Vantage-Health-Sync.shortcut', 'application/x-shortcut']],
     ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
     ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
     ['/auth0-google.js', ['auth0-google.js', 'text/javascript; charset=utf-8']],
@@ -477,10 +514,10 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     const asset = paths.get(url.pathname);
     if (asset && req.method === 'GET') {
       const file = join('apps/health-web/public', asset[0]!);
-      if (url.pathname === '/Vantage.shortcut') {
-        res.setHeader('content-disposition', 'inline; filename="Vantage.shortcut"');
+      if (url.pathname === '/Vantage.shortcut' || url.pathname === '/Vantage-Health-Sync.shortcut') {
+        res.setHeader('content-disposition', `inline; filename="${asset[0]!}"`);
       }
-      const cacheable = !asset[1]!.startsWith('text/html') && url.pathname !== '/sw.js' && url.pathname !== '/Vantage.shortcut';
+      const cacheable = !asset[1]!.startsWith('text/html') && url.pathname !== '/sw.js' && url.pathname !== '/Vantage.shortcut' && url.pathname !== '/Vantage-Health-Sync.shortcut';
       return serveStatic(file, asset[1]!, cacheable);
     }
 
@@ -928,6 +965,50 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         clearTimeout(progTimer);
       }
     }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/pair-claim') {
+      const remoteAddr = req.socket.remoteAddress ?? '';
+      const isLoopback =
+        remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+      if (!isLoopback) {
+        return json(403, { error: 'Adapter pairing claim is restricted to local host' });
+      }
+      const parsed = z.strictObject({ code: z.string().trim().min(4).max(16) }).safeParse(
+        await body(req, 2048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid pairing code payload' });
+      const claimed = await claimDevicePairCode(pool, parsed.data.code);
+      if (!claimed) return json(404, { error: 'Invalid or expired pairing code' });
+      return json(200, claimed);
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/launch') {
+      const ticket = (url.searchParams.get('ticket') ?? '').trim();
+      const consumed = consumeDeviceLaunchTicket(ticket);
+      if (!consumed) {
+        return json(401, { error: 'Launch link expired — reopen from your connected device or messaging app.' });
+      }
+      allowWorkspace(consumed.workspace);
+      if (consumed.revision !== undefined && consumed.revision > 0) {
+        await personalActivate(pool, consumed.workspace, consumed.username, consumed.revision).catch(() => null);
+      }
+      const cookieTok = randomBytes(32).toString('hex');
+      const cookieDigest = tokenDigest(cookieTok);
+      await pool.query(
+        'INSERT INTO device_logins(token_hash, username, workspace) VALUES ($1,$2,$3)',
+        [cookieDigest, consumed.username, consumed.workspace]
+      );
+      sessions.set(cookieDigest, {
+        username: consumed.username,
+        workspace: consumed.workspace,
+        expiresAt: Date.now() + sessionLifetime
+      });
+      const secureFlag = proto === 'https' ? '; Secure' : '';
+      res.writeHead(302, {
+        'set-cookie': `health_session=${cookieTok}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(sessionLifetime / 1000)}${secureFlag}`,
+        location: '/personal-dashboard'
+      });
+      res.end();
+      return;
+    }
     const session = cookieLive ? sessions.get(cookieLive) : cookieDevice?.record ?? device?.record ?? sessions.get(key);
     if (!session || session.expiresAt <= Date.now()) {
       if (url.pathname === '/api/v1/siri/voice') {
@@ -935,6 +1016,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       }
       return json(401, { error: 'Sign in to continue' });
     }
+    allowWorkspace(session.workspace);
     if (req.method === 'POST' && url.pathname === '/api/v1/telemetry') {
       const parsed = z.strictObject({
         eventType: z.string().trim().min(1).max(80),
@@ -960,11 +1042,75 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return json(400, { error: error instanceof Error ? error.message : 'Unable to save connector mapping' });
       }
     }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/connectors/mappings') {
+      const parsed = connectorMappingDeleteSchema.safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid connector mapping delete request' });
+      try {
+        const result = await removeConnectorMapping(
+          pool,
+          session.workspace,
+          session.username,
+          parsed.data.table,
+          parsed.data.source,
+          parsed.data.metricKey,
+          parsed.data.field
+        );
+        return json(200, result);
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to remove connector mapping' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/token') {
+      const token = randomBytes(32).toString('hex');
+      const digest = tokenDigest(token);
+      await pool.query(
+        'INSERT INTO device_logins(token_hash, username, workspace) VALUES ($1,$2,$3)',
+        [digest, session.username, session.workspace]
+      );
+      const reqHost = req.headers.host || process.env.LIFE_OS_PUBLIC_HOST?.trim() || 'localhost';
+      const origin = `${proto}://${reqHost}`;
+      return json(200, {
+        token,
+        syncEndpoint: `${origin}/api/v1/connectors/sync`,
+        importEndpoint: `${origin}/api/v1/connectors/import-health`,
+        appleHealthShortcutUrl: `${origin}/Vantage-Health-Sync.shortcut`,
+        appleHealthWebhookUrl: `${origin}/api/v1/connectors/apple-health/shortcut`,
+        expiresDays: 30
+      });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/apple-health/shortcut') {
+      const parsed = connectorShortcutBatchSchema.safeParse(await body(req, 1_100_000).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid Apple Health Shortcut payload' });
+      try {
+        const samples = parseShortcutMetricPayload(parsed.data);
+        if (!samples.length) return json(200, { parsedSamples: 0, synced: 0, updated: 0, skipped: 0 });
+        const result = await syncConnectorSamples(pool, session.workspace, session.username, samples);
+        return json(200, { parsedSamples: samples.length, ...result });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Apple Health Shortcut sync failed' });
+      }
+    }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/sync') {
       const parsed = connectorSyncRequestSchema.safeParse(await body(req, 65_536).catch(() => null));
       if (!parsed.success) return json(400, { error: 'Invalid connector samples payload' });
       const result = await syncConnectorSamples(pool, session.workspace, session.username, parsed.data.samples);
       return json(200, result);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/import-health') {
+      const parsed = connectorExportImportSchema.safeParse(await body(req, 1_100_000).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Provide source, format (json or csv), and payload.' });
+      try {
+        const samples = parseConnectorExportPayload(
+          parsed.data.source,
+          parsed.data.format,
+          parsed.data.payload,
+          parsed.data.timeZone
+        );
+        const result = await syncConnectorSamples(pool, session.workspace, session.username, samples);
+        return json(200, { parsedSamples: samples.length, ...result });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Health export import failed' });
+      }
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/import-statement') {
       const parsed = z.strictObject({
@@ -1438,11 +1584,292 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const spoken = cleanSpeechText((turn.spoken && turn.spoken.trim()) || turn.reply || 'Done.');
       console.log('[siri]', JSON.stringify({ path: url.pathname, method: req.method, user: session.username, ms: Date.now() - siriStartedAt }));
       if (isPlainRun) return replyPlain(200, spoken);
+      const hasPending = (await loadPendingRows(pool, session.workspace).catch(() => [])).length > 0;
       return json(200, {
         spoken,
         reply: turn.reply || spoken,
-        saved: Boolean((turn as { undo?: unknown }).undo)
+        saved: Boolean((turn as { undo?: unknown }).undo),
+        hasPending,
+        username: session.username,
+        workspace: session.workspace
       });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/pair-code') {
+      return json(200, createDevicePairCode(session.workspace, session.username));
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/launch-ticket') {
+      const parsed = z.strictObject({ revision: z.number().int().nonnegative().optional() }).safeParse(
+        await body(req, 1024).catch(() => ({}))
+      );
+      const rev = parsed.success ? parsed.data.revision : undefined;
+      return json(200, createDeviceLaunchTicket(session.workspace, session.username, rev));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/snapshot') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const requestedDate = (url.searchParams.get('date') ?? '').trim();
+      let localDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : '';
+      if (!localDate) {
+        try {
+          localDate = dateInZone(new Date().toISOString(), tz);
+        } catch {
+          localDate = dateInZone(new Date().toISOString(), 'UTC');
+        }
+      }
+      return json(200, await readGenericWorkspaceSnapshot(pool, session.workspace, session.username, localDate));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/table-page') {
+      const tableName = (url.searchParams.get('name') ?? '').trim();
+      if (!tableName) return json(400, { error: 'Missing table name' });
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const requestedDate = (url.searchParams.get('date') ?? '').trim();
+      let localDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : '';
+      if (!localDate) {
+        try {
+          localDate = dateInZone(new Date().toISOString(), tz);
+        } catch {
+          localDate = dateInZone(new Date().toISOString(), 'UTC');
+        }
+      }
+      const autoPage = await readGenericTableAutoPage(pool, session.workspace, session.username, tableName, localDate);
+      if (!autoPage) return json(404, { error: 'Table not found' });
+      return json(200, { ...autoPage, localDate });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/notifications') {
+      const items = await pullPendingOutbox(pool, session.workspace, session.username, 'messaging', 20);
+      return json(200, { items });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/notifications/ack') {
+      const parsed = z.strictObject({ ids: z.array(z.string().trim().min(1).max(64)).max(50) }).safeParse(
+        await body(req, 8_192).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid ack payload' });
+      const acked = await ackOutboxItems(pool, session.workspace, session.username, parsed.data.ids);
+      return json(200, { ok: true, acked });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/notifications/action') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(64),
+        action: z.enum(['done', 'dismiss', 'snooze']),
+        minutes: z.number().int().min(5).max(240).optional()
+      }).safeParse(await body(req, 4_096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid notification action payload' });
+      const res = await actOnOutboxItem(
+        pool,
+        session.workspace,
+        session.username,
+        parsed.data.id,
+        parsed.data.action,
+        parsed.data.minutes ?? 30
+      );
+      return json(200, res);
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/reminders') {
+      const [preferences, reminders] = await Promise.all([
+        readNotificationPreferences(pool, session.workspace, session.username),
+        listReminders(pool, session.workspace, session.username)
+      ]);
+      return json(200, { preferences, reminders });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/reminders/toggle') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(64),
+        enabled: z.boolean().optional(),
+        test: z.boolean().optional()
+      }).safeParse(await body(req, 4_096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid reminder toggle payload' });
+      if (parsed.data.test) {
+        const fired = await fireReminderNow(pool, session.workspace, session.username, parsed.data.id);
+        if (!fired) return json(404, { error: 'Reminder not found' });
+        return json(200, { ok: true, fired });
+      }
+      if (parsed.data.enabled !== undefined) {
+        const updated = await updateReminder(pool, session.workspace, session.username, parsed.data.id, {
+          enabled: parsed.data.enabled
+        });
+        if (!updated) return json(404, { error: 'Reminder not found' });
+        return json(200, { ok: true, reminder: updated });
+      }
+      return json(400, { error: 'Pass enabled or test' });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/notifications/settings') {
+      const [preferences, reminders, pendingWebOutbox] = await Promise.all([
+        readNotificationPreferences(pool, session.workspace, session.username),
+        listReminders(pool, session.workspace, session.username),
+        pullPendingOutbox(pool, session.workspace, session.username, 'web', 10)
+      ]);
+      return json(200, { preferences, reminders, pendingWebOutbox });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/preferences') {
+      const parsed = notificationPreferencesPatchSchema.safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid notification preferences payload' });
+      const saved = await saveNotificationPreferences(pool, session.workspace, session.username, {
+        ...(parsed.data.preferredChannels ? { preferredChannels: normalizeChannelList(parsed.data.preferredChannels) } : {}),
+        ...(parsed.data.checkinEnabled !== undefined ? { checkinEnabled: parsed.data.checkinEnabled } : {}),
+        ...(parsed.data.morningTime !== undefined ? { morningTime: parsed.data.morningTime } : {}),
+        ...(parsed.data.eveningTime !== undefined ? { eveningTime: parsed.data.eveningTime } : {}),
+        ...(parsed.data.timeZone !== undefined ? { timeZone: parsed.data.timeZone } : {})
+      });
+      return json(200, { ok: true, preferences: saved });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/reminders') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(64).optional(),
+        title: z.string().trim().min(1).max(200),
+        timeOfDay: z.string().trim().min(1).max(24),
+        daysOfWeek: z.unknown().optional(),
+        onceDate: z.string().trim().max(16).nullable().optional(),
+        timeZone: z.string().trim().max(64).optional(),
+        channels: z.array(z.string().trim().min(1).max(24)).max(4).nullable().optional(),
+        logPrompt: z.string().trim().max(240).nullable().optional(),
+        enabled: z.boolean().optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid reminder payload' });
+      try {
+        const channels = parsed.data.channels ? normalizeChannelList(parsed.data.channels) : null;
+        const days = parsed.data.daysOfWeek !== undefined ? normalizeDaysOfWeek(parsed.data.daysOfWeek) : undefined;
+        const reminder = parsed.data.id
+          ? await updateReminder(pool, session.workspace, session.username, parsed.data.id, {
+              title: parsed.data.title,
+              timeOfDay: parsed.data.timeOfDay,
+              ...(days ? { daysOfWeek: days } : {}),
+              ...(parsed.data.onceDate !== undefined ? { onceDate: parsed.data.onceDate } : {}),
+              ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {}),
+              ...(parsed.data.channels !== undefined ? { channels } : {}),
+              ...(parsed.data.logPrompt !== undefined ? { logPrompt: parsed.data.logPrompt } : {}),
+              ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {})
+            })
+          : await createReminder(pool, session.workspace, session.username, {
+              title: parsed.data.title,
+              timeOfDay: parsed.data.timeOfDay,
+              ...(days ? { daysOfWeek: days } : {}),
+              ...(parsed.data.onceDate ? { onceDate: parsed.data.onceDate } : {}),
+              ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {}),
+              channels,
+              logPrompt: parsed.data.logPrompt,
+              enabled: parsed.data.enabled
+            });
+        if (!reminder) return json(404, { error: 'Reminder not found' });
+        return json(200, { ok: true, reminder });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save reminder' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/notifications/reminders') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(64) }).safeParse(
+        await body(req, 4_096).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing reminder id' });
+      const deleted = await deleteReminder(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Reminder not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/reminders/test') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(64) }).safeParse(
+        await body(req, 4_096).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing reminder id' });
+      const fired = await fireReminderNow(pool, session.workspace, session.username, parsed.data.id);
+      if (!fired) return json(404, { error: 'Reminder not found' });
+      return json(200, { ok: true, ...fired });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/outbox/action') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(64),
+        action: z.enum(['done', 'dismiss', 'snooze']),
+        minutes: z.number().int().min(5).max(240).optional()
+      }).safeParse(await body(req, 4_096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid outbox action' });
+      const res = await actOnOutboxItem(
+        pool,
+        session.workspace,
+        session.username,
+        parsed.data.id,
+        parsed.data.action,
+        parsed.data.minutes ?? 30
+      );
+      return json(200, res);
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/targets/status') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const scopeTable = (url.searchParams.get('table') ?? '').trim() || undefined;
+      let localDate: string;
+      try {
+        localDate = dateInZone(new Date().toISOString(), tz);
+      } catch {
+        localDate = dateInZone(new Date().toISOString(), 'UTC');
+      }
+      return json(200, await collectWorkspaceTargetStatus(pool, session.workspace, session.username, localDate, scopeTable));
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/targets/evaluate') {
+      if (!adaptiveChat?.generate) {
+        return json(503, { error: 'Model reasoning is not configured on this server.' });
+      }
+      let payload: unknown;
+      try { payload = await body(req, 16_384); }
+      catch { return json(400, { error: 'Invalid request body' }); }
+      const parsedInput = z.object({
+        objective: z.string().max(400).optional(),
+        scopeTable: z.string().max(80).optional(),
+        zone: z.string().max(64).optional()
+      }).safeParse(payload ?? {});
+      if (!parsedInput.success) return json(400, { error: 'Invalid evaluation parameters' });
+      const tz = (parsedInput.data.zone ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      let localDate: string;
+      try {
+        localDate = dateInZone(new Date().toISOString(), tz);
+      } catch {
+        localDate = dateInZone(new Date().toISOString(), 'UTC');
+      }
+      try {
+        const proposal = await evaluateWorkspaceTargets({
+          pool,
+          workspace: session.workspace,
+          owner: session.username,
+          localDate,
+          ...(parsedInput.data.objective ? { objective: parsedInput.data.objective } : {}),
+          ...(parsedInput.data.scopeTable ? { scopeTable: parsedInput.data.scopeTable } : {}),
+          generate: async (messages, seed) => {
+            const out = await adaptiveChat.generate!(messages, seed);
+            return { text: out.text, model: out.model };
+          }
+        });
+        void recordTelemetry(session.workspace, session.username, 'target_alignment_evaluated', {
+          changeCount: proposal.changes.length,
+          model: proposal.model
+        });
+        return json(200, { proposal });
+      } catch (err) {
+        return json(500, { error: err instanceof Error ? err.message : 'Evaluation failed' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/targets/apply') {
+      let payload: unknown;
+      try { payload = await body(req, 16_384); }
+      catch { return json(400, { error: 'Invalid request body' }); }
+      const parsedInput = z.object({
+        proposalId: z.string().min(8).max(80),
+        selectedIds: z.array(z.string().max(40)).max(30).optional(),
+        applyProfileChanges: z.boolean().optional()
+      }).safeParse(payload ?? {});
+      if (!parsedInput.success) return json(400, { error: 'Invalid apply parameters' });
+      try {
+        const result = await applyTargetAlignmentProposal({
+          pool,
+          workspace: session.workspace,
+          owner: session.username,
+          proposalId: parsedInput.data.proposalId,
+          ...(parsedInput.data.selectedIds ? { selectedIds: parsedInput.data.selectedIds } : {}),
+          ...(parsedInput.data.applyProfileChanges !== undefined ? { applyProfileChanges: parsedInput.data.applyProfileChanges } : {})
+        });
+        void recordTelemetry(session.workspace, session.username, 'target_alignment_applied', {
+          appliedCount: result.appliedCount,
+          profileUpdated: result.profileUpdated,
+          loggedDecisionRow: result.loggedDecisionRow
+        });
+        return json(200, { ok: true, ...result });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Could not apply proposal' });
+      }
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/alexa/pair-code') {
       return json(200, createAlexaPairCode(session.workspace, session.username));
@@ -2766,6 +3193,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     }
     startLimitNotices(pool);
     startEchoBriefings(pool);
+    startReminderNotifications(pool);
     const primaryAuditGen = auditChat?.generate ?? adaptiveChat?.generate;
     const fallbackAuditGen = adaptiveChat?.generate;
     startDailyAudits(
@@ -2781,6 +3209,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       if (limitNoticesStarted) {
         stopLimitNotices();
         stopEchoBriefings();
+        stopReminderNotifications();
         stopDailyAudits();
       }
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

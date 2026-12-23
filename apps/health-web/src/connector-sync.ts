@@ -18,6 +18,7 @@ export const connectorSampleSchema = z.strictObject({
   source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
   metricKey: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,59}$/),
   onDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  atTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   value: z.number().finite(),
   unit: z.string().trim().max(24).optional(),
   timeZone: z.string().trim().min(1).max(64).default('UTC'),
@@ -34,8 +35,253 @@ export const connectorMappingRequestSchema = z.strictObject({
   connector: settingsConnector
 });
 
-export function readConnectorCatalog(): unknown {
-  return JSON.parse(readFileSync(join(here, 'connector-catalog.json'), 'utf8'));
+export const connectorMappingDeleteSchema = z.strictObject({
+  table: z.string().trim().min(1).max(40),
+  source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  metricKey: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,59}$/),
+  field: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/)
+});
+
+export const connectorShortcutBatchSchema = z.object({
+  source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).default('apple-health'),
+  onDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  atTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  timeZone: z.string().trim().min(1).max(64).default('Asia/Kolkata'),
+  metrics: z.record(z.string(), z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional()
+});
+
+function parseLooseNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return null;
+  const match = /^-?\d+(?:\.\d+)?/.exec(cleaned);
+  if (!match) return null;
+  const num = Number(match[0]);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Normalizes a flat Shortcut dictionary ({ onDate, atTime, timeZone, metrics: { key: value } })
+ * OR a raw Health Auto Export JSON webhook ({ data: { metrics: [...] } }) into generic ConnectorSample[].
+ */
+export function parseShortcutMetricPayload(
+  body: z.infer<typeof connectorShortcutBatchSchema>
+): ConnectorSample[] {
+  const source = body.source || 'apple-health';
+  const timeZone = body.timeZone || 'Asia/Kolkata';
+
+  // Direct raw Health Auto Export webhook support ({ data: { metrics: [...] } })
+  if (body.data && Array.isArray((body.data as Record<string, unknown>).metrics)) {
+    return parseConnectorExportPayload(source, 'json', JSON.stringify({ data: body.data }), timeZone);
+  }
+
+  const catalog = readConnectorCatalog();
+  const aliases = catalog.externalAliases ?? {};
+  const onDate = body.onDate ?? new Date().toISOString().slice(0, 10);
+  const atTime = body.atTime;
+  const rawMetrics = body.metrics ?? {};
+
+  const parsedMap = new Map<string, number>();
+  for (const [rawKey, rawVal] of Object.entries(rawMetrics)) {
+    const key = resolveMetricKey(rawKey, aliases);
+    const val = parseLooseNumber(rawVal);
+    if (!key || val === null || val <= 0) continue;
+    parsedMap.set(key, Math.round(val * 100) / 100);
+  }
+
+  const samples: ConnectorSample[] = [];
+  for (const [metricKey, value] of parsedMap.entries()) {
+    samples.push({
+      source,
+      metricKey,
+      onDate,
+      ...(atTime ? { atTime } : {}),
+      value,
+      timeZone,
+      retryKey: `${source}:${metricKey}:${onDate}`
+    });
+  }
+  return samples;
+}
+
+export const connectorExportImportSchema = z.strictObject({
+  source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  format: z.enum(['json', 'csv']).default('json'),
+  payload: z.string().min(2).max(1_000_000),
+  timeZone: z.string().trim().min(1).max(64).default('UTC')
+});
+
+type ConnectorCatalogDoc = {
+  version: number;
+  disclaimer: string;
+  externalAliases?: Record<string, string>;
+  sources: Array<{
+    id: string;
+    label: string;
+    platform: string;
+    badge?: string;
+    description?: string;
+    metrics: Array<{ key: string; label: string; unit: string; aggregate: 'sum' | 'latest' }>;
+  }>;
+};
+
+export function readConnectorCatalog(): ConnectorCatalogDoc {
+  return JSON.parse(readFileSync(join(here, 'connector-catalog.json'), 'utf8')) as ConnectorCatalogDoc;
+}
+
+function normalizeKeyToken(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function resolveMetricKey(rawKey: string, aliases: Record<string, string>): string | null {
+  const token = normalizeKeyToken(rawKey);
+  if (!token) return null;
+  const compact = token.replace(/_/g, '');
+  const mapped = aliases[token] ?? aliases[compact] ?? token;
+  return /^[a-z0-9][a-z0-9_.-]{0,59}$/.test(mapped) ? mapped : null;
+}
+
+function extractIsoDate(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const direct = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  if (direct) return direct[1]!;
+  const parsed = new Date(trimmed);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10);
+}
+
+/**
+ * Normalizes exported device/ecosystem JSON or CSV records into generic ConnectorSample[].
+ * Supports:
+ *  - { samples: [{ metricKey, onDate, value, unit? }] }
+ *  - { data: { metrics: [{ name, units?, data: [{ date, qty }] }] } } (Health Auto Export shape)
+ *  - [{ metricKey|metric|name, onDate|date, value|qty, unit? }]
+ *  - CSV with header row containing date/onDate, metric/metricKey/name, and value/qty
+ */
+export function parseConnectorExportPayload(
+  source: string,
+  format: 'json' | 'csv',
+  payload: string,
+  timeZone = 'UTC'
+): ConnectorSample[] {
+  const catalog = readConnectorCatalog();
+  const aliases = catalog.externalAliases ?? {};
+  const sourceDef = catalog.sources.find((s) => s.id === source);
+  const aggregateByKey = new Map<string, 'sum' | 'latest'>(
+    (sourceDef?.metrics ?? []).map((m) => [m.key, m.aggregate])
+  );
+
+  type Bucket = { value: number; unit?: string; agg: 'sum' | 'latest' };
+  const buckets = new Map<string, Bucket>();
+
+  const ingest = (rawMetric: string, rawDate: unknown, rawValue: unknown, rawUnit?: unknown) => {
+    const metricKey = resolveMetricKey(rawMetric, aliases);
+    const onDate = extractIsoDate(rawDate);
+    const num = typeof rawValue === 'number' ? rawValue : Number(String(rawValue ?? '').trim());
+    if (!metricKey || !onDate || !Number.isFinite(num)) return;
+    const agg = aggregateByKey.get(metricKey) ?? 'latest';
+    const bKey = `${metricKey}|${onDate}`;
+    const prev = buckets.get(bKey);
+    const unit = typeof rawUnit === 'string' && rawUnit.trim() ? rawUnit.trim().slice(0, 24) : undefined;
+    if (!prev) {
+      buckets.set(bKey, { value: num, ...(unit ? { unit } : {}), agg });
+    } else if (agg === 'sum') {
+      prev.value = Math.round((prev.value + num) * 100) / 100;
+    } else {
+      prev.value = num;
+      if (unit) prev.unit = unit;
+    }
+  };
+
+  if (format === 'csv') {
+    const lines = payload
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) throw new Error('CSV needs a header row and at least one data row.');
+    const headers = lines[0]!.split(',').map((h) => normalizeKeyToken(h.replace(/^"|"$/g, '')));
+    const dateIdx = headers.findIndex((h) => ['on_date', 'ondate', 'date', 'day', 'timestamp', 'start_time'].includes(h));
+    const metricIdx = headers.findIndex((h) => ['metric_key', 'metrickey', 'metric', 'type', 'name', 'record_type'].includes(h));
+    const valIdx = headers.findIndex((h) => ['value', 'qty', 'amount', 'count', 'reading'].includes(h));
+    const unitIdx = headers.findIndex((h) => ['unit', 'units'].includes(h));
+    if (dateIdx < 0 || metricIdx < 0 || valIdx < 0) {
+      throw new Error('CSV header must include date, metric (or metricKey), and value columns.');
+    }
+    for (let i = 1; i < lines.length; i += 1) {
+      const cols = lines[i]!.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+      ingest(cols[metricIdx] ?? '', cols[dateIdx], cols[valIdx], unitIdx >= 0 ? cols[unitIdx] : undefined);
+    }
+  } else {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      throw new Error('Invalid JSON export payload.');
+    }
+    const root = parsed as Record<string, unknown>;
+    const autoMetrics = (root?.data as Record<string, unknown> | undefined)?.metrics;
+    if (Array.isArray(autoMetrics)) {
+      for (const m of autoMetrics) {
+        if (!m || typeof m !== 'object') continue;
+        const mObj = m as Record<string, unknown>;
+        const metricName = String(mObj.name ?? mObj.metricKey ?? '');
+        const unit = mObj.units ?? mObj.unit;
+        const points = Array.isArray(mObj.data) ? mObj.data : [];
+        for (const pt of points) {
+          if (!pt || typeof pt !== 'object') continue;
+          const pObj = pt as Record<string, unknown>;
+          const val = pObj.qty ?? pObj.value ?? pObj.Avg ?? pObj.sum;
+          ingest(metricName, pObj.date ?? pObj.onDate ?? pObj.startDate, val, unit);
+        }
+      }
+    } else {
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(root?.samples)
+          ? root.samples
+          : Array.isArray(root?.records)
+            ? root.records
+            : null;
+      if (!list) {
+        throw new Error('JSON must be an array of samples, { samples: [...] }, or Health Auto Export { data: { metrics: [...] } }.');
+      }
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const obj = item as Record<string, unknown>;
+        const metricName = String(obj.metricKey ?? obj.metric ?? obj.name ?? obj.type ?? '');
+        const onDate = obj.onDate ?? obj.date ?? obj.startTime ?? obj.timestamp;
+        const val = obj.value ?? obj.qty ?? obj.amount;
+        ingest(metricName, onDate, val, obj.unit ?? obj.units);
+      }
+    }
+  }
+
+  const samples: ConnectorSample[] = [];
+  for (const [bKey, bucket] of buckets.entries()) {
+    const [metricKey, onDate] = bKey.split('|');
+    if (!metricKey || !onDate) continue;
+    samples.push({
+      source,
+      metricKey,
+      onDate,
+      value: Math.round(bucket.value * 100) / 100,
+      ...(bucket.unit ? { unit: bucket.unit } : {}),
+      timeZone,
+      retryKey: `${source}:${metricKey}:${onDate}`
+    });
+  }
+
+  if (samples.length === 0) {
+    throw new Error('No valid numeric samples found in the import payload.');
+  }
+  return samples.slice(0, 200);
 }
 
 export async function listConnectorMappings(pool: Pool, workspace: string, owner: string) {
@@ -74,6 +320,47 @@ export async function saveConnectorMapping(
   return { table: tracker.name, connector };
 }
 
+export async function removeConnectorMapping(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  tableName: string,
+  source: string,
+  metricKey: string,
+  field: string
+) {
+  const trackers = await listTrackers(pool, workspace, owner);
+  const tracker = trackers.find((t) => t.name.toLowerCase() === tableName.toLowerCase());
+  if (!tracker) throw new Error(`No table named "${tableName}"`);
+
+  const current = await readTableSettings(pool, workspace, owner, tracker.id);
+  const existing = current.connectors ?? [];
+  const filtered = existing.filter(
+    (c) => !(c.source === source && c.metricKey === metricKey && c.field === field)
+  );
+  await saveTableSettings(pool, workspace, owner, tracker.id, {
+    ...current,
+    connectors: filtered
+  });
+  return { removed: existing.length - filtered.length };
+}
+
+function localClockInZone(timeZone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(new Date());
+    const hh = parts.find((p) => p.type === 'hour')?.value ?? '12';
+    const mm = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    return `${hh === '24' ? '00' : hh}:${mm}`;
+  } catch {
+    return new Date().toISOString().slice(11, 16);
+  }
+}
+
 export async function syncConnectorSamples(
   pool: Pool,
   workspace: string,
@@ -105,8 +392,11 @@ export async function syncConnectorSamples(
       continue;
     }
     for (const { tracker, connector } of targets) {
+      const clockField = tracker.fields.find((f) => f.type === 'time');
+      const clockValue = clockField ? (sample.atTime ?? localClockInZone(sample.timeZone)) : undefined;
       const values: Record<string, unknown> = {
         [tracker.timeField]: sample.onDate,
+        ...(clockField && clockValue ? { [clockField.name]: clockValue } : {}),
         [connector.field]: sample.value
       };
       const existing = await pool.query<{ id: string }>(
@@ -127,7 +417,7 @@ export async function syncConnectorSamples(
           owner,
           tracker.id,
           values,
-          `${sample.onDate}T12:00:00.000Z`,
+          `${sample.onDate}T${sample.atTime ?? '12:00'}:00.000Z`,
           sample.timeZone,
           sample.retryKey
         );

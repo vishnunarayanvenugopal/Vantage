@@ -7,7 +7,7 @@
   <meta name="description" content="Track meals, weight, and muscle training just by texting or talking like WhatsApp. Instant macro targets, physique trends, 3D Muscle Effort Map, and expandable custom trackers in an isolated zero-training workspace.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.svg">
-  <link rel="stylesheet" href="/landing.css?v=2">
+  <link rel="stylesheet" href="/landing.css?v=3">
   <script type="module" src="/auth0-google.js"></script>
   <script type="module" src="/landing.js?v=2"></script>
 </head>
@@ -22,6 +22,7 @@
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#examples">Dashboards</a>
+        <a href="#integrations">Integrations</a>
         <a href="#features">Features</a>
         <a href="#pricing">Pricing</a>
         <a href="#privacy">Privacy</a>
@@ -40,7 +41,7 @@
           <p class="eyebrow-pill"><span class="eyebrow-dot" aria-hidden="true"></span> Private by Design · Food, Physique &amp; Training</p>
           <h1 id="hero-title">Track meals, weight, and muscle training — just text like WhatsApp.</h1>
           <p class="hero-sub">
-            Log home-cooked meals, daily weigh-ins, and lifts by text, voice, or photo. Watch macro targets, recomp trends, and your 3D Muscle Effort Map update automatically — with zero spreadsheet bloat, and expandable to any custom life or finance tracker anytime.
+            Log home-cooked meals, daily weigh-ins, and lifts by text, voice, photo, or automatic device sync. Connect custom BLE smart scales, ESP32 kitchen &amp; home sensors, Alexa Echo speakers, Apple Health, and Google Health Connect — all inside your isolated, zero-training workspace.
           </p>
           <div class="hero-actions">
             <a href="/?login=google" data-google-login class="btn btn-primary">
@@ -235,7 +236,7 @@
             <div class="showcase-card showcase-card-physique">
               <div class="sc-top">
                 <div>
-                  <span class="sc-badge">Physique Trends · Optional Apple Health Sync</span>
+                  <span class="sc-badge">Physique Trends · Smart BLE Scale · Apple Health &amp; Health Connect</span>
                   <h3>Physique &amp; Weight Dashboard</h3>
                 </div>
                 <div class="sc-filters" aria-hidden="true">
@@ -259,7 +260,7 @@
                 <div class="sc-kpi">
                   <span class="sc-kpi-label">Active Burn</span>
                   <strong class="sc-kpi-val">620 kcal</strong>
-                  <span class="sc-kpi-sub sc-up">Apple Health optional sync</span>
+                  <span class="sc-kpi-sub sc-up">Apple Health &amp; Health Connect sync</span>
                 </div>
               </div>
 
@@ -476,7 +477,100 @@
       </div>
     </section>
 
-    <section id="features" class="section">
+    <section id="integrations" class="section ecosystem-section" aria-labelledby="integrations-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-eyebrow">Connected Home, Voice &amp; Health Ecosystem</p>
+          <h2 id="integrations-title">Zero-friction logging from custom IoT hardware, Alexa, iOS &amp; Android.</h2>
+          <p class="section-lead">Attach sensors to habits you already have. One open, authenticated sync API lets smart scales, DIY ESP32 pods, voice speakers, Apple Health, and Google Health Connect feed your private tables automatically.</p>
+        </div>
+
+        <div class="eco-grid">
+          <article class="eco-card eco-card-iot">
+            <div class="eco-card-top">
+              <div class="eco-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+              </div>
+              <span class="eco-badge">Custom IoT &amp; Smart Hardware</span>
+            </div>
+            <h3>Smart Scales, Kitchen Pods &amp; ESP32 Devices</h3>
+            <p>Connect Bluetooth body-composition scales, smart kitchen scales with barcode/QR + photo + voice portion logging, blood pressure cuffs, or DIY ESP32 sensors over one simple webhook—no proprietary vendor cloud required.</p>
+            <div class="eco-flow" aria-label="Example smart device flow">
+              <span class="eco-step">Step on BLE scale</span>
+              <span class="eco-arrow" aria-hidden="true">→</span>
+              <span class="eco-step">Match household profile</span>
+              <span class="eco-arrow" aria-hidden="true">→</span>
+              <span class="eco-step eco-step-ok">22 metrics synced + chime</span>
+            </div>
+            <ul class="eco-bullets">
+              <li><strong>Multi-profile household routing:</strong> Automatically routes each person’s reading to their own isolated workspace, and blocks unknown visitors with a warning tone.</li>
+              <li><strong>Open connector webhook:</strong> Push any custom device payload to <code>/api/v1/connectors/sync</code> with per-user Bearer tokens.</li>
+            </ul>
+            <div class="feature-tags">
+              <span class="tag">8-Electrode BLE Scales</span>
+              <span class="tag">ESP32 &amp; Kitchen IoT</span>
+              <span class="tag">Barcode / QR + Weight</span>
+            </div>
+          </article>
+
+          <article class="eco-card eco-card-alexa">
+            <div class="eco-card-top">
+              <div class="eco-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              </div>
+              <span class="eco-badge">Alexa Echo &amp; Siri Voice</span>
+            </div>
+            <h3>Hands-Free Alexa Integration &amp; Spoken Briefings</h3>
+            <p>Pair your Amazon Echo in seconds with a 6-digit code, or tap once to add Siri on iPhone, Mac &amp; Apple Watch. Keep your hands clean while cooking or training—just talk, confirm, and move on.</p>
+            <div class="eco-flow" aria-label="Example Alexa voice flow">
+              <span class="eco-step">“Alexa, open my vantage”</span>
+              <span class="eco-arrow" aria-hidden="true">→</span>
+              <span class="eco-step">“180g chicken &amp; 2 chapatis”</span>
+              <span class="eco-arrow" aria-hidden="true">→</span>
+              <span class="eco-step eco-step-ok">Logged + macro recap</span>
+            </div>
+            <ul class="eco-bullets">
+              <li><strong>Proactive Echo speech:</strong> Hear instant spoken alerts when a table crosses a limit, plus scheduled 8 AM daily focus &amp; 9 PM check-in briefings.</li>
+              <li><strong>Siri &amp; Apple Watch ready:</strong> 1-click live multi-turn Shortcuts voice conversation with Double Back Tap or Action Button support.</li>
+            </ul>
+            <div class="feature-tags">
+              <span class="tag">6-Digit Echo Pairing</span>
+              <span class="tag">Daily Voice Briefings</span>
+              <span class="tag">Siri &amp; Watch Shortcuts</span>
+            </div>
+          </article>
+
+          <article class="eco-card eco-card-health">
+            <div class="eco-card-top">
+              <div class="eco-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+              </div>
+              <span class="eco-badge">iOS &amp; Android Health Ecosystems</span>
+            </div>
+            <h3>Apple Health &amp; Google Health Connect</h3>
+            <p>Bring your existing smartwatch and fitness ecosystem straight into Vantage. Map only the metrics you approve—steps, active &amp; resting burn, weight, body fat, sleep, heart rate, blood pressure, and hydration.</p>
+            <div class="eco-flow" aria-label="Example health ecosystem sync flow">
+              <span class="eco-step">Apple Health / Health Connect</span>
+              <span class="eco-arrow" aria-hidden="true">→</span>
+              <span class="eco-step">Field-level mapping</span>
+              <span class="eco-arrow" aria-hidden="true">→</span>
+              <span class="eco-step eco-step-ok">TDEE &amp; trends live</span>
+            </div>
+            <ul class="eco-bullets">
+              <li><strong>Android &amp; Wear OS:</strong> Native Google Health Connect bridge (Samsung Health, Fitbit, Pixel Watch, Garmin), Tasker webhooks, or JSON/CSV import.</li>
+              <li><strong>iPhone &amp; Apple Watch:</strong> Native HealthKit sync, Apple Shortcuts automation, or Health Auto Export import—always consent-based and revocable.</li>
+            </ul>
+            <div class="feature-tags">
+              <span class="tag">Apple HealthKit (iOS)</span>
+              <span class="tag">Google Health Connect (Android)</span>
+              <span class="tag">JSON / CSV Export Import</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <p class="section-eyebrow">Features</p>
@@ -515,12 +609,12 @@
             <div class="feature-icon" aria-hidden="true">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6"/><path d="m16 6-4 4-4-4"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 17.5h.01"/><path d="M11 17.5h.01"/></svg>
             </div>
-            <h3>Optional Connectors &amp; Bonus Vault</h3>
-            <p>Keep logging pure, or connect Apple Health, Google Health Connect, Alexa Voice, and CDSL statements. Spin up custom tables for habits, blood pressure, or net worth in the same workspace.</p>
+            <h3>Custom IoT, Voice &amp; Health Connectors</h3>
+            <p>Keep logging pure, or connect BLE smart scales, ESP32 sensors, Alexa Echo speakers, Apple Health, Google Health Connect, and CDSL statements. Map any external feed into any table with one click.</p>
             <div class="feature-tags">
-              <span class="tag">Apple Health &amp; Alexa</span>
-              <span class="tag">Health Connect</span>
-              <span class="tag">CDSL &amp; custom tables</span>
+              <span class="tag">Custom IoT &amp; BLE Scales</span>
+              <span class="tag">Alexa &amp; Siri Voice</span>
+              <span class="tag">Apple Health &amp; Health Connect</span>
             </div>
           </article>
 
@@ -540,7 +634,7 @@
       </div>
     </section>
 
-    <section id="pricing" class="section section-alt">
+    <section id="pricing" class="section">
       <div class="container">
         <div class="section-head section-head-centered">
           <p class="section-eyebrow">Pricing &amp; Early Access</p>
@@ -606,7 +700,7 @@
               </li>
               <li>
                 <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-                <span>Apple Health / Health Connect / Alexa Voice / CDSL connectors</span>
+                <span>Apple Health, Google Health Connect, Alexa Voice &amp; Custom IoT / BLE Scale sync</span>
               </li>
               <li>
                 <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
@@ -627,7 +721,7 @@
       </div>
     </section>
 
-    <section id="privacy" class="section">
+    <section id="privacy" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <p class="section-eyebrow">Privacy &amp; Support</p>

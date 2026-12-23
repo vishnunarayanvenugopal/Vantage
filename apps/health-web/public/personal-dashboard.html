@@ -10,13 +10,13 @@
   <title>Vantage · Data visualisation and tracking</title>
   <link rel="stylesheet" href="/tracker-demo.css?v=m15">
   <link rel="stylesheet" href="/personal-dashboard.css?v=m34">
-  <link rel="stylesheet" href="/personal-compose.css?v=m34">
+  <link rel="stylesheet" href="/personal-compose.css?v=m35">
   <link rel="stylesheet" href="/personal-chat-chart.css?v=m30">
-  <link rel="stylesheet" href="/quick-features.css?v=m34">
-  <link rel="stylesheet" href="/daily-audit-panel.css?v=m30">
+  <link rel="stylesheet" href="/quick-features.css?v=m35">
+  <link rel="stylesheet" href="/daily-audit-panel.css?v=m31">
   <link rel="stylesheet" href="/voice-live.css?v=m15">
-  <link rel="modulepreload" href="/personal-compose.js?v=m34">
-  <link rel="modulepreload" href="/daily-audit-panel.js?v=m30">
+  <link rel="modulepreload" href="/personal-compose.js?v=m35">
+  <link rel="modulepreload" href="/daily-audit-panel.js?v=m32">
   <link rel="modulepreload" href="/mobile-offline-queue.js">
   <link rel="modulepreload" href="/personal-chat-chart.js">
   <link rel="modulepreload" href="/legos/draw.js">
@@ -31,10 +31,10 @@
   <link rel="modulepreload" href="/legos/progress.js">
   <link rel="modulepreload" href="/legos/line.js">
   <link rel="modulepreload" href="/legos/bars.js">
-  <script type="module" src="/personal-dashboard.js?v=m34"></script>
+  <script type="module" src="/personal-dashboard.js?v=m36"></script>
   <script type="module" src="/onboarding-walkthrough.js?v=m30"></script>
-  <script type="module" src="/quick-features.js?v=m30"></script>
-  <script type="module" src="/daily-audit-panel.js?v=m30"></script>
+  <script type="module" src="/quick-features.js?v=m31"></script>
+  <script type="module" src="/daily-audit-panel.js?v=m32"></script>
   <script type="module" src="/voice-live.js?v=m31"></script>
   <script type="module" src="/document-import.js?v=m33"></script>
 </head>
@@ -342,6 +342,7 @@
           </select></label>
           <label>Activity<input name="activity" type="number" min="1" max="2.5" step="0.1" title="1.2 rest to 1.9 very active"></label>
           <label class="qf-field-full">Goal<input name="goal" maxlength="200" placeholder="What you are working toward…"></label>
+          <label class="qf-field-full">Assistant &amp; coaching style<input name="style" maxlength="300" placeholder="e.g. Casual, warm, direct, data-backed, with a short mindset cue…"></label>
         </div>
         <details class="qf-sub-details" open>
           <summary>Saved numbers</summary>
@@ -354,6 +355,29 @@
         <p role="alert" class="form-error"></p>
         <button>Save profile</button>
       </form>
+
+      <section id="target-align-section" class="qf-settings-group" aria-labelledby="target-align-title">
+        <div class="qf-target-head">
+          <h3 id="target-align-title">Target evaluation &amp; goal alignment</h3>
+          <span id="target-align-badge" class="qf-tile-badge" hidden></span>
+        </div>
+        <p class="hint">Audit your stored targets against recent trends or shift your overall objective across any table. Nothing changes until you review and approve.</p>
+        <ul id="target-align-drift" class="qf-target-drift" hidden></ul>
+        <div class="qf-target-presets" role="group" aria-label="Objective presets">
+          <button type="button" class="quiet qf-target-preset-btn" data-align-preset="Realign dependent targets to my latest measured baseline and 7-day rolling trends">Realign to progress</button>
+          <button type="button" class="quiet qf-target-preset-btn" data-align-preset="Switch from active reduction to sustainable maintenance around current baseline">Maintenance</button>
+          <button type="button" class="quiet qf-target-preset-btn" data-align-preset="Shift to balanced sustainable health and recovery without aggressive targets">Balanced lifestyle</button>
+          <button type="button" class="quiet qf-target-preset-btn" data-align-preset="Recalibrate targets for higher performance and progressive overload">Step up performance</button>
+        </div>
+        <label class="qf-field-full">Objective or shift (optional)
+          <input id="target-align-objective" type="text" maxlength="380" placeholder="Leave blank for full consistency audit, or describe your new objective…" autocomplete="off">
+        </label>
+        <div class="setup-copy-actions">
+          <button id="target-align-eval-btn" type="button">Evaluate targets</button>
+        </div>
+        <p id="target-align-status" class="hint" role="status" aria-live="polite"></p>
+        <div id="target-align-proposal" class="qf-target-proposal" hidden></div>
+      </section>
 
       <section class="qf-settings-group" aria-label="Appearance">
         <div class="theme-picker" aria-label="Appearance">
@@ -414,6 +438,13 @@
             <span class="qf-tile-label">Connectors</span>
             <span class="qf-tile-badge">Auto-sync</span>
           </button>
+          <button type="button" class="qf-integration-tile" data-integration-target="reminders-settings" aria-expanded="false">
+            <span class="qf-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 0 0-6 6v3.5L4.5 15.5h15L18 13.5V10a6 6 0 0 0-6-6Zm-2 14a2 2 0 0 0 4 0"/></svg>
+            </span>
+            <span class="qf-tile-label">Reminders</span>
+            <span class="qf-tile-badge" id="reminders-tile-badge">Alerts</span>
+          </button>
         </div>
 
         <section id="alexa-settings" class="qf-integration-panel" aria-labelledby="alexa-title" hidden>
@@ -457,6 +488,7 @@
           <p class="hint">Say <strong>&ldquo;Hey Siri, Vantage&rdquo;</strong> or click <strong>Vantage</strong> in your Menu Bar / Home Screen to start a live multi-turn voice conversation — reply <em>&ldquo;yes&rdquo;</em> to confirm saves, ask follow-ups, or say <em>&ldquo;done&rdquo;</em> (or pause) to hang up. Installed an older silent Shortcut? Click below and choose <strong>Replace</strong>.</p>
           <div class="setup-copy-actions">
             <button id="siri-install-shortcut-btn" type="button">1-Click Add to Mac &amp; iPhone</button>
+            <button id="apple-health-shortcut-btn" type="button" class="quiet">1-Click Add Apple Health Sync (iPhone)</button>
             <button id="siri-copy-token-btn" type="button" class="quiet" hidden>Copy token again</button>
             <button id="siri-token-btn" type="button" class="quiet" hidden>New token</button>
           </div>
@@ -470,13 +502,58 @@
         </section>
 
         <section id="connectors-settings" class="qf-integration-panel" aria-labelledby="connectors-title" hidden>
-          <h2 id="connectors-title">Connected data sources</h2>
-          <p class="hint">Map external device or CSV feeds (such as Apple Health, Health Connect, or statements) into your tables.</p>
-          <div id="connectors-list" class="setup-copy-actions"></div>
+          <h2 id="connectors-title">Health ecosystems &amp; custom devices</h2>
+          <p class="hint">Connect <strong>Apple Health (iOS)</strong>, <strong>Google Health Connect (Android)</strong>, <strong>Smart BLE Scales</strong>, or <strong>Custom ESP32 / IoT devices</strong> directly into your tables.</p>
+          <div id="connectors-source-tabs" class="qf-conn-tabs" role="tablist" aria-label="Data source"></div>
+          <p id="connectors-source-desc" class="hint"></p>
+          <div id="connectors-list" class="qf-conn-list"></div>
           <div class="setup-copy-actions">
+            <button id="connectors-apple-shortcut-btn" type="button">1-Click Apple Health Auto-Sync (iPhone)</button>
             <button id="connectors-sync-btn" type="button" class="quiet">Sync now</button>
+            <button id="connectors-token-btn" type="button" class="quiet">Get Sync Token</button>
+            <button id="connectors-pair-code-btn" type="button" class="quiet">Get 6-Digit Adapter Code</button>
+            <button id="connectors-health-file-btn" type="button" class="quiet">Import Health JSON/CSV</button>
+            <input id="connectors-health-file-input" type="file" accept=".json,.csv,application/json,text/csv" hidden>
+          </div>
+          <div id="connectors-token-box" class="qf-alexa-box" hidden>
+            <p class="hint" id="connectors-token-meta"></p>
+            <pre id="connectors-token-snippet" class="qf-conn-code"></pre>
+            <div class="setup-copy-actions">
+              <button id="connectors-copy-token-btn" type="button" class="quiet">Copy token</button>
+              <button id="connectors-copy-snippet-btn" type="button" class="quiet">Copy setup snippet</button>
+            </div>
           </div>
           <p id="connectors-status" class="hint" role="status"></p>
+        </section>
+
+        <section id="reminders-settings" class="qf-integration-panel" aria-labelledby="reminders-title" hidden>
+          <h2 id="reminders-title">Preferred notification mode &amp; reminders</h2>
+          <p class="hint">Choose where Vantage delivers scheduled reminders and daily check-ins. You can also create or change reminders directly in chat.</p>
+          <div class="setup-copy-actions" role="group" aria-label="Preferred delivery channels">
+            <label class="memory-learn"><input id="notif-ch-messaging" type="checkbox" checked> Connected messaging app</label>
+            <label class="memory-learn"><input id="notif-ch-voice" type="checkbox"> Voice speaker check-in</label>
+            <label class="memory-learn"><input id="notif-ch-web" type="checkbox"> Web &amp; browser alerts</label>
+          </div>
+          <div class="setup-copy-actions">
+            <button id="notif-save-prefs-btn" type="button" class="quiet">Save preferred mode</button>
+            <button id="notif-browser-perm-btn" type="button" class="quiet">Enable browser notifications</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--line,#e5e7eb);margin:10px 0;">
+          <div class="setup-copy-actions">
+            <input id="rem-new-title" type="text" placeholder="Reminder label…" maxlength="160" aria-label="Reminder label" style="flex:2;min-width:160px;">
+            <input id="rem-new-time" type="time" value="08:30" aria-label="Reminder time" style="min-width:110px;">
+            <select id="rem-new-days" class="qf-alexa-select" aria-label="Repeat days">
+              <option value="daily">Daily</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="weekends">Weekends</option>
+            </select>
+          </div>
+          <div class="setup-copy-actions">
+            <input id="rem-new-log" type="text" placeholder="Optional 1-tap quick-log text (leave blank for simple check-off)" maxlength="200" aria-label="Optional quick-log command" style="flex:1;min-width:200px;">
+            <button id="rem-add-btn" type="button">Add reminder</button>
+          </div>
+          <div id="reminders-list" class="qf-conn-list" style="margin-top:8px;"></div>
+          <p id="reminders-status" class="hint" role="status"></p>
         </section>
       </section>
 

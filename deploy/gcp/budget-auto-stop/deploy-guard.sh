@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Wires a Pub/Sub topic + Cloud Function to hard-stop vantage-prod when monthly budget is reached.
+# Wires a Pub/Sub topic + Cloud Function to hard-stop the Vantage VM when monthly budget is reached.
 : "${GCP_PROJECT:?Set GCP_PROJECT}"
 : "${BILLING_ACCOUNT:?Set BILLING_ACCOUNT (e.g. 012345-6789AB-CDEF01)}"
-REGION="${GCP_REGION:-asia-south1}"
-ZONE="${GCP_ZONE:-asia-south1-a}"
-VM_NAME="${VANTAGE_VM:-vantage-prod}"
+REGION="${GCP_REGION:-us-central1}"
+ZONE="${GCP_ZONE:-us-central1-a}"
+VM_NAME="${VANTAGE_VM:-vantage-vm}"
 TOPIC="vantage-budget-alerts"
 
 gcloud services enable pubsub.googleapis.com cloudfunctions.googleapis.com cloudbuild.googleapis.com run.googleapis.com

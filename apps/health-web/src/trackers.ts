@@ -333,8 +333,20 @@ export function amendsTodayRow(
   const numSet = new Set(numFieldNames);
 
   for (const name of numFieldNames) {
-    if (!blankValue(incoming[name]) && !blankValue(existing[name])) {
+    const inBlank = blankValue(incoming[name]);
+    const exBlank = blankValue(existing[name]);
+    if (!inBlank && !exBlank) {
       if (Number(incoming[name]) !== Number(existing[name])) return false;
+    } else if (!inBlank && exBlank) {
+      // A previously stored row has a blank numeric field while the new row carries an explicit numeric value:
+      // only treat as an amendment when the table has a unit+quantity pair and this is a derived field being filled in.
+      const unitFld = fields ? detectUnitField(fields, timeField, keyField) : undefined;
+      const qtyFld = fields ? detectQuantityField(fields, timeField, keyField) : undefined;
+      const isDerivedFill = Boolean(unitFld && qtyFld && name !== qtyFld.name && !blankValue(existing[qtyFld.name]));
+      if (!isDerivedFill) return false;
+    } else if (inBlank && !exBlank) {
+      const unitFld = fields ? detectUnitField(fields, timeField, keyField) : undefined;
+      if (!unitFld) return false;
     }
   }
 
@@ -344,6 +356,9 @@ export function amendsTodayRow(
   for (const name of checkNames) {
     if (blankValue(incoming[name])) continue;
     if (blankValue(existing[name])) return true;
+    const fieldMeta = fields?.find(f => f.name === name);
+    // A different time-slot/category choice (e.g. Morning vs Evening) on a table with a unit+quantity pair is a separate sitting, not an overwrite!
+    if (fieldMeta?.type === 'choice' && fields && detectUnitField(fields, timeField, keyField)) continue;
     if (!numSet.has(name) && String(incoming[name]).trim() !== String(existing[name]).trim()) return true;
   }
   return false;
@@ -364,29 +379,45 @@ export function nameTokens(value: unknown): string[] {
   return (stripped.length > 0 ? stripped : tokens).sort();
 }
 
-function withinOneEditLongWord(a: string, b: string): boolean {
-  if (Math.min(a.length, b.length) < 8) return false;
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let i = 0;
-  let j = 0;
-  let edits = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      i += 1;
-      j += 1;
-    } else {
-      edits += 1;
-      if (edits > 1) return false;
-      if (a.length > b.length) i += 1;
-      else if (b.length > a.length) j += 1;
-      else {
-        i += 1;
-        j += 1;
+function singularToken(token: string): string {
+  if (token.length >= 5 && token.endsWith('ies')) return `${token.slice(0, -3)}y`;
+  if (token.length >= 4 && token.endsWith('s') && !token.endsWith('ss')) return token.slice(0, -1);
+  return token;
+}
+
+function damerauDistanceBounded(a: string, b: string, maxDist: number): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i]![0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0]![j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    let rowMin = maxDist + 1;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        (dp[i - 1]![j] ?? 0) + 1,
+        (dp[i]![j - 1] ?? 0) + 1,
+        (dp[i - 1]![j - 1] ?? 0) + cost
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, (dp[i - 2]![j - 2] ?? 0) + 1);
       }
+      dp[i]![j] = best;
+      if (best < rowMin) rowMin = best;
     }
+    if (rowMin > maxDist) return maxDist + 1;
   }
-  if (i < a.length || j < b.length) edits += 1;
-  return edits <= 1;
+  return dp[m]![n] ?? maxDist + 1;
+}
+
+function orderedSingularCompact(value: unknown): string {
+  const tokens = String(value ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const stripped = tokens.filter(token => !nameQualifiers.has(token));
+  const active = stripped.length > 0 ? stripped : tokens;
+  return active.map(singularToken).join('');
 }
 
 export function namesMatch(left: unknown, right: unknown): boolean {
@@ -396,9 +427,26 @@ export function namesMatch(left: unknown, right: unknown): boolean {
   if (a === b) return true;
   const leftTokens = nameTokens(left);
   const rightTokens = nameTokens(right);
-  if (leftTokens.length > 0 && leftTokens.join('\0') === rightTokens.join('\0')) return true;
-  if (leftTokens.length === 1 && rightTokens.length === 1 && withinOneEditLongWord(leftTokens[0]!, rightTokens[0]!)) {
-    return true;
+  if (!leftTokens.length || !rightTokens.length) return false;
+  if (leftTokens.join('\0') === rightTokens.join('\0')) return true;
+
+  const leftSingular = leftTokens.map(singularToken);
+  const rightSingular = rightTokens.map(singularToken);
+  if (leftSingular.join('\0') === rightSingular.join('\0')) return true;
+
+  // Compound-word / space-collapsed exact match in natural word order (e.g. "peanutbutter" === "peanut butter")
+  const orderedA = orderedSingularCompact(left);
+  const orderedB = orderedSingularCompact(right);
+  if (orderedA.length >= 5 && orderedA === orderedB) return true;
+
+  // Typo-tolerant Damerau-Levenshtein match on same-initial-letter labels
+  // (e.g. "reversatrol" <-> "resveratrol", "sumdlower seed" <-> "sunflower seeds")
+  const minLen = Math.min(orderedA.length, orderedB.length);
+  if (minLen >= 6 && orderedA[0] === orderedB[0]) {
+    const allowed = minLen >= 9 ? 2 : 1;
+    if (damerauDistanceBounded(orderedA, orderedB, allowed) <= allowed) {
+      return true;
+    }
   }
   return false;
 }

@@ -1,6 +1,6 @@
 import { clockText, searchText } from './legos/format.js';
-import { createCardOverflowMenu, initCompose, loadActiveView, renderSpec, stopVoice } from './personal-compose.js?v=m34';
-import { initDailyAudit, refreshDailyAudit } from './daily-audit-panel.js?v=m30';
+import { createCardOverflowMenu, initCompose, loadActiveView, renderSpec, stopVoice } from './personal-compose.js?v=m35';
+import { initDailyAudit, refreshDailyAudit } from './daily-audit-panel.js?v=m32';
 import { bindVoicePicker } from './personal-speech.js';
 import { createOfflineQueue } from './mobile-offline-queue.js';
 
@@ -342,7 +342,10 @@ function openSettings() {
   stopVoice();
   const element = get('profile-form');
   element.reset();
-  for (const field of ['heightCm', 'age', 'gender', 'goal', 'activity']) element.elements.namedItem(field).value = profile?.[field] ?? '';
+  for (const field of ['heightCm', 'age', 'gender', 'goal', 'activity', 'style']) {
+    const ctrl = element.elements.namedItem(field);
+    if (ctrl) ctrl.value = profile?.[field] ?? '';
+  }
   get('profile-value-list').replaceChildren();
   for (const item of Array.isArray(profile?.values) ? profile.values : []) addProfileValueRow(item);
   syncProfileValueAdd();
@@ -373,6 +376,7 @@ form('profile-form', async fields => {
     age: fields.age.value ? fields.age.valueAsNumber : null,
     gender: fields.gender.value || null, goal: fields.goal.value.trim() || null,
     activity: fields.activity.value ? fields.activity.valueAsNumber : null,
+    style: fields.style ? (fields.style.value.trim() || null) : undefined,
     values
   });
   get('settings-dialog').close();

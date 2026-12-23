@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
-import { conversationTurn, type ConversationTurnInput } from '../apps/health-web/src/conversation-runtime.js';
+import { conversationTurn, isHypotheticalInquiryWithoutLogCommand, isQualityReviewFlagRequest, isStatusVerificationQuestion, type ConversationTurnInput } from '../apps/health-web/src/conversation-runtime.js';
+import { stageDecision } from '../apps/health-web/src/pending-stage.js';
 import { registerFillSource, unregisterFillSource } from '../apps/health-web/src/field-fill.js';
 import { saveTableSettings } from '../apps/health-web/src/table-settings.js';
 import {
+  amendsTodayRow,
   hasPositiveDerivedValues,
   isDiscreteCountUnit,
   listEntries,
@@ -482,5 +484,329 @@ describe('generic row guards, scaling, dedup, and claim safety (Supplies & Pages
     expect(replyClaimsNewSave('Saved 42 pages to your log.')).toBe(true);
     expect(replyClaimsNewSave('Saved? Shall I confirm it?')).toBe(false);
     expect(stagedNotSavedInstruction()).toMatch(/not saved yet/);
+  });
+
+  it('keeps multi-set rows with a blank historical numeric column and same-day different-slot items as separate rows instead of overwriting via amendsTodayRow', () => {
+    const setsFields: TrackerField[] = [
+      { name: 'on_date', label: 'Date', type: 'date', required: true },
+      { name: 'activity', label: 'Activity', type: 'text', required: true },
+      { name: 'resistance', label: 'Resistance', type: 'number', required: false },
+      { name: 'count_done', label: 'Count', type: 'count', required: false },
+      { name: 'round_no', label: 'Round', type: 'count', required: false },
+      { name: 'tag', label: 'Tag', type: 'text', required: false }
+    ];
+    // Earlier row omitted round_no (blank), incoming row specifies round_no=1, 2, 3 -> distinct rounds, NOT an amend overwrite!
+    expect(
+      amendsTodayRow(
+        setsFields,
+        { on_date: '2026-12-20', activity: 'Press', resistance: 30, count_done: 12, round_no: 2, tag: 'Focus' },
+        { on_date: '2026-12-20', activity: 'Press', resistance: 30, count_done: 12, tag: 'Warm' },
+        'activity',
+        'on_date'
+      )
+    ).toBe(false);
+
+    // Same-day item in a different choice slot (Morning vs Evening) on a unit+quantity table is a second sitting, NOT an overwrite!
+    const slottedSupplies: TrackerField[] = [
+      ...suppliesContract.fields,
+      { name: 'slot', label: 'Slot', type: 'choice', choices: ['Morning', 'Evening'], required: false }
+    ];
+    expect(
+      amendsTodayRow(
+        slottedSupplies,
+        { on_date: '2026-12-20', item: 'resin', qty: 1, unit: 'count', mass_g: 100, sheets: 10, slot: 'Evening' },
+        { on_date: '2026-12-20', item: 'resin', qty: 1, unit: 'count', mass_g: 100, sheets: 10, slot: 'Morning' },
+        'item',
+        'on_date'
+      )
+    ).toBe(false);
+  });
+
+  it('merges multiple staged row commits on the same table into one tracker-batch so none are lost', () => {
+    const first = {
+      kind: 'tracker-commit' as const,
+      trackerId: 'trk-1',
+      name: 'Supplies',
+      values: { item: 'ink', qty: 1 },
+      occurredAt: '2026-12-20T10:00:00.000Z',
+      timeZone: 'UTC',
+      idempotencyKey: 'k1'
+    };
+    const second = {
+      kind: 'tracker-commit' as const,
+      trackerId: 'trk-1',
+      name: 'Supplies',
+      values: { item: 'tape', qty: 2 },
+      occurredAt: '2026-12-20T10:00:01.000Z',
+      timeZone: 'UTC',
+      idempotencyKey: 'k2'
+    };
+    const decision = stageDecision([{ pending: first, tableKey: 'rows:trk-1' }], second);
+    expect(decision.allowed).toBe(true);
+    if (decision.allowed) {
+      expect(decision.merged).toEqual({
+        kind: 'tracker-batch',
+        trackerId: 'trk-1',
+        name: 'Supplies',
+        entries: [
+          { values: first.values, occurredAt: first.occurredAt, timeZone: first.timeZone, idempotencyKey: 'k1' },
+          { values: second.values, occurredAt: second.occurredAt, timeZone: second.timeZone, idempotencyKey: 'k2' }
+        ]
+      });
+    }
+  });
+
+  it('blocks premature saves on hypothetical inquiries ("how about...", "can I...", "dont log") while enforcing saves on explicit add commands', async () => {
+    expect(isHypotheticalInquiryWithoutLogCommand('How about 1 binder and 2 markers')).toBe(true);
+    expect(isHypotheticalInquiryWithoutLogCommand('Can i use 5 sheets tonight')).toBe(true);
+    expect(isHypotheticalInquiryWithoutLogCommand('Add 1 binder and 2 markers')).toBe(false);
+    expect(isHypotheticalInquiryWithoutLogCommand('How about 1 binder — log it')).toBe(false);
+
+    const pool = createMemoryPool();
+    await saveTracker(pool, workspace, owner, suppliesContract);
+
+    // 1. Hypothetical turn where model tries to call tracker.propose -> blocked cleanly, 0 rows saved!
+    let stepHyp = 0;
+    const hypTurn = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-hyp-guard',
+      message: 'How about 2 binders and 5 markers',
+      generate: async () => {
+        stepHyp += 1;
+        if (stepHyp === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'tracker.propose',
+              input: { name: 'Supplies', rows: [{ item: 'binder', qty: 2, unit: 'count' }] }
+            }),
+            model: 'test'
+          };
+        }
+        return {
+          text: JSON.stringify({
+            action: 'final',
+            reply: 'Two binders and five markers fit your targets well — let me know if you want me to log them!',
+            did: ['none']
+          }),
+          model: 'test'
+        };
+      }
+    }));
+    expect(pool.entries).toHaveLength(0);
+    expect(hypTurn.reply).toMatch(/fit your targets/i);
+
+    // 2. Explicit "Add 1 binder" where model forgets to call tracker.propose on step 1 -> bounced back so it actually saves!
+    let stepAdd = 0;
+    const addTurn = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-explicit-add',
+      message: 'Add 1 binder',
+      generate: async () => {
+        stepAdd += 1;
+        if (stepAdd === 1) {
+          // Model tries to reply from chat context without calling tracker.propose
+          return {
+            text: JSON.stringify({
+              action: 'final',
+              reply: 'Here is your current summary with 1 binder.',
+              did: ['none']
+            }),
+            model: 'test'
+          };
+        }
+        if (stepAdd === 2) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'tracker.propose',
+              input: { name: 'Supplies', values: { item: 'binder', qty: 1, unit: 'count', mass_g: 50, sheets: 20 } }
+            }),
+            model: 'test'
+          };
+        }
+        return {
+          text: JSON.stringify({
+            action: 'final',
+            reply: 'Logged 1 binder. Undo removes this.',
+            did: ['saved']
+          }),
+          model: 'test'
+        };
+      }
+    }));
+    expect(stepAdd).toBe(3);
+    expect(pool.entries).toHaveLength(1);
+    expect(addTurn.reply).toMatch(/Logged 1 binder/i);
+  });
+
+  it('blocks duplicate adds on status-check questions, tolerates extra keys on tool JSON, and intercepts quality-review flags', async () => {
+    expect(isStatusVerificationQuestion('Is binder added already')).toBe(true);
+    expect(isStatusVerificationQuestion('Did you log the notebook already?')).toBe(true);
+    expect(isStatusVerificationQuestion('Add 1 binder')).toBe(false);
+    expect(isQualityReviewFlagRequest('No flat this for review')).toBe(true);
+    expect(isQualityReviewFlagRequest('Flag this for review')).toBe(true);
+
+    const pool = createMemoryPool();
+    await saveTracker(pool as unknown as Pool, workspace, owner, suppliesContract);
+
+    // 1. Extra keys ("did", "tables") on action:"tool" must NOT reject the tool call into a No-JSON loop!
+    let toolCalls = 0;
+    const extraKeyTurn = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-extra-keys',
+      message: 'Add 2 binders',
+      generate: async () => {
+        toolCalls += 1;
+        if (toolCalls === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'tracker.propose',
+              input: { name: 'Supplies', values: { item: 'binder', qty: 2, unit: 'count', mass_g: 100, sheets: 40 } },
+              did: ['saved'],
+              tables: ['Supplies']
+            }),
+            model: 'test'
+          };
+        }
+        return {
+          text: JSON.stringify({ action: 'final', reply: 'Logged 2 binders.', did: ['saved'] }),
+          model: 'test'
+        };
+      }
+    }));
+    expect(toolCalls).toBe(2);
+    expect(pool.entries).toHaveLength(1);
+    expect(extraKeyTurn.reply).toMatch(/Logged 2 binders/i);
+
+    // 2. Status verification question ("Is binder added already") must NEVER save a duplicate row!
+    let checkStep = 0;
+    const statusTurn = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-status-check',
+      message: 'Is binder added already',
+      generate: async () => {
+        checkStep += 1;
+        if (checkStep === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'tracker.propose',
+              input: { name: 'Supplies', values: { item: 'binder', qty: 2, unit: 'count', mass_g: 100, sheets: 40 } }
+            }),
+            model: 'test'
+          };
+        }
+        return {
+          text: JSON.stringify({ action: 'final', reply: 'Yes, 2 binders are already logged for today.', did: ['none'] }),
+          model: 'test'
+        };
+      }
+    }));
+    expect(pool.entries).toHaveLength(1);
+    expect(statusTurn.reply).toMatch(/already logged/i);
+
+    // 3. Quality review flag ("No flat this for review") replies cleanly without saving tracker rows
+    const flagTurn = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-flag-review',
+      message: 'No flat this for review'
+    }));
+    expect(pool.entries).toHaveLength(1);
+    expect(flagTurn.reply).toMatch(/flagged the previous reply for quality review/i);
+  });
+
+  it('finds spacing/phrase variants in table.query fallback and canonicalizes keyField on unitless keyed tables', async () => {
+    const drillsContract: TrackerContract = {
+      name: 'Drills',
+      timeField: 'on_date',
+      fields: [
+        { name: 'on_date', label: 'Date', type: 'date', required: true },
+        { name: 'drill', label: 'Drill', type: 'text', role: 'label', required: true },
+        { name: 'level', label: 'Level', type: 'number', required: false },
+        { name: 'tries', label: 'Tries', type: 'count', required: false }
+      ]
+    };
+    const pool = createMemoryPool();
+    const savedTracker = await saveTracker(pool as unknown as Pool, workspace, owner, drillsContract);
+    await saveEntry(
+      pool as unknown as Pool, workspace, owner, owner, savedTracker.id,
+      { on_date: '2026-12-19', drill: 'Cable pulldown', level: 60, tries: 12 },
+      '2026-12-19T10:00:00.000Z', 'UTC', 'seed-1'
+    );
+    await saveEntry(
+      pool as unknown as Pool, workspace, owner, owner, savedTracker.id,
+      { on_date: '2026-12-19', drill: 'Ribbon pull down tool', level: 32, tries: 15 },
+      '2026-12-19T10:15:00.000Z', 'UTC', 'seed-2'
+    );
+
+    // 1. Query with spacing variant ("Cable pull down") must find "Cable pulldown"
+    let qStep = 0;
+    const spacingQuery = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-fuzzy-1',
+      message: 'What level did I do for Cable pull down?',
+      generate: async (msgs) => {
+        qStep += 1;
+        if (qStep === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'table.query',
+              input: { table: 'Drills', where: [{ field: 'drill', comparison: 'equals', value: 'Cable pull down' }] }
+            }),
+            model: 'test'
+          };
+        }
+        const toolMsg = msgs[msgs.length - 1]?.content ?? '';
+        expect(toolMsg).toContain('Cable pulldown');
+        expect(toolMsg).toContain('"level":"60"');
+        return { text: JSON.stringify({ action: 'final', reply: 'Last time you did level 60.', did: ['read'] }), model: 'test' };
+      }
+    }));
+    expect(spacingQuery.reply).toContain('60');
+
+    // 2. Query with phrase variant ("Wire ribbon push down") must find "Ribbon pull down tool" via token overlap
+    let qStep2 = 0;
+    const phraseQuery = await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-fuzzy-2',
+      message: 'What was my last Wire ribbon push down level?',
+      generate: async (msgs) => {
+        qStep2 += 1;
+        if (qStep2 === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'table.query',
+              input: { table: 'Drills', where: [{ field: 'drill', comparison: 'equals', value: 'Wire ribbon push down' }] }
+            }),
+            model: 'test'
+          };
+        }
+        const toolMsg = msgs[msgs.length - 1]?.content ?? '';
+        expect(toolMsg).toContain('Ribbon pull down tool');
+        expect(toolMsg).toContain('"level":"32"');
+        return { text: JSON.stringify({ action: 'final', reply: 'Last time you did level 32.', did: ['read'] }), model: 'test' };
+      }
+    }));
+    expect(phraseQuery.reply).toContain('32');
+
+    // 3. Logging spacing variant "Cable pull down" on a unitless keyed table canonicalizes to existing "Cable pulldown"
+    let logStep = 0;
+    await conversationTurn(makeTurnInput(pool, {
+      sessionKey: 'sess-canon-1',
+      message: 'Add Cable pull down level 58 tries 14',
+      generate: async () => {
+        logStep += 1;
+        if (logStep === 1) {
+          return {
+            text: JSON.stringify({
+              action: 'tool',
+              tool: 'tracker.propose',
+              input: { name: 'Drills', values: { drill: 'Cable pull down', level: 58, tries: 14 } }
+            }),
+            model: 'test'
+          };
+        }
+        return { text: JSON.stringify({ action: 'final', reply: 'Logged Cable pulldown.', did: ['saved'] }), model: 'test' };
+      }
+    }));
+    const latestEntry = pool.entries[pool.entries.length - 1];
+    expect(latestEntry?.values.drill).toBe('Cable pulldown');
   });
 });

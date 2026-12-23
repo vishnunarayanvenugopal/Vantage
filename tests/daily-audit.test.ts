@@ -225,6 +225,13 @@ function createAuditMemoryPool() {
         return { rows: [], rowCount: 1 };
       }
 
+      if (sql.includes('SELECT id FROM tracker_entries WHERE workspace = $1 AND owner = $2 AND id = ANY($3::uuid[])')) {
+        const [ws, own, ids] = params as [string, string, string[]];
+        const idSet = new Set(ids);
+        const rows = entries.filter(e => e.workspace === ws && e.owner === own && idSet.has(e.id)).map(e => ({ id: e.id }));
+        return { rows, rowCount: rows.length };
+      }
+
       if (sql.includes('FROM tracker_entries WHERE workspace=$1 AND owner=$2 AND retry_key=$3')) {
         const [ws, owner, retryKey] = params;
         const found = entries.find(e => e.workspace === ws && e.owner === owner && e.retryKey === retryKey);
@@ -863,5 +870,130 @@ describe('generic daily AI audit engine (Reading tracker)', () => {
         count: 1
       }
     ]);
+  });
+
+  it('preserves explicit zero-valued secondary derived columns against a single historical mis-logged outlier in keyBaselines', async () => {
+    const pool = createAuditMemoryPool();
+    const owner = 'reader-zero-col';
+    const labContract: TrackerContract = {
+      name: 'Samples',
+      timeField: 'on_date',
+      fields: [
+        { name: 'on_date', label: 'Date', type: 'date', required: true },
+        { name: 'reagent', label: 'Reagent', type: 'text', role: 'label', required: true },
+        { name: 'qty', label: 'Qty', type: 'number', role: 'quantity', required: false },
+        { name: 'unit', label: 'Unit', type: 'text', role: 'unit', required: false },
+        { name: 'mass_mg', label: 'Mass', type: 'number', required: false },
+        { name: 'residue_mg', label: 'Residue', type: 'number', required: false }
+      ]
+    };
+    const table = await saveTracker(pool, workspace, owner, labContract);
+
+    // 1 old corrupted row had mass_mg=0, residue_mg=1.6; 4 subsequent healthy rows have mass_mg=35, residue_mg=0!
+    await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-06', reagent: 'Polymer', qty: 1, unit: 'scoop', mass_mg: 0, residue_mg: 1.6 },
+      '2026-12-06T08:00:00.000Z', 'UTC', 'poly-old-bad'
+    );
+    for (const day of ['2026-12-10', '2026-12-14', '2026-12-18', '2026-12-19']) {
+      await saveEntry(
+        pool, workspace, owner, owner, table.id,
+        { on_date: day, reagent: 'Polymer', qty: 1, unit: 'scoop', mass_mg: 35, residue_mg: 0 },
+        `${day}T08:00:00.000Z`, 'UTC', `poly-${day}`
+      );
+    }
+
+    // Today's row also has mass_mg=35, residue_mg=0
+    await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-20', reagent: 'Polymer', qty: 1, unit: 'scoop', mass_mg: 35, residue_mg: 0 },
+      '2026-12-20T08:00:00.000Z', 'UTC', 'poly-today'
+    );
+
+    let capturedPrompt = '';
+    const res = await runDailyAuditForUser(pool, workspace, owner, {
+      localDate: '2026-12-20',
+      generate: async messages => {
+        capturedPrompt = String(messages.find(m => m.role === 'user')?.content ?? '');
+        return { text: JSON.stringify({ findings: [] }), model: 'test-pro' };
+      }
+    });
+
+    expect(res.newFindings).toBe(0);
+    // Verify keyBaselines passed to Stage B computed perUnit.residue_mg === 0 (not 1.6 from the single old corrupted row!)
+    pool.exchanges.push({
+      id: randomUUID(),
+      workspace,
+      owner,
+      startedAt: new Date('2026-12-20T08:00:00.000Z'),
+      localDate: '2026-12-20',
+      timeZone: 'UTC',
+      channel: 'typed',
+      question: 'Add 1 scoop Polymer',
+      reply: 'Saved Polymer.',
+      outcome: 'answered',
+      tools: [{ name: 'tracker.propose' }]
+    });
+    await runDailyAuditForUser(pool, workspace, owner, {
+      localDate: '2026-12-20',
+      dryRun: true,
+      generate: async messages => {
+        capturedPrompt = String(messages.find(m => m.role === 'user')?.content ?? '');
+        return { text: JSON.stringify({ findings: [] }), model: 'test-pro' };
+      }
+    });
+    const parsedDigest = JSON.parse(capturedPrompt) as { keyBaselines?: Array<{ key: string; perUnit: Record<string, number> }> };
+    const polymerBaseline = parsedDigest.keyBaselines?.find(b => b.key.toLowerCase() === 'polymer');
+    expect(polymerBaseline?.perUnit.mass_mg).toBe(35);
+    expect(polymerBaseline?.perUnit.residue_mg).toBe(0);
+  });
+
+  it('keeps resolved items out of active audit.items, does not re-propose dismissed items on re-run, and auto-prunes pending items whose entry was deleted', async () => {
+    const pool = createAuditMemoryPool();
+    const owner = 'reader-clean-queue';
+    const table = await saveTracker(pool, workspace, owner, readingContract);
+
+    await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-10', book: 'Foundation', pages: 10, unit: 'pages', minutes: 20, shelf: 'Fiction' },
+      '2026-12-10T10:00:00.000Z', 'UTC', 'found-base'
+    );
+    const todayA = await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-20', book: 'Foundation', pages: 10, unit: 'pages', minutes: 0, shelf: 'Fiction' },
+      '2026-12-20T10:00:00.000Z', 'UTC', 'found-today-a'
+    );
+    const todayB = await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-20', book: 'Foundation', pages: 5, unit: 'pages', minutes: 0, shelf: 'Fiction' },
+      '2026-12-20T12:00:00.000Z', 'UTC', 'found-today-b'
+    );
+
+    const firstRun = await runDailyAuditForUser(pool, workspace, owner, { localDate: '2026-12-20' });
+    expect(firstRun.audit.pendingCount).toBe(2);
+    expect(firstRun.audit.items).toHaveLength(2);
+    expect(firstRun.audit.runs).toHaveLength(1);
+
+    // Dismiss item A -> active items list shrinks to 1 (no ghost resolved cards in audit.items!), recentResolved has 1
+    const itemA = firstRun.audit.items.find(i => i.entryId === todayA.id)!;
+    const afterDismiss = await decideDailyAuditItem(pool, workspace, owner, { action: 'dismiss', itemId: itemA.id });
+    expect(afterDismiss.audit.pendingCount).toBe(1);
+    expect(afterDismiss.audit.items).toHaveLength(1);
+    expect(afterDismiss.audit.items[0]?.status).toBe('pending');
+    expect(afterDismiss.audit.recentResolved).toHaveLength(1);
+    expect(afterDismiss.audit.trust?.dismissedCount).toBe(1);
+
+    // Re-running audit on the same date does NOT resurrect dismissed item A!
+    const rerun = await runDailyAuditForUser(pool, workspace, owner, { localDate: '2026-12-20' });
+    expect(rerun.newFindings).toBe(0);
+    expect(rerun.audit.pendingCount).toBe(1);
+    expect(rerun.audit.items).toHaveLength(1);
+
+    // Delete underlying row B -> readDailyAuditState auto-prunes the stale pending item to 0 pending!
+    const idxB = pool.entries.findIndex(e => e.id === todayB.id);
+    if (idxB >= 0) pool.entries.splice(idxB, 1);
+    const afterRowDeleted = await readDailyAuditState(pool, workspace, owner);
+    expect(afterRowDeleted.pendingCount).toBe(0);
+    expect(afterRowDeleted.items).toHaveLength(0);
   });
 });

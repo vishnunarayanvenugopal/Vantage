@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { BuilderAdapter, Generation, Message } from '../../apps/builder/src/contracts.js';
 import { createComposerAgent } from '../../apps/health-web/src/composer-agent.js';
-import { defaultPageSpec, publicComposerCatalog, validatePageSpec } from '../../apps/health-web/src/page-spec.js';
+import { defaultPageSpec, layoutPage, publicComposerCatalog, validatePageSpec } from '../../apps/health-web/src/page-spec.js';
 
 it('publishes separate reusable data, UI and action catalogs', () => {
   const catalog = publicComposerCatalog();
@@ -127,4 +127,79 @@ it('makes a chart bigger once and keeps repeated follow-up layout requests stabl
   const repeated = await compose({ request: 'Make the weight chart bigger', current: bigger.pageSpec });
   expect(bigger.pageSpec.components.find(component => component.id === 'weight-chart')?.placement.span).toBe(12);
   expect(repeated.pageSpec).toEqual(bigger.pageSpec);
+});
+
+it('validates multi-series tables.series@1 with between fill, donut, and good-bad columns', () => {
+  const page = layoutPage({
+    title: 'Reading log board',
+    queries: [
+      {
+        id: 'pair',
+        source: 'tables.series@1',
+        params: {
+          name: 'Reading log',
+          days: 14,
+          request: JSON.stringify({ series: [{ name: 'Pages', key: 'pages' }, { name: 'Minutes', key: 'minutes' }] })
+        }
+      },
+      {
+        id: 'grouped',
+        source: 'tables.query@1',
+        params: {
+          name: 'Reading log',
+          days: 14,
+          request: JSON.stringify({ groupBy: [{ field: 'shelf' }], measures: [{ name: 'sum', field: 'pages' }] })
+        }
+      },
+      {
+        id: 'single',
+        source: 'tables.series@1',
+        params: {
+          name: 'Reading log',
+          days: 14,
+          request: JSON.stringify({ name: 'Pages' })
+        }
+      }
+    ],
+    components: [
+      {
+        id: 'multi',
+        lego: 'ui.line-multi@1',
+        title: 'Pages vs Minutes',
+        query: 'pair',
+        xField: 'localDate',
+        yFields: ['pages', 'minutes'],
+        goalComparator: 'at-least',
+        options: { fill: 'between', height: 'tall', legend: 'top' }
+      },
+      {
+        id: 'mix',
+        lego: 'ui.share-donut@1',
+        title: 'Shelf share',
+        query: 'grouped',
+        labelField: 'shelf',
+        valueField: 'sum_pages',
+        unit: 'pages',
+        options: { hole: 'large', centre: 'total', legend: 'right' }
+      },
+      {
+        id: 'daily',
+        lego: 'ui.columns-goal@1',
+        title: 'Daily pages',
+        query: 'single',
+        xField: 'localDate',
+        yField: 'value',
+        target: 30,
+        goalComparator: 'at-most',
+        unit: 'pages',
+        options: { palette: 'good-bad', reference: 'target', height: 'short' }
+      }
+    ]
+  });
+  expect(() => validatePageSpec(page)).not.toThrow();
+  expect(() => layoutPage({
+    title: 'Reading bad',
+    queries: [{ id: 'pair', source: 'tables.series@1', params: { name: 'Reading log', request: JSON.stringify({ series: [{ name: 'Pages', key: 'pages' }] }) } }],
+    components: [{ id: 'line', lego: 'ui.line-chart@1', title: 'Missing key', query: 'pair', xField: 'localDate', yField: 'not_declared' }]
+  })).toThrow(/Field not_declared is not produced by tables\.series@1/);
 });

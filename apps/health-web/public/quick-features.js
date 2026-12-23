@@ -1300,7 +1300,7 @@
     }
   }
 
-  const INTEGRATION_PANEL_IDS = ['alexa-settings', 'siri-settings', 'connectors-settings'];
+  const INTEGRATION_PANEL_IDS = ['alexa-settings', 'siri-settings', 'connectors-settings', 'reminders-settings'];
   const SETTINGS_TAB_STORAGE_KEY = 'vantage_settings_active_tab_v1';
   const SETTINGS_TABS = ['profile', 'voice', 'privacy'];
 
@@ -1372,14 +1372,637 @@
       void loadAlexaStatus();
       void loadEchoBriefingStatus();
     }
+    if (willOpen && targetId === 'reminders-settings') {
+      void loadNotificationSettings();
+    }
+    if (willOpen && targetId === 'connectors-settings') {
+      void loadConnectorsPanel();
+    }
+  }
+
+  let connectorsCatalog = null;
+  let connectorsMappings = [];
+  let connectorsTrackers = [];
+  let activeConnectorSourceId = 'apple-health';
+  let lastConnectorToken = '';
+  let lastConnectorSyncEndpoint = '';
+  let lastConnectorImportEndpoint = '';
+
+  function setConnectorsStatus(msg) {
+    const el = document.getElementById('connectors-status');
+    if (el) el.textContent = msg || '';
+  }
+
+  function buildConnectorSnippet(sourceId, syncEndpoint, importEndpoint, token) {
+    const maskedToken = token || '<YOUR_TOKEN>';
+    const today = new Date().toISOString().slice(0, 10);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    if (sourceId === 'apple-health') {
+      return [
+        '# Apple Health (iOS Shortcuts / Health Auto Export)',
+        `POST ${importEndpoint || syncEndpoint}`,
+        `Authorization: Bearer ${maskedToken}`,
+        'Content-Type: application/json',
+        '',
+        JSON.stringify({
+          source: 'apple-health',
+          format: 'json',
+          timeZone: tz,
+          payload: JSON.stringify({
+            samples: [
+              { metricKey: 'step_count', onDate: today, value: 8500 },
+              { metricKey: 'active_energy_burned', onDate: today, value: 480 }
+            ]
+          })
+        }, null, 2)
+      ].join('\n');
+    }
+    if (sourceId === 'health-connect') {
+      return [
+        '# Google Health Connect (Android App / Tasker / HTTP Shortcuts)',
+        `POST ${syncEndpoint}`,
+        `Authorization: Bearer ${maskedToken}`,
+        'Content-Type: application/json',
+        '',
+        JSON.stringify({
+          samples: [
+            { source: 'health-connect', metricKey: 'step_count', onDate: today, value: 8500, timeZone: tz, retryKey: `health-connect:step_count:${today}` },
+            { source: 'health-connect', metricKey: 'active_energy_burned', onDate: today, value: 480, timeZone: tz, retryKey: `health-connect:active_energy_burned:${today}` }
+          ]
+        }, null, 2)
+      ].join('\n');
+    }
+    const sampleMetric = sourceId === 'ble-scale' ? 'weight' : 'reading_value';
+    return [
+      `# ${sourceId} webhook (ESP32 / Python / Home Hub)`,
+      `curl -X POST "${syncEndpoint}" \\`,
+      `  -H "Authorization: Bearer ${maskedToken}" \\`,
+      '  -H "Content-Type: application/json" \\',
+      `  -d '${JSON.stringify({ samples: [{ source: sourceId, metricKey: sampleMetric, onDate: today, value: 1, timeZone: tz, retryKey: `${sourceId}:${sampleMetric}:${today}` }] })}'`
+    ].join('\n');
+  }
+
+  function renderConnectorsPanel() {
+    const tabsEl = document.getElementById('connectors-source-tabs');
+    const descEl = document.getElementById('connectors-source-desc');
+    const listEl = document.getElementById('connectors-list');
+    if (!tabsEl || !listEl || !connectorsCatalog) return;
+
+    const sources = Array.isArray(connectorsCatalog.sources) ? connectorsCatalog.sources : [];
+    if (!sources.some((s) => s.id === activeConnectorSourceId) && sources[0]) {
+      activeConnectorSourceId = sources[0].id;
+    }
+
+    tabsEl.replaceChildren();
+    for (const src of sources) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qf-conn-tab' + (src.id === activeConnectorSourceId ? ' is-active' : '');
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', src.id === activeConnectorSourceId ? 'true' : 'false');
+      btn.dataset.connectorSource = src.id;
+      const mappedCount = connectorsMappings.filter((m) => m.connector?.source === src.id && m.connector?.enabled).length;
+      btn.textContent = mappedCount > 0 ? `${src.label} (${mappedCount})` : src.label;
+      tabsEl.appendChild(btn);
+    }
+
+    const activeSrc = sources.find((s) => s.id === activeConnectorSourceId);
+    if (!activeSrc) return;
+
+    if (descEl) {
+      descEl.textContent = activeSrc.description
+        ? `${activeSrc.badge ? `[${activeSrc.badge}] ` : ''}${activeSrc.description}`
+        : (activeSrc.badge || '');
+    }
+
+    // Build flat table::field target choices for numeric fields across user's tables
+    const targetOptions = [];
+    for (const tracker of connectorsTrackers) {
+      const fields = Array.isArray(tracker.fields) ? tracker.fields : [];
+      for (const f of fields) {
+        if (f.name === tracker.timeField) continue;
+        if (f.type === 'number' || f.type === 'percent' || f.type === 'currency') {
+          targetOptions.push({
+            value: `${tracker.name}::${f.name}`,
+            label: `${tracker.name} → ${f.label || f.name}`
+          });
+        }
+      }
+    }
+
+    listEl.replaceChildren();
+    for (const metric of activeSrc.metrics || []) {
+      const existing = connectorsMappings.find(
+        (m) => m.connector?.source === activeSrc.id && m.connector?.metricKey === metric.key && m.connector?.enabled
+      );
+      const row = document.createElement('div');
+      row.className = 'qf-conn-row' + (existing ? ' is-mapped' : '');
+
+      const info = document.createElement('div');
+      info.className = 'qf-conn-metric';
+      const title = document.createElement('strong');
+      title.textContent = metric.label;
+      const meta = document.createElement('span');
+      meta.className = 'hint';
+      meta.textContent = `${metric.key}${metric.unit ? ` · ${metric.unit}` : ''}`;
+      info.append(title, meta);
+
+      const controls = document.createElement('div');
+      controls.className = 'qf-conn-controls';
+
+      const select = document.createElement('select');
+      select.className = 'qf-conn-select';
+      select.setAttribute('aria-label', `Map ${metric.label} to table field`);
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = 'Not connected';
+      select.appendChild(noneOpt);
+      for (const opt of targetOptions) {
+        const o = document.createElement('option');
+        o.value = opt.value;
+        o.textContent = opt.label;
+        if (existing && `${existing.table}::${existing.connector.field}` === opt.value) {
+          o.selected = true;
+        }
+        select.appendChild(o);
+      }
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'quiet';
+      saveBtn.textContent = existing ? 'Update' : 'Map';
+      saveBtn.addEventListener('click', () => {
+        void saveConnectorMetricMapping(activeSrc.id, metric, select.value, existing || null);
+      });
+
+      controls.append(select, saveBtn);
+      row.append(info, controls);
+      listEl.appendChild(row);
+    }
+
+    const tokenBox = document.getElementById('connectors-token-box');
+    const snippetEl = document.getElementById('connectors-token-snippet');
+    if (tokenBox && !tokenBox.hidden && snippetEl && lastConnectorToken) {
+      snippetEl.textContent = buildConnectorSnippet(
+        activeConnectorSourceId,
+        lastConnectorSyncEndpoint,
+        lastConnectorImportEndpoint,
+        lastConnectorToken
+      );
+    }
+  }
+
+  async function loadConnectorsPanel() {
+    setConnectorsStatus('Loading connected sources…');
+    try {
+      const [catRes, mapRes, trkRes] = await Promise.all([
+        fetch('/api/v1/connectors/catalog', { credentials: 'same-origin' }),
+        fetch('/api/v1/connectors/mappings', { credentials: 'same-origin' }),
+        fetch('/api/trackers', { credentials: 'same-origin' })
+      ]);
+      if (catRes.ok) connectorsCatalog = await catRes.json();
+      if (mapRes.ok) {
+        const m = await mapRes.json();
+        connectorsMappings = Array.isArray(m?.mappings) ? m.mappings : [];
+      }
+      if (trkRes.ok) {
+        const t = await trkRes.json();
+        connectorsTrackers = Array.isArray(t?.trackers) ? t.trackers : [];
+      }
+      renderConnectorsPanel();
+      setConnectorsStatus('');
+    } catch {
+      setConnectorsStatus('Unable to load connectors right now.');
+    }
+  }
+
+  async function saveConnectorMetricMapping(sourceId, metric, targetValue, existing) {
+    setConnectorsStatus('Saving mapping…');
+    try {
+      if (existing && (!targetValue || `${existing.table}::${existing.connector.field}` !== targetValue)) {
+        await fetch('/api/v1/connectors/mappings', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            table: existing.table,
+            source: existing.connector.source,
+            metricKey: existing.connector.metricKey,
+            field: existing.connector.field
+          })
+        });
+      }
+      if (targetValue) {
+        const [table, field] = targetValue.split('::');
+        const res = await fetch('/api/v1/connectors/mappings', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            table,
+            connector: {
+              source: sourceId,
+              metricKey: metric.key,
+              field,
+              aggregate: metric.aggregate || 'latest',
+              enabled: true
+            }
+          })
+        });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(out.error || 'Could not save mapping.');
+        setConnectorsStatus(`Mapped ${metric.label} → ${table}.${field}.`);
+      } else {
+        setConnectorsStatus(`Disconnected ${metric.label}.`);
+      }
+      await loadConnectorsPanel();
+    } catch (err) {
+      setConnectorsStatus(err instanceof Error ? err.message : 'Unable to update mapping.');
+    }
+  }
+
+  async function syncConnectorsNow() {
+    setConnectorsStatus('Checking device health bridge…');
+    try {
+      const nativeBridge = globalThis.VantageNative;
+      if (nativeBridge && typeof nativeBridge.syncDeviceConnectors === 'function') {
+        const out = await nativeBridge.syncDeviceConnectors(7, activeConnectorSourceId);
+        if (out && out.supported) {
+          setConnectorsStatus(
+            `Synced ${out.synced || 0} new, updated ${out.updated || 0} records from device.`
+          );
+          globalThis.dispatchEvent(new CustomEvent('vantage:data-changed'));
+          return;
+        }
+      }
+      setConnectorsStatus(
+        'Native HealthKit / Health Connect sync runs inside the Vantage iOS or Android app. On web, click “Get Sync Token” (for iOS Shortcuts, Android Tasker/Health Sync, or ESP32) or “Import Health JSON/CSV”.'
+      );
+    } catch (err) {
+      setConnectorsStatus(err instanceof Error ? err.message : 'Sync failed.');
+    }
+  }
+
+  async function generateConnectorToken() {
+    setConnectorsStatus('Generating device sync token…');
+    try {
+      const res = await fetch('/api/v1/connectors/token', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) throw new Error(data.error || 'Unable to generate sync token.');
+      lastConnectorToken = String(data.token);
+      lastConnectorSyncEndpoint = String(data.syncEndpoint || `${globalThis.location.origin}/api/v1/connectors/sync`);
+      lastConnectorImportEndpoint = String(data.importEndpoint || `${globalThis.location.origin}/api/v1/connectors/import-health`);
+      const box = document.getElementById('connectors-token-box');
+      const metaEl = document.getElementById('connectors-token-meta');
+      const snippetEl = document.getElementById('connectors-token-snippet');
+      if (metaEl) {
+        metaEl.textContent = `Token active (${data.expiresDays || 30} days): ${lastConnectorToken.slice(0, 10)}… — keep it private.`;
+      }
+      if (snippetEl) {
+        snippetEl.textContent = buildConnectorSnippet(
+          activeConnectorSourceId,
+          lastConnectorSyncEndpoint,
+          lastConnectorImportEndpoint,
+          lastConnectorToken
+        );
+      }
+      if (box) box.hidden = false;
+      setConnectorsStatus('Device sync token ready — map at least one metric above before sending data.');
+    } catch (err) {
+      setConnectorsStatus(err instanceof Error ? err.message : 'Unable to generate token.');
+    }
+  }
+
+  async function generateAdapterPairCode() {
+    setConnectorsStatus('Generating 6-digit adapter pairing code…');
+    try {
+      const res = await fetch('/api/v1/devices/pair-code', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.code) throw new Error(data.error || 'Unable to generate pairing code.');
+      const box = document.getElementById('connectors-token-box');
+      const metaEl = document.getElementById('connectors-token-meta');
+      const snippetEl = document.getElementById('connectors-token-snippet');
+      if (metaEl) {
+        metaEl.textContent = `One-time 6-digit pairing code (expires in ${Math.round((data.expiresInSeconds || 600) / 60)} min):`;
+      }
+      if (snippetEl) {
+        snippetEl.textContent = `/pair ${data.code}`;
+      }
+      if (box) box.hidden = false;
+      setConnectorsStatus(`Pairing code ${data.spacedCode || data.code} ready — send "/pair ${data.code}" in your messaging adapter.`);
+    } catch (err) {
+      setConnectorsStatus(err instanceof Error ? err.message : 'Unable to generate pairing code.');
+    }
+  }
+
+  async function installAppleHealthShortcutOneTap() {
+    setConnectorsStatus('Preparing your Apple Health Auto-Sync Shortcut…');
+    const siriStatus = document.getElementById('siri-status');
+    try {
+      if (!lastConnectorToken) {
+        await generateConnectorToken();
+      }
+      if (!lastConnectorToken) return;
+      try {
+        await globalThis.navigator.clipboard.writeText(lastConnectorToken);
+      } catch {
+        // User can tap Copy token inside the panel
+      }
+      const msg =
+        'Token copied! Opening Apple Shortcuts — Paste → Add Shortcut. Then open Shortcuts → Automation → + → Run Immediately → choose Vantage Health Sync (e.g. When Workout Ends or Daily at 9 PM).';
+      setConnectorsStatus(msg);
+      if (siriStatus) siriStatus.textContent = msg;
+      globalThis.location.assign('/Vantage-Health-Sync.shortcut');
+    } catch (err) {
+      setConnectorsStatus(err instanceof Error ? err.message : 'Unable to open Apple Health Shortcut.');
+    }
+  }
+
+  async function importHealthExportFile(file) {
+    if (!file) return;
+    setConnectorsStatus(`Importing ${file.name}…`);
+    try {
+      const text = await file.text();
+      const isCsv = /\.csv$/i.test(file.name) || (!text.trim().startsWith('{') && !text.trim().startsWith('['));
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const res = await fetch('/api/v1/connectors/import-health', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: activeConnectorSourceId,
+          format: isCsv ? 'csv' : 'json',
+          payload: text,
+          timeZone: tz
+        })
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || 'Import failed.');
+      setConnectorsStatus(
+        `Imported ${out.synced || 0} new, ${out.updated || 0} updated (${out.skipped || 0} unmapped skipped) from ${out.parsedSamples || 0} samples.`
+      );
+      globalThis.dispatchEvent(new CustomEvent('vantage:data-changed'));
+    } catch (err) {
+      setConnectorsStatus(err instanceof Error ? err.message : 'Unable to import file.');
+    }
+  }
+
+  let activeTargetProposal = null;
+
+  function setTargetAlignStatus(message, isError) {
+    const el = document.getElementById('target-align-status');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.toggle('qf-status-error', Boolean(isError));
+  }
+
+  async function refreshTargetAlignStatus() {
+    const badgeEl = document.getElementById('target-align-badge');
+    const driftEl = document.getElementById('target-align-drift');
+    if (!badgeEl && !driftEl) return;
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const res = await fetch(`/api/v1/targets/status?zone=${encodeURIComponent(tz)}`, {
+        credentials: 'same-origin'
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data) return;
+
+      if (badgeEl) {
+        const count = Number(data.activeGoalCount || 0);
+        badgeEl.textContent = `${count} active target${count === 1 ? '' : 's'}`;
+        badgeEl.hidden = false;
+      }
+      if (driftEl) {
+        driftEl.replaceChildren();
+        const signals = Array.isArray(data.driftSignals) ? data.driftSignals : [];
+        if (signals.length > 0) {
+          for (const sig of signals.slice(0, 4)) {
+            const li = document.createElement('li');
+            li.textContent = `Measured baseline shift: ${sig}`;
+            driftEl.appendChild(li);
+          }
+          driftEl.hidden = false;
+        } else {
+          driftEl.hidden = true;
+        }
+      }
+    } catch {
+      /* optional status enrichment */
+    }
+  }
+
+  function renderTargetAlignmentProposal(proposal) {
+    const wrap = document.getElementById('target-align-proposal');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    if (!proposal) {
+      wrap.hidden = true;
+      return;
+    }
+
+    const title = document.createElement('h4');
+    title.className = 'qf-target-proposal-title';
+    title.textContent = proposal.headline || 'Target alignment review';
+    wrap.appendChild(title);
+
+    if (proposal.diagnosis) {
+      const diag = document.createElement('p');
+      diag.className = 'qf-target-proposal-diag';
+      diag.textContent = proposal.diagnosis;
+      wrap.appendChild(diag);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'qf-target-change-list';
+
+    if (proposal.proposedGoalText != null || proposal.proposedActivity != null) {
+      const row = document.createElement('label');
+      row.className = 'qf-target-change-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.id = 'target-align-apply-profile';
+      const body = document.createElement('div');
+      body.className = 'qf-target-change-body';
+      const head = document.createElement('strong');
+      head.textContent = 'Profile objective & activity parameter';
+      body.appendChild(head);
+      if (proposal.proposedGoalText != null) {
+        const diff = document.createElement('span');
+        diff.textContent = `${proposal.currentGoalText || 'Not set'} → `;
+        const strong = document.createElement('span');
+        strong.className = 'qf-target-diff-arrow';
+        strong.textContent = proposal.proposedGoalText;
+        diff.appendChild(strong);
+        body.appendChild(diff);
+      }
+      if (proposal.proposedActivity != null) {
+        const act = document.createElement('span');
+        act.textContent = `Activity multiplier: ${proposal.currentActivity ?? '—'} → `;
+        const strong = document.createElement('span');
+        strong.className = 'qf-target-diff-arrow';
+        strong.textContent = String(proposal.proposedActivity);
+        act.appendChild(strong);
+        body.appendChild(act);
+      }
+      row.append(cb, body);
+      list.appendChild(row);
+    }
+
+    const changes = Array.isArray(proposal.changes) ? proposal.changes : [];
+    for (const ch of changes) {
+      const row = document.createElement('label');
+      row.className = 'qf-target-change-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.setAttribute('data-align-change-id', ch.id);
+
+      const body = document.createElement('div');
+      body.className = 'qf-target-change-body';
+      const head = document.createElement('strong');
+      head.textContent = `${ch.tableName} · ${ch.label}`;
+      const diff = document.createElement('span');
+      diff.textContent = `${ch.currentDisplay} → `;
+      const nextSpan = document.createElement('span');
+      nextSpan.className = 'qf-target-diff-arrow';
+      nextSpan.textContent = ch.proposedDisplay;
+      diff.appendChild(nextSpan);
+
+      const reason = document.createElement('span');
+      reason.className = 'qf-target-reason';
+      reason.textContent = ch.reason;
+
+      body.append(head, diff, reason);
+      row.append(cb, body);
+      list.appendChild(row);
+    }
+
+    if (list.childNodes.length > 0) {
+      wrap.appendChild(list);
+    } else {
+      const ok = document.createElement('p');
+      ok.className = 'hint';
+      ok.textContent = 'All active targets are already consistent with your latest trends.';
+      wrap.appendChild(ok);
+    }
+
+    if (proposal.keptSummary) {
+      const kept = document.createElement('p');
+      kept.className = 'hint';
+      kept.textContent = `Kept unchanged: ${proposal.keptSummary}`;
+      wrap.appendChild(kept);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'qf-target-actions';
+    if (changes.length > 0 || proposal.proposedGoalText != null || proposal.proposedActivity != null) {
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.id = 'target-align-apply-btn';
+      applyBtn.textContent = 'Approve & apply selected';
+      actions.appendChild(applyBtn);
+    }
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.id = 'target-align-dismiss-btn';
+    dismissBtn.className = 'quiet';
+    dismissBtn.textContent = 'Dismiss';
+    actions.appendChild(dismissBtn);
+    wrap.appendChild(actions);
+
+    wrap.hidden = false;
+  }
+
+  async function evaluateWorkspaceTargetsUi() {
+    const evalBtn = document.getElementById('target-align-eval-btn');
+    const objInput = document.getElementById('target-align-objective');
+    const objective = objInput ? objInput.value.trim() : '';
+    if (evalBtn) evalBtn.disabled = true;
+    setTargetAlignStatus('Evaluating targets and rolling trends with high-reasoning model…', false);
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const res = await fetch('/api/v1/targets/evaluate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ...(objective ? { objective } : {}),
+          zone: tz
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Target evaluation failed.');
+      activeTargetProposal = data.proposal || null;
+      renderTargetAlignmentProposal(activeTargetProposal);
+      setTargetAlignStatus(
+        activeTargetProposal?.model ? `Evaluated using ${activeTargetProposal.model}. Review proposed adjustments below.` : 'Evaluation complete.',
+        false
+      );
+    } catch (err) {
+      setTargetAlignStatus(err instanceof Error ? err.message : 'Unable to evaluate targets.', true);
+    } finally {
+      if (evalBtn) evalBtn.disabled = false;
+    }
+  }
+
+  async function applyTargetAlignmentUi() {
+    if (!activeTargetProposal) return;
+    const applyBtn = document.getElementById('target-align-apply-btn');
+    if (applyBtn) applyBtn.disabled = true;
+    try {
+      const checkedBoxes = document.querySelectorAll('#target-align-proposal input[data-align-change-id]:checked');
+      const selectedIds = Array.from(checkedBoxes).map(el => el.getAttribute('data-align-change-id')).filter(Boolean);
+      const profileCb = document.getElementById('target-align-apply-profile');
+      const applyProfileChanges = profileCb ? profileCb.checked : true;
+
+      const res = await fetch('/api/v1/targets/apply', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          proposalId: activeTargetProposal.proposalId,
+          selectedIds,
+          applyProfileChanges
+        })
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || 'Could not apply target alignment.');
+      activeTargetProposal = null;
+      renderTargetAlignmentProposal(null);
+      const auditSuffix = out.loggedDecisionRow ? ' Recorded before/after entry in your decision table.' : '';
+      setTargetAlignStatus(
+        `Applied ${out.appliedCount || 0} parameter update(s)${out.profileUpdated ? ' and updated profile objective' : ''}.${auditSuffix}`,
+        false
+      );
+      void refreshTargetAlignStatus();
+      globalThis.dispatchEvent(new CustomEvent('vantage:data-changed'));
+    } catch (err) {
+      setTargetAlignStatus(err instanceof Error ? err.message : 'Could not apply alignment.', true);
+      if (applyBtn) applyBtn.disabled = false;
+    }
   }
 
   function init() {
     initPhotoToLog();
     activateSettingsTab(getSavedSettingsTab());
     void refreshFocusStrip();
+    void refreshTargetAlignStatus();
     globalThis.addEventListener('vantage:data-changed', () => {
       void refreshFocusStrip();
+      void refreshTargetAlignStatus();
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -1478,11 +2101,112 @@
       }
       if (target.closest('#siri-copy-token-btn')) {
         void copySiriToken();
+        return;
+      }
+      const connTab = target.closest('.qf-conn-tab[data-connector-source]');
+      if (connTab) {
+        activeConnectorSourceId = connTab.getAttribute('data-connector-source') || 'apple-health';
+        renderConnectorsPanel();
+        return;
+      }
+      if (target.closest('#connectors-apple-shortcut-btn, #apple-health-shortcut-btn')) {
+        void installAppleHealthShortcutOneTap();
+        return;
+      }
+      if (target.closest('#connectors-sync-btn')) {
+        void syncConnectorsNow();
+        return;
+      }
+      if (target.closest('#connectors-token-btn')) {
+        void generateConnectorToken();
+        return;
+      }
+      if (target.closest('#connectors-pair-code-btn')) {
+        void generateAdapterPairCode();
+        return;
+      }
+      const alignPresetBtn = target.closest('[data-align-preset]');
+      if (alignPresetBtn) {
+        const inp = document.getElementById('target-align-objective');
+        if (inp) {
+          inp.value = alignPresetBtn.getAttribute('data-align-preset') || '';
+          inp.focus();
+        }
+        return;
+      }
+      if (target.closest('#target-align-eval-btn')) {
+        void evaluateWorkspaceTargetsUi();
+        return;
+      }
+      if (target.closest('#target-align-apply-btn')) {
+        void applyTargetAlignmentUi();
+        return;
+      }
+      if (target.closest('#target-align-dismiss-btn')) {
+        activeTargetProposal = null;
+        renderTargetAlignmentProposal(null);
+        setTargetAlignStatus('', false);
+        return;
+      }
+      if (target.closest('#rail-settings, #settings-open')) {
+        void refreshTargetAlignStatus();
+      }
+      if (target.closest('#connectors-health-file-btn')) {
+        const inp = document.getElementById('connectors-health-file-input');
+        if (inp) inp.click();
+        return;
+      }
+      if (target.closest('#connectors-copy-token-btn') && lastConnectorToken) {
+        void globalThis.navigator.clipboard?.writeText(lastConnectorToken).then(() => {
+          setConnectorsStatus('Sync token copied to clipboard.');
+        });
+        return;
+      }
+      if (target.closest('#connectors-copy-snippet-btn')) {
+        const snippetEl = document.getElementById('connectors-token-snippet');
+        if (snippetEl && snippetEl.textContent) {
+          void globalThis.navigator.clipboard?.writeText(snippetEl.textContent).then(() => {
+            setConnectorsStatus('Setup snippet copied to clipboard.');
+          });
+        }
+      }
+      if (target.closest('#notif-save-prefs-btn')) {
+        void saveNotificationPrefsUi();
+        return;
+      }
+      if (target.closest('#notif-browser-perm-btn')) {
+        void requestBrowserNotifPermission();
+        return;
+      }
+      if (target.closest('#rem-add-btn')) {
+        void addReminderFromUi();
+        return;
+      }
+      const remActionBtn = target.closest('[data-rem-action]');
+      if (remActionBtn) {
+        const act = remActionBtn.getAttribute('data-rem-action');
+        const id = remActionBtn.getAttribute('data-rem-id');
+        if (act && id) void handleReminderItemAction(act, id, remActionBtn.getAttribute('data-rem-enabled') === 'true');
+        return;
+      }
+      const toastBtn = target.closest('[data-web-outbox-action]');
+      if (toastBtn) {
+        const act = toastBtn.getAttribute('data-web-outbox-action');
+        const id = toastBtn.getAttribute('data-web-outbox-id');
+        const logPrompt = toastBtn.getAttribute('data-web-outbox-log') || '';
+        if (act && id) void handleWebOutboxAction(id, act, logPrompt);
+        return;
       }
     });
     document.addEventListener('change', (event) => {
       const target = event.target;
       if (!target || typeof target.closest !== 'function') return;
+      if (target.id === 'connectors-health-file-input' && target.files && target.files[0]) {
+        const file = target.files[0];
+        target.value = '';
+        void importHealthExportFile(file);
+        return;
+      }
       if (target.closest('#alexa-briefings-toggle')) {
         void saveEchoBriefingSettings();
         return;
@@ -1499,6 +2223,362 @@
       }
     });
   }
+
+  const shownWebOutboxIds = new Set();
+  let editingWebReminderId = '';
+
+  function setRemindersStatus(msg) {
+    const el = document.getElementById('reminders-status');
+    if (el) el.textContent = msg || '';
+  }
+
+  function formatUiTime12(hhmm) {
+    const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || '').trim());
+    if (!m) return hhmm || '';
+    const h = Number.parseInt(m[1], 10);
+    const suffix = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:${m[2]} ${suffix}`;
+  }
+
+  function renderRemindersList(reminders) {
+    const listEl = document.getElementById('reminders-list');
+    const badgeEl = document.getElementById('reminders-tile-badge');
+    if (badgeEl) {
+      const activeCount = Array.isArray(reminders) ? reminders.filter((r) => r.enabled).length : 0;
+      badgeEl.textContent = activeCount > 0 ? `${activeCount} active` : 'Alerts';
+    }
+    if (!listEl) return;
+    listEl.textContent = '';
+    if (!Array.isArray(reminders) || reminders.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'No scheduled reminders yet. Add one above or ask in chat.';
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const r of reminders) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line,#e5e7eb);border-radius:10px;margin-bottom:6px;flex-wrap:wrap;';
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = `${formatUiTime12(r.timeOfDay)} · ${r.title}`;
+      if (!r.enabled) title.style.opacity = '0.55';
+      const meta = document.createElement('div');
+      meta.className = 'hint';
+      meta.style.margin = '2px 0 0';
+      meta.textContent = r.enabled ? (r.logPrompt ? `Active · 1-tap log: ${r.logPrompt}` : 'Active') : 'Paused';
+      info.appendChild(title);
+      info.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:6px;align-items:center;';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'quiet';
+      editBtn.textContent = 'Edit';
+      editBtn.setAttribute('data-rem-action', 'edit');
+      editBtn.setAttribute('data-rem-id', r.id);
+
+      const testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'quiet';
+      testBtn.textContent = 'Test';
+      testBtn.setAttribute('data-rem-action', 'test');
+      testBtn.setAttribute('data-rem-id', r.id);
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'quiet';
+      toggleBtn.textContent = r.enabled ? 'Pause' : 'Resume';
+      toggleBtn.setAttribute('data-rem-action', 'toggle');
+      toggleBtn.setAttribute('data-rem-id', r.id);
+      toggleBtn.setAttribute('data-rem-enabled', String(Boolean(r.enabled)));
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'quiet';
+      delBtn.textContent = 'Remove';
+      delBtn.setAttribute('data-rem-action', 'delete');
+      delBtn.setAttribute('data-rem-id', r.id);
+
+      actions.appendChild(editBtn);
+      actions.appendChild(testBtn);
+      actions.appendChild(toggleBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      listEl.appendChild(row);
+    }
+  }
+
+  function renderWebOutboxBanner(items) {
+    if (!Array.isArray(items) || !items.length) return;
+    let host = document.getElementById('vantage-web-outbox-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'vantage-web-outbox-host';
+      host.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:9999;display:flex;flex-direction:column;gap:8px;max-width:340px;';
+      document.body.appendChild(host);
+    }
+    for (const item of items) {
+      if (!item || !item.id || document.getElementById(`web-outbox-${item.id}`)) continue;
+      const card = document.createElement('div');
+      card.id = `web-outbox-${item.id}`;
+      card.style.cssText = 'background:var(--surface,#1f2937);color:var(--ink,#f9fafb);border:1px solid var(--line,#374151);border-radius:12px;padding:12px 14px;box-shadow:0 10px 26px rgba(0,0,0,0.28);';
+      const head = document.createElement('div');
+      head.style.cssText = 'font-weight:600;margin-bottom:4px;';
+      head.textContent = `${item.scheduledFor ? formatUiTime12(item.scheduledFor) + ' · ' : ''}${item.title}`;
+      card.appendChild(head);
+      if (item.body && item.body !== item.title) {
+        const body = document.createElement('div');
+        body.style.cssText = 'font-size:0.86rem;opacity:0.88;margin-bottom:8px;';
+        body.textContent = item.body;
+        card.appendChild(body);
+      }
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;';
+      if (item.logPrompt) {
+        const logBtn = document.createElement('button');
+        logBtn.type = 'button';
+        logBtn.textContent = 'Done & Log';
+        logBtn.setAttribute('data-web-outbox-action', 'log');
+        logBtn.setAttribute('data-web-outbox-id', item.id);
+        logBtn.setAttribute('data-web-outbox-log', item.logPrompt);
+        row.appendChild(logBtn);
+      }
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'quiet';
+      doneBtn.textContent = 'Done';
+      doneBtn.setAttribute('data-web-outbox-action', 'done');
+      doneBtn.setAttribute('data-web-outbox-id', item.id);
+      const snzBtn = document.createElement('button');
+      snzBtn.type = 'button';
+      snzBtn.className = 'quiet';
+      snzBtn.textContent = 'Snooze 30m';
+      snzBtn.setAttribute('data-web-outbox-action', 'snooze');
+      snzBtn.setAttribute('data-web-outbox-id', item.id);
+      row.appendChild(doneBtn);
+      row.appendChild(snzBtn);
+      card.appendChild(row);
+      host.appendChild(card);
+
+      if (!shownWebOutboxIds.has(item.id)) {
+        shownWebOutboxIds.add(item.id);
+        if ('Notification' in globalThis && globalThis.Notification.permission === 'granted') {
+          try {
+            new globalThis.Notification(`Vantage Reminder${item.scheduledFor ? ' · ' + formatUiTime12(item.scheduledFor) : ''}`, {
+              body: item.title
+            });
+          } catch {
+            // Browser notification unavailable
+          }
+        }
+      }
+    }
+  }
+
+  async function handleWebOutboxAction(id, act, logPrompt) {
+    const serverAction = act === 'snooze' ? 'snooze' : 'done';
+    try {
+      await fetch('/api/v1/notifications/outbox/action', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, action: serverAction, minutes: 30 })
+      });
+      const card = document.getElementById(`web-outbox-${id}`);
+      if (card) card.remove();
+      if (act === 'log' && logPrompt) {
+        const chatInput = document.querySelector('#chat-input, textarea[name="message"]');
+        const chatForm = chatInput && chatInput.closest('form');
+        if (chatInput && chatForm) {
+          chatInput.value = logPrompt;
+          chatForm.requestSubmit();
+        }
+      }
+    } catch {
+      // Ignore transient error
+    }
+  }
+
+  async function loadNotificationSettings() {
+    try {
+      const res = await fetch('/api/v1/notifications/settings', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const prefs = data.preferences || {};
+      const chs = Array.isArray(prefs.preferredChannels) ? prefs.preferredChannels : [];
+      const msgEl = document.getElementById('notif-ch-messaging');
+      const voiceEl = document.getElementById('notif-ch-voice');
+      const webEl = document.getElementById('notif-ch-web');
+      if (msgEl) msgEl.checked = chs.includes('messaging');
+      if (voiceEl) voiceEl.checked = chs.includes('voice');
+      if (webEl) webEl.checked = chs.includes('web');
+      renderRemindersList(data.reminders || []);
+      renderWebOutboxBanner(data.pendingWebOutbox || []);
+    } catch {
+      // Ignore unauthenticated/offline
+    }
+  }
+
+  async function saveNotificationPrefsUi() {
+    const channels = [];
+    if (document.getElementById('notif-ch-messaging')?.checked) channels.push('messaging');
+    if (document.getElementById('notif-ch-voice')?.checked) channels.push('voice');
+    if (document.getElementById('notif-ch-web')?.checked) channels.push('web');
+    if (!channels.length) {
+      setRemindersStatus('Select at least one notification mode.');
+      return;
+    }
+    const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    try {
+      const res = await fetch('/api/v1/notifications/preferences', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ preferredChannels: channels, timeZone: localZone })
+      });
+      if (!res.ok) throw new Error('Unable to save preferred notification mode.');
+      setRemindersStatus('Preferred notification mode saved.');
+    } catch (err) {
+      setRemindersStatus(err instanceof Error ? err.message : 'Unable to save.');
+    }
+  }
+
+  async function requestBrowserNotifPermission() {
+    if (!('Notification' in globalThis)) {
+      setRemindersStatus('Browser notifications are not supported in this browser.');
+      return;
+    }
+    const perm = await globalThis.Notification.requestPermission();
+    if (perm === 'granted') {
+      const webEl = document.getElementById('notif-ch-web');
+      if (webEl) webEl.checked = true;
+      setRemindersStatus('Browser notifications enabled.');
+    } else {
+      setRemindersStatus('Browser notification permission was not granted.');
+    }
+  }
+
+  async function addReminderFromUi() {
+    const titleEl = document.getElementById('rem-new-title');
+    const timeEl = document.getElementById('rem-new-time');
+    const daysEl = document.getElementById('rem-new-days');
+    const logEl = document.getElementById('rem-new-log');
+    const addBtn = document.getElementById('rem-add-btn');
+    const title = titleEl ? titleEl.value.trim() : '';
+    const timeOfDay = timeEl ? timeEl.value.trim() : '';
+    if (!title || !timeOfDay) {
+      setRemindersStatus('Enter a reminder label and time.');
+      return;
+    }
+    const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    try {
+      const payload = {
+        title,
+        timeOfDay,
+        daysOfWeek: daysEl ? daysEl.value : 'daily',
+        timeZone: localZone,
+        logPrompt: logEl && logEl.value.trim() ? logEl.value.trim() : null
+      };
+      if (editingWebReminderId) payload.id = editingWebReminderId;
+      const res = await fetch('/api/v1/notifications/reminders', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Unable to save reminder.');
+      const wasEditing = Boolean(editingWebReminderId);
+      editingWebReminderId = '';
+      if (addBtn) addBtn.textContent = 'Add reminder';
+      if (titleEl) titleEl.value = '';
+      if (logEl) logEl.value = '';
+      setRemindersStatus(`${wasEditing ? 'Updated' : 'Scheduled'} "${title}" at ${formatUiTime12(timeOfDay)}.`);
+      await loadNotificationSettings();
+    } catch (err) {
+      setRemindersStatus(err instanceof Error ? err.message : 'Unable to save reminder.');
+    }
+  }
+
+  async function handleReminderItemAction(act, id, currentlyEnabled) {
+    try {
+      if (act === 'edit') {
+        const existingRes = await fetch('/api/v1/notifications/settings', { credentials: 'same-origin' });
+        const existingData = existingRes.ok ? await existingRes.json() : {};
+        const match = (existingData.reminders || []).find((r) => r.id === id);
+        if (!match) return;
+        editingWebReminderId = match.id;
+        const titleEl = document.getElementById('rem-new-title');
+        const timeEl = document.getElementById('rem-new-time');
+        const logEl = document.getElementById('rem-new-log');
+        const addBtn = document.getElementById('rem-add-btn');
+        if (titleEl) titleEl.value = match.title || '';
+        if (timeEl) timeEl.value = match.timeOfDay || '08:30';
+        if (logEl) logEl.value = match.logPrompt || '';
+        if (addBtn) addBtn.textContent = 'Save changes';
+        setRemindersStatus(`Editing "${match.title}" — modify above and click Save changes.`);
+        return;
+      }
+      if (act === 'test') {
+        const res = await fetch('/api/v1/notifications/reminders/test', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        if (!res.ok) throw new Error('Unable to send test notification.');
+        setRemindersStatus('Test notification dispatched to your preferred channel.');
+        await loadNotificationSettings();
+        return;
+      }
+      if (act === 'toggle') {
+        const existingRes = await fetch('/api/v1/notifications/settings', { credentials: 'same-origin' });
+        const existingData = existingRes.ok ? await existingRes.json() : {};
+        const match = (existingData.reminders || []).find((r) => r.id === id);
+        if (!match) return;
+        await fetch('/api/v1/notifications/reminders', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            id,
+            title: match.title,
+            timeOfDay: match.timeOfDay,
+            enabled: !currentlyEnabled
+          })
+        });
+        setRemindersStatus(!currentlyEnabled ? 'Reminder resumed.' : 'Reminder paused.');
+        await loadNotificationSettings();
+        return;
+      }
+      if (act === 'delete') {
+        await fetch('/api/v1/notifications/reminders', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        setRemindersStatus('Reminder removed.');
+        await loadNotificationSettings();
+      }
+    } catch (err) {
+      setRemindersStatus(err instanceof Error ? err.message : 'Action failed.');
+    }
+  }
+
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      void loadNotificationSettings();
+    }
+  }, 45_000);
+  setTimeout(() => {
+    void loadNotificationSettings();
+  }, 3_500);
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init, { once: true });

@@ -17,7 +17,7 @@ import { writeThreadHeading } from './chat-heading.js';
 import { memoryLines, shouldProposeMemory } from './memory-context.js';
 import { proposeMemoryOps } from './memory-writer.js';
 import { applyMemoryOps, archiveMemoryByBody, copyNotesOnce, learnEnabled, listMemory, rememberItem } from './user-memory.js';
-import { noteConversationThread, selectTrackerCounts, selectTrackerEntries, selectTrackerEntry, type ConversationExchangeOutcome } from './store-adapter.js';
+import { insertConversationSignal, noteConversationThread, selectTrackerCounts, selectTrackerEntries, selectTrackerEntry, type ConversationExchangeOutcome } from './store-adapter.js';
 import { personalActivate, personalLatest, personalList, personalSave } from './personal-adaptive.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -44,7 +44,7 @@ import { weekContaining } from './chart-window.js';
 import { roomReply } from './room-left.js';
 import { columnForPhrase, splitAcrossTables } from './split-across-tables.js';
 import { runTableQuery, tableQueryRequest, type TableRow } from './table-query.js';
-import { limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
+import { evaluateGoal, limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
 import { calculationStarters, formulaLibrary, runFormula } from './table-formulas.js';
 import { profileValueMap, readProfile } from './profile-read.js';
 import { runLegoFind } from './lego-find.js';
@@ -52,6 +52,19 @@ import { measureById, measureId } from './measures.js';
 import { lookupPublic, publicHttps, readPublic } from './web-lookup.js';
 import { selectTrackerContract } from './store-adapter.js';
 import { checkPageText, takeLimit } from './request-limit.js';
+import {
+  applyReminderProposal,
+  formatChannelLabel,
+  formatDaysLabel,
+  formatTime12h,
+  listReminders,
+  normalizeChannelList,
+  normalizeDaysOfWeek,
+  normalizeTimeOfDay,
+  readNotificationPreferences,
+  type NotificationPreferencesPatch,
+  type ReminderProposalOperation
+} from './reminder-notifications.js';
 
 type AdaptiveContracts = typeof contracts & typeof financeContracts;
 type Router = ReturnType<typeof createRouter<AdaptiveContracts>>;
@@ -291,6 +304,9 @@ function onePendingView(pending: Pending): ConversationPendingView | null {
   if (pending.kind === 'page-remove') {
     return { kind: pending.kind, summary: `This will delete saved dashboard “${pending.board}”.` };
   }
+  if (pending.kind === 'reminder-change') {
+    return { kind: pending.kind, summary: pending.summary };
+  }
   return null;
 }
 
@@ -366,6 +382,9 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): 
 }
 export function plainLanguageReply(text: string): string {
   return text
+    .replace(/Split\s+“[^”]+”\s+and\s+“[^”]+”\s+into\s+separate\s+objects\s+in\s+rows:\[\.\.\.\][^.\n]*\./gi, '')
+    .replace(/Ask\s+the\s+person\s+to\s+say\s+that\s+item\s+again\s+as:\s*name,\s*amount,\s*unit\./gi, 'Please share that item again with its amount and unit.')
+    .replace(/\bcall\s+tracker\.propose\s+again[^.\n]*\./gi, '')
     .replace(/\bI(?:'ve| have)\s+staged\b/gi, 'Ready to save')
     .replace(/\bstaged\s+the\s+change\b/gi, 'ready to save the change')
     .replace(/\bstaged\s+that\s+change\b/gi, 'ready to save that change')
@@ -375,7 +394,9 @@ export function plainLanguageReply(text: string): string {
     .replace(/\bhas\s+been\s+staged\b/gi, 'is ready to save')
     .replace(/\bis\s+staged\b/gi, 'is ready to save')
     .replace(/\bstaged\b/gi, 'ready')
-    .replace(/\bstaging\b/gi, 'preparing');
+    .replace(/\bstaging\b/gi, 'preparing')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 const cleanReply = (value: string) => value
@@ -545,7 +566,20 @@ const toolInputSchema = z.object({
   tables: z.array(z.string().trim().min(1).max(80)).max(16).optional(),
   value: z.unknown().optional(),
   rows: z.array(z.record(z.string(), z.unknown())).max(40).optional(),
-  period: z.enum(['day', 'week', 'month', 'all']).optional()
+  period: z.enum(['day', 'week', 'month', 'all']).optional(),
+  preferredChannels: z.unknown().optional(),
+  checkinEnabled: z.boolean().optional(),
+  morningTime: z.string().trim().min(1).max(24).optional(),
+  eveningTime: z.string().trim().min(1).max(24).optional(),
+  reminders: z.array(z.record(z.string(), z.unknown())).max(24).optional(),
+  timeOfDay: z.string().trim().min(1).max(24).optional(),
+  daysOfWeek: z.unknown().optional(),
+  onceDate: z.string().trim().min(1).max(16).optional(),
+  channels: z.unknown().optional(),
+  logPrompt: z.string().trim().max(240).optional(),
+  enabled: z.boolean().optional(),
+  op: z.string().trim().min(1).max(16).optional(),
+  matchTitle: z.string().trim().min(1).max(200).optional()
 }).strip();
 type ToolInput = z.infer<typeof toolInputSchema>;
 type ToolOutcome = { summary: string; data?: unknown; ui?: ConversationUi; a2ui?: A2uiSurface[]; clarify?: ConversationClarify; download?: { days: number }; clearVisual?: boolean; saved?: boolean; table?: string; preview?: string };
@@ -553,7 +587,7 @@ type ToolOutcome = { summary: string; data?: unknown; ui?: ConversationUi; a2ui?
 const toolNote = z.string().trim().max(120).optional();
 const rowAddTools = new Set(['tracker.propose', 'entry.propose', 'entry.repeat', 'record.add']);
 const rowAddsPerTurn = 40;
-const toolCallSchema = z.strictObject({ tool: z.string().min(1).max(80), input: toolInputSchema.optional(), note: toolNote });
+const toolCallSchema = z.object({ tool: z.string().min(1).max(80), input: toolInputSchema.optional(), note: toolNote }).strip();
 
 export function callsForThisStep<T extends { tool: string }>(calls: T[], parallelTools: number): { run: T[]; held: T[] } {
   const addingRows = calls.length > 0 && calls.every(call => rowAddTools.has(call.tool));
@@ -562,24 +596,24 @@ export function callsForThisStep<T extends { tool: string }>(calls: T[], paralle
 }
 
 const modelTurnSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('tool'), tool: z.string().min(1).max(80), input: toolInputSchema.optional(), note: toolNote }),
-  z.strictObject({
+  z.object({ action: z.literal('tool'), tool: z.string().min(1).max(80), input: toolInputSchema.optional(), note: toolNote }).strip(),
+  z.object({
     action: z.literal('tools'),
     calls: z.array(toolCallSchema).min(1).max(rowAddsPerTurn)
-  }),
-  z.strictObject({
+  }).strip(),
+  z.object({
     action: z.literal('final'),
-    reply: z.string().trim().min(1).max(2000),
+    reply: z.string().trim().min(1).max(4000),
     spoken: z.string().trim().max(240).optional(),
     asksToSave: z.boolean().optional(),
-    clarify: z.strictObject({
+    clarify: z.object({
       question: z.string().trim().min(1).max(300),
       options: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
       multiple: z.boolean().optional()
-    }).optional(),
+    }).strip().optional(),
     // What the model says it did. The server compares it with the tool trace of the turn.
     ...claimFields
-  })
+  }).strip()
 ]);
 
 function storedLine(stored: { rows: number; first: Date; last: Date } | undefined): string {
@@ -713,7 +747,7 @@ export async function figuresForRow(
     .map(hit => `${hit.title ?? ''}: ${hit.snippet ?? ''} (${hit.url})`.trim())
     .filter(Boolean)
     .join('\n')
-    .slice(0, 2000);
+    .slice(0, 4000);
   const system = snippets
     ? `Return JSON only: {"values":{}}. For each field, extract the numeric value for this item, amount, and unit from the public snippets below (scaling proportionally if needed), or use accurate standard reference knowledge for any field not stated in the snippets.\nFields: ${fields.join(', ')}\nPublic snippets:\n${snippets}`
     : `Return JSON only: {"values":{}}. Estimate accurate standard reference figures you know for this item, amount, and unit, or null only when completely unknown.\nFields: ${fields.join(', ')}`;
@@ -745,6 +779,12 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
   if (!tracker) return { summary: trackers.length ? `No table named “${asked}”. Existing: ${trackers.map(item => item.name).join(', ')}.` : 'This owner has no tables yet.' };
   const day = args.date ?? input.day.localDate;
   let values: Record<string, unknown> = { ...(args.values ?? {}), [tracker.timeField]: (args.values?.[tracker.timeField] as string | undefined) ?? day };
+  const userStatedClock = /\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)|morning|noon|midnight)\b/i.test(`${input.message ?? ''} ${args.text ?? ''}`);
+  if (!userStatedClock) {
+    for (const f of tracker.fields) {
+      if (f.type === 'time' && f.name in values) delete values[f.name];
+    }
+  }
   const settings = await readTableSettings(input.pool, input.workspace, input.owner, tracker.id).catch(error => {
     console.error('table-settings-read-failed', error instanceof Error ? error.message : 'unknown error');
     return undefined;
@@ -777,7 +817,7 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
   if (unitField && typeof values[unitField.name] === 'string' && String(values[unitField.name]).trim()) {
     const spokenUnit = measureId(String(values[unitField.name]));
     const known = spokenUnit ? measureById(spokenUnit) : undefined;
-    if (known && (known.family === 'mass' || (known.family === 'volume' && known.household !== true))) values[unitField.name] = known.id;
+    if (known) values[unitField.name] = known.id;
   }
   let extra = '';
   let skipFill = false;
@@ -820,17 +860,64 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
           summary: `“${rawUnit}” is an existing ${keyField} entry in ${tracker.name}, not a unit. Split “${String(values[keyField])}” and “${rawUnit}” into separate objects in rows:[...] (using 1 and count when no quantity was stated) and call tracker.propose again so every item is saved.`
         };
       }
+      if (!isKnownMeasure && !sameItemUnit && /^[a-z][a-z -]{1,20}$/i.test(rawUnit)) {
+        const keyText = String(values[keyField]).trim();
+        const pref = `${rawUnit} ${keyText}`;
+        const suff = `${keyText} ${rawUnit}`;
+        const prefHit = matchStoredName(pref, storedRows, keyField);
+        const suffHit = prefHit.kind === 'same' ? prefHit : matchStoredName(suff, storedRows, keyField);
+        if (suffHit.kind === 'same') {
+          values[keyField] = String(suffHit.values[keyField] ?? pref);
+          values[unitField.name] = String(suffHit.values[unitField.name] ?? 'count');
+          hit = suffHit;
+        } else if (!keyText.toLowerCase().includes(rawUnit.toLowerCase())) {
+          values[keyField] = pref;
+          values[unitField.name] = 'count';
+          hit = matchStoredName(values[keyField], storedRows, keyField);
+        }
+      }
     }
+    let consistentZeroBaseline = false;
     if (hit.kind === 'same' && !hasPositiveDerivedValues(tracker.fields, tracker.timeField, keyField, hit.values)) {
       const deeper = await listEntries(input.pool, input.workspace, input.owner, tracker.name, '1970-01-01T00:00:00.000Z', 200).catch(() => []);
-      const healthy = deeper.find(
-        row => namesMatch(row.values[keyField], values[keyField])
-          && hasPositiveDerivedValues(tracker.fields, tracker.timeField, keyField, row.values)
-      );
-      if (healthy) hit = { kind: 'same', values: healthy.values };
+      const sameNameRows = deeper.filter(row => namesMatch(row.values[keyField], values[keyField]));
+      const healthy = sameNameRows.find(row => hasPositiveDerivedValues(tracker.fields, tracker.timeField, keyField, row.values));
+      if (healthy) {
+        hit = { kind: 'same', values: healthy.values };
+      } else if (sameNameRows.length >= 2) {
+        const derivedFields = tracker.fields.filter(
+          f => f.name !== tracker.timeField && f.name !== keyField && f.name !== qtyField?.name && f.name !== unitField?.name && numberFieldTypes.has(f.type)
+        );
+        const explicitZeroRows = sameNameRows.filter(row => {
+          const present = derivedFields.filter(f => row.values[f.name] != null && row.values[f.name] !== '');
+          return present.length > 0 && present.every(f => Number(row.values[f.name]) === 0);
+        });
+        if (explicitZeroRows.length >= 2) {
+          consistentZeroBaseline = true;
+        }
+      }
     }
     if (hit.kind === 'same') {
-      if (noMeasurementsGiven) {
+      if (hit.values[keyField] != null && String(hit.values[keyField]).trim()) {
+        values[keyField] = hit.values[keyField];
+      }
+      if (consistentZeroBaseline) {
+        const nextZero = { ...values };
+        if (!nextZero[keyField] || String(nextZero[keyField]) !== String(hit.values[keyField] ?? '')) {
+          nextZero[keyField] = hit.values[keyField];
+        }
+        for (const f of tracker.fields) {
+          if (f.name === tracker.timeField || f.name === keyField || f.type === 'time') continue;
+          if (f.type === 'choice' && f.bands?.length) continue;
+          if (nextZero[f.name] != null && nextZero[f.name] !== '') continue;
+          if (hit.values[f.name] != null && hit.values[f.name] !== '') {
+            nextZero[f.name] = hit.values[f.name];
+          }
+        }
+        values = nextZero;
+        extra += ` Saved from your stored row for ${String(hit.values[keyField])}.`;
+        skipFill = true;
+      } else if (noMeasurementsGiven) {
         const reused = missingFromLatest(tracker.fields, tracker.timeField, values, hit.values, keyField);
         if (measurementFields.some(field => reused[field.name] != null && reused[field.name] !== '')) {
           if (!reused[keyField] || String(reused[keyField]) !== String(hit.values[keyField] ?? '')) {
@@ -1135,11 +1222,87 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       ...(typeof args.limit === 'number' ? { limit: args.limit } : {})
     });
     const result = runTableQuery(loaded.contract, loaded.rows, request);
-    const rows = asText(result.rows) as Array<Record<string, unknown>>;
+    let effectiveResult = result;
+    let fuzzyNotice = '';
+    if (result.total === 0 && request.where?.length && !request.groupBy?.length && !request.measures?.length) {
+      const textConds = request.where.filter(cond => {
+        const meta = loaded.contract.fields.find(f => f.name === cond.field);
+        return meta && (meta.type === 'text' || meta.type === 'choice')
+          && (cond.comparison === 'equals' || cond.comparison === 'contains')
+          && typeof cond.value === 'string' && cond.value.trim().length > 0;
+      });
+      if (textConds.length > 0) {
+        const compactOf = (raw: unknown) => String(raw ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const tokensOf = (raw: unknown) =>
+          [...new Set(
+            String(raw ?? '')
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .map(tok => (tok.length >= 4 && tok.endsWith('s') && !tok.endsWith('ss') ? tok.slice(0, -1) : tok))
+              .filter(tok => tok.length >= 3)
+          )];
+
+        // Pass 1: normalized spacing/hyphen/plural/typo match via namesMatch or compact containment
+        const pass1Rows = loaded.rows.filter(row =>
+          textConds.every(cond => {
+            const cell = row.values[cond.field];
+            if (cell == null || cell === '') return false;
+            if (namesMatch(cell, cond.value)) return true;
+            const cCell = compactOf(cell);
+            const cQuery = compactOf(cond.value);
+            return Boolean(cCell && cQuery && (cCell.includes(cQuery) || cQuery.includes(cCell)));
+          })
+        );
+
+        let fallbackRows = pass1Rows;
+        if (fallbackRows.length === 0) {
+          // Pass 2: token-overlap fallback across stored rows for the filtered text columns
+          const scored = loaded.rows
+            .map(row => {
+              let score = 0;
+              for (const cond of textConds) {
+                const qTokens = tokensOf(cond.value);
+                const cTokens = tokensOf(row.values[cond.field]);
+                if (!qTokens.length || !cTokens.length) continue;
+                const overlap = qTokens.filter(qt => cTokens.some(ct => ct === qt || ct.includes(qt) || qt.includes(ct))).length;
+                score += overlap;
+              }
+              return { row, score };
+            })
+            .filter(item => item.score > 0);
+          if (scored.length > 0) {
+            const best = Math.max(...scored.map(item => item.score));
+            const minScore = best >= 2 ? Math.max(1, best - 1) : 1;
+            fallbackRows = scored
+              .filter(item => item.score >= minScore)
+              .sort((a, b) => b.score - a.score)
+              .map(item => item.row);
+          }
+        }
+
+        if (fallbackRows.length > 0) {
+          const relaxedReq = { ...request };
+          delete relaxedReq.where;
+          effectiveResult = runTableQuery(loaded.contract, fallbackRows, relaxedReq);
+          const matchedLabels = [...new Set(
+            fallbackRows.flatMap(r => textConds.map(c => String(r.values[c.field] ?? '').trim()).filter(Boolean))
+          )].slice(0, 8);
+          fuzzyNotice = `0 exact matches for that exact spelling, but found ${effectiveResult.total} closely matching ${effectiveResult.total === 1 ? 'row' : 'rows'} (${matchedLabels.join(', ')}). `;
+        } else {
+          const distinctLabels = [...new Set(
+            loaded.rows.flatMap(r => textConds.map(c => String(r.values[c.field] ?? '').trim()).filter(Boolean))
+          )].slice(0, 20);
+          if (distinctLabels.length) {
+            fuzzyNotice = `Available stored values in ${textConds[0]!.field}: ${distinctLabels.join(', ')}. `;
+          }
+        }
+      }
+    }
+    const rows = asText(effectiveResult.rows) as Array<Record<string, unknown>>;
     // A read of one day measures the stored goals and calculations on that day, not on the day the page is opened.
     const oneDay = request.from && request.from === request.to ? request.from : undefined;
     const stored = await loadSettingsPage(input.pool, input.workspace, input.owner, loaded.trackerId, { day: oneDay ?? input.day.localDate, period: 'day' }).catch(() => undefined);
-    const ui = !readDrew.has(input) ? await queryPage(input, loaded.trackerId, loaded.contract, request, result, stored) : undefined;
+    const ui = !readDrew.has(input) ? await queryPage(input, loaded.trackerId, loaded.contract, request, effectiveResult, stored) : undefined;
     if (ui) readDrew.add(input);
     const quoted = JSON.stringify(rows.slice(0, 40));
     const offers = await missingCalculationOffers(input.pool, input.workspace, input.owner, loaded.trackerId).catch(() => [] as string[]);
@@ -1147,8 +1310,8 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     return {
       ...(ui ? { ui } : {}),
       table: loaded.contract.name,
-      summary: `${result.total} ${result.total === 1 ? 'row' : 'rows'}. ${quoted}${goals}`,
-      data: { rows, total: String(result.total), fields: result.fields }
+      summary: `${fuzzyNotice}${effectiveResult.total} ${effectiveResult.total === 1 ? 'row' : 'rows'}. ${quoted}${goals}`,
+      data: { rows, total: String(effectiveResult.total), fields: effectiveResult.fields }
     };
   }
   if (name === 'formula.run') {
@@ -1534,6 +1697,10 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     return { summary: `Page “${spec.title}” is ready. Describe it. Do not invent numbers that are not in the rows.`, ui: { kind: 'page', mode: 'inline', pageSpec: spec, data, day: input.day } };
   }
   if (name === 'table.undo') {
+    const lastAssistant = [...memory.turns].reverse().find(t => t.role === 'assistant');
+    if (lastAssistant && /^Undone:\s+the last /i.test(lastAssistant.text.trim()) && !isUndoRequest(input.message ?? '')) {
+      return { summary: 'The previous action was ALREADY undone on the last turn — do NOT undo an earlier unrelated row unless the person explicitly asks to undo again. Answer their question directly.' };
+    }
     const requested = (args.table ?? args.name ?? '').trim();
     const latest = await latestUndoRecord(input, requested);
     if (!latest) return { summary: requested ? `Nothing to undo on “${requested}”.` : 'Nothing to undo right now.' };
@@ -1704,6 +1871,208 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     try { archived = await archiveMemoryByBody(input.pool, input.workspace, input.owner, note); } catch { archived = 0; }
     return { summary: removed || archived > 0 ? 'Removed the matching note.' : 'No matching note.' };
   }
+  if (name === 'reminder.list') {
+    const [prefs, items] = await Promise.all([
+      readNotificationPreferences(input.pool, input.workspace, input.owner),
+      listReminders(input.pool, input.workspace, input.owner)
+    ]);
+    const prefLine = `Preferred channels: ${formatChannelLabel(prefs.preferredChannels)}. Daily check-ins: ${
+      prefs.checkinEnabled ? `enabled (${formatTime12h(prefs.morningTime)} & ${formatTime12h(prefs.eveningTime)})` : 'off'
+    }.`;
+    if (!items.length) {
+      return {
+        summary: `${prefLine} No scheduled reminders saved yet.`,
+        data: { preferences: prefs, reminders: [] }
+      };
+    }
+    const lines = items.map(
+      r =>
+        `- [${r.id}] “${r.title}” at ${formatTime12h(r.timeOfDay)} (${formatDaysLabel(r.daysOfWeek, r.onceDate)}) — ${
+          r.enabled ? 'active' : 'paused'
+        } via ${formatChannelLabel(r.channels ?? prefs.preferredChannels)}${r.logPrompt ? ` [quick-log: ${r.logPrompt}]` : ''}`
+    );
+    return {
+      summary: `${prefLine}\nScheduled reminders (${items.length}):\n${lines.join('\n')}`,
+      data: { preferences: prefs, reminders: items }
+    };
+  }
+  if (name === 'reminder.propose') {
+    const [prefs, existing] = await Promise.all([
+      readNotificationPreferences(input.pool, input.workspace, input.owner),
+      listReminders(input.pool, input.workspace, input.owner)
+    ]);
+    const preferencesPatch: NotificationPreferencesPatch = {};
+    const previewLines: string[] = [];
+
+    if (args.preferredChannels !== undefined) {
+      const parsedCh = normalizeChannelList(args.preferredChannels);
+      if (!parsedCh.length) {
+        return { summary: 'Specify preferredChannels using one or more of: "messaging", "voice", "web".' };
+      }
+      preferencesPatch.preferredChannels = parsedCh;
+      previewLines.push(`Set preferred notification channel to ${formatChannelLabel(parsedCh)}.`);
+    }
+    if (args.checkinEnabled !== undefined) {
+      preferencesPatch.checkinEnabled = args.checkinEnabled;
+      previewLines.push(args.checkinEnabled ? 'Enable daily morning & evening check-ins.' : 'Turn off daily morning & evening check-ins.');
+    }
+    if (args.morningTime !== undefined) {
+      const mt = normalizeTimeOfDay(args.morningTime, prefs.morningTime, prefs.eveningTime);
+      if (!mt) return { summary: `Could not understand morningTime “${args.morningTime}”. Use HH:MM (e.g. "08:30").` };
+      preferencesPatch.morningTime = mt;
+      previewLines.push(`Set morning check-in time to ${formatTime12h(mt)}.`);
+    }
+    if (args.eveningTime !== undefined) {
+      const et = normalizeTimeOfDay(args.eveningTime, prefs.morningTime, prefs.eveningTime);
+      if (!et) return { summary: `Could not understand eveningTime “${args.eveningTime}”. Use HH:MM (e.g. "21:00").` };
+      preferencesPatch.eveningTime = et;
+      previewLines.push(`Set evening check-in time to ${formatTime12h(et)}.`);
+    }
+
+    const effectiveMorning = preferencesPatch.morningTime ?? prefs.morningTime;
+    const effectiveEvening = preferencesPatch.eveningTime ?? prefs.eveningTime;
+    const effectiveChannels = preferencesPatch.preferredChannels ?? prefs.preferredChannels;
+
+    const rawItems: Array<Record<string, unknown>> = Array.isArray(args.reminders) && args.reminders.length
+      ? args.reminders
+      : args.title || args.id || args.matchTitle
+        ? [{
+            op: args.op ?? 'create',
+            id: args.id,
+            matchTitle: args.matchTitle,
+            title: args.title,
+            timeOfDay: args.timeOfDay,
+            daysOfWeek: args.daysOfWeek,
+            onceDate: args.onceDate,
+            channels: args.channels,
+            logPrompt: args.logPrompt,
+            enabled: args.enabled
+          }]
+        : [];
+
+    const operations: ReminderProposalOperation[] = [];
+    const findExisting = (rawId: unknown, rawMatch: unknown) => {
+      const idStr = typeof rawId === 'string' ? rawId.trim() : '';
+      if (idStr) {
+        const byId = existing.find(item => item.id === idStr);
+        if (byId) return byId;
+      }
+      const query = typeof rawMatch === 'string' ? rawMatch.trim().toLowerCase() : '';
+      if (!query) return undefined;
+      return (
+        existing.find(item => item.title.toLowerCase() === query) ??
+        existing.find(item => item.title.toLowerCase().includes(query) || query.includes(item.title.toLowerCase()))
+      );
+    };
+
+    for (const item of rawItems) {
+      const opRaw = String(item.op ?? 'create').trim().toLowerCase();
+      if (opRaw === 'delete' || opRaw === 'remove') {
+        const target = findExisting(item.id, item.matchTitle ?? item.title);
+        if (!target) {
+          return {
+            summary: `No existing reminder matched “${String(item.matchTitle ?? item.title ?? item.id ?? '')}”. Stored reminders: ${
+              existing.map(r => `“${r.title}” (${formatTime12h(r.timeOfDay)})`).join(', ') || 'none'
+            }.`
+          };
+        }
+        operations.push({ op: 'delete', id: target.id, matchTitle: target.title });
+        previewLines.push(`Remove reminder “${target.title}” (${formatTime12h(target.timeOfDay)}).`);
+      } else if (opRaw === 'update' || opRaw === 'pause' || opRaw === 'resume') {
+        const target = findExisting(item.id, item.matchTitle ?? item.title);
+        if (!target) {
+          return {
+            summary: `No existing reminder matched “${String(item.matchTitle ?? item.title ?? item.id ?? '')}”. Stored reminders: ${
+              existing.map(r => `“${r.title}” (${formatTime12h(r.timeOfDay)})`).join(', ') || 'none'
+            }.`
+          };
+        }
+        const nextTime =
+          item.timeOfDay !== undefined
+            ? normalizeTimeOfDay(item.timeOfDay, effectiveMorning, effectiveEvening)
+            : undefined;
+        if (item.timeOfDay !== undefined && !nextTime) {
+          return { summary: `Invalid timeOfDay “${String(item.timeOfDay)}”. Pass 24-hour HH:MM such as "08:30" or "21:00".` };
+        }
+        const nextEnabled =
+          opRaw === 'pause' ? false : opRaw === 'resume' ? true : typeof item.enabled === 'boolean' ? item.enabled : undefined;
+        const nextDays = item.daysOfWeek !== undefined ? normalizeDaysOfWeek(item.daysOfWeek) : undefined;
+        const nextCh = item.channels !== undefined ? normalizeChannelList(item.channels) : undefined;
+        const nextTitle =
+          typeof item.title === 'string' && item.title.trim() && item.matchTitle
+            ? item.title.trim()
+            : undefined;
+        const nextLog =
+          typeof item.logPrompt === 'string' ? (item.logPrompt.trim() || null) : undefined;
+        operations.push({
+          op: 'update',
+          id: target.id,
+          matchTitle: target.title,
+          ...(nextTitle ? { title: nextTitle } : {}),
+          ...(nextTime ? { timeOfDay: nextTime } : {}),
+          ...(nextDays ? { daysOfWeek: nextDays } : {}),
+          ...(typeof item.onceDate === 'string' ? { onceDate: item.onceDate.trim() || null } : {}),
+          ...(nextCh ? { channels: nextCh.length ? nextCh : null } : {}),
+          ...(nextLog !== undefined ? { logPrompt: nextLog } : {}),
+          ...(nextEnabled !== undefined ? { enabled: nextEnabled } : {})
+        });
+        previewLines.push(
+          `Update reminder “${nextTitle ?? target.title}” (${
+            nextEnabled === false
+              ? 'pause'
+              : `${formatTime12h(nextTime ?? target.timeOfDay)}, ${formatDaysLabel(nextDays ?? target.daysOfWeek, typeof item.onceDate === 'string' ? item.onceDate : target.onceDate)}`
+          }).`
+        );
+      } else {
+        const title = typeof item.title === 'string' ? item.title.trim() : '';
+        if (!title) return { summary: 'Each new reminder requires a non-empty "title".' };
+        const hhmm = normalizeTimeOfDay(item.timeOfDay, effectiveMorning, effectiveEvening);
+        if (!hhmm) {
+          return {
+            summary: `Missing or unclear timeOfDay for “${title}”. Pass 24-hour HH:MM (for example "08:30", "13:30", or "21:00"), or ask the person what time they want.`
+          };
+        }
+        const days = normalizeDaysOfWeek(item.daysOfWeek);
+        const onceDate =
+          typeof item.onceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.onceDate.trim())
+            ? item.onceDate.trim()
+            : null;
+        const ch = item.channels !== undefined ? normalizeChannelList(item.channels) : [];
+        const logPrompt = typeof item.logPrompt === 'string' && item.logPrompt.trim() ? item.logPrompt.trim() : null;
+        operations.push({
+          op: 'create',
+          title,
+          timeOfDay: hhmm,
+          daysOfWeek: days,
+          onceDate,
+          timeZone: input.day.timeZone || prefs.timeZone,
+          channels: ch.length ? ch : null,
+          logPrompt
+        });
+        previewLines.push(
+          `Schedule “${title}” at ${formatTime12h(hhmm)} (${formatDaysLabel(days, onceDate)}) via ${formatChannelLabel(
+            ch.length ? ch : effectiveChannels
+          )}${logPrompt ? ' with 1-tap quick log' : ''}.`
+        );
+      }
+    }
+
+    if (!Object.keys(preferencesPatch).length && !operations.length) {
+      return { summary: 'Pass preferredChannels, checkinEnabled, or a reminders list to propose.' };
+    }
+
+    const summary = `This will ${previewLines.map(l => l.replace(/\.$/, '')).join('; ')}.`;
+    const waiting = await stageChange(input, {
+      kind: 'reminder-change',
+      ...(Object.keys(preferencesPatch).length ? { preferencesPatch } : {}),
+      operations,
+      summary
+    });
+    if (waiting) return { summary: waiting };
+    return {
+      summary: `Ready to save:\n${previewLines.map(l => `- ${l}`).join('\n')}\nShow every line clearly and ask yes or no once. Do not claim it is saved yet.`
+    };
+  }
   if (name === 'page.list') {
     const views = await personalList(input.pool, input.workspace, input.owner).catch(() => []);
     return { summary: views.length ? views.map(view => view.name).join(', ') : 'No saved pages.', data: views.map(view => view.name) };
@@ -1815,13 +2184,67 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
 }
 
 const conciseReplyInstruction =
-  'Keep "reply" short, warm, and scannable (1-2 short sentences max). Never repeat row-by-row numbers, field lists, or formulas in prose when a visual card, table, chart, or proposal box already shows them; only state a brief takeaway or ask yes/no.';
+  'For quick row saves, confirmations, or simple lookups, keep "reply" brief and warm (1-2 short sentences) and never repeat fields already shown in a card or table. For questions, advice, reviews, comparisons, or casual coaching chats, give a clear direct verdict first, show exact remaining headroom against active goals and cross-table context using clean **bold** takeaways and short bullet points, and offer concrete practical next options.';
 
 const addBlockInstruction =
   'When the person asks to add a chart or block to a named saved dashboard, call page.add_block or page.update (not table.improve).';
 
 const insightCoachInstruction =
-  'When the person asks an open-ended or vague question about progress, plateaus, comparisons, or how to improve, call workspace.snapshot across their relevant tables first, then call page.show to draw a simple 2-to-4 block visual insight (such as KPI/goal cards and a trend or breakdown chart), and give 2-3 concise, practical suggestions grounded in their own stored numbers.';
+  'When the person asks for a visual overview, chart, or dashboard, call workspace.snapshot and page.show to draw a simple 2-to-4 block visual insight. For casual decision questions, reviews, or coaching chats where they did not ask for a chart, answer directly in rich, natural conversation grounded in their live totals, active goal gaps, and multi-day trends without forcing an unnecessary chart.';
+
+const hypotheticalInquiryRe =
+  /^(?:how\s+about|what\s+about|can\s+i|could\s+i|should\s+i|shall\s+i|what\s+if\s+i|is\s+it\s+(?:ok|okay|fine|good)\s+(?:if|to))\b/i;
+
+export function isHypotheticalInquiryWithoutLogCommand(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+  if (/\b(?:don'?t|do\s+not)\s+(?:log|save|add|record)\b/i.test(trimmed)) return true;
+  if (!hypotheticalInquiryRe.test(trimmed)) return false;
+  if (/\b(?:log|save|add|record)\s+(?:it|this|that|them|these|those)\b/i.test(trimmed)) return false;
+  if (/^(?:add|log|record|save)\b/i.test(trimmed)) return false;
+  return true;
+}
+
+export function isStatusVerificationQuestion(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+  if (/^(?:(?:hey|hi|ok|okay|please)\s+)?(?:add|log|record|save|update|delete|remove)\b/i.test(trimmed)) return false;
+  if (/\b(?:if\s+not|otherwise)\b[\s\S]*\b(?:add|log|save|record)\b/i.test(trimmed)) return false;
+  return /^(?:(?:hey|hi|ok|okay)\s+)?(?:is|was|were|are|did\s+(?:i|you|we)|have\s+(?:i|you|we)|has)\b[\s\S]*\b(?:added|logged|saved|recorded|entered|included|counted|tracked|already)\b/i.test(trimmed);
+}
+
+export function isQualityReviewFlagRequest(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed || trimmed.length > 140) return false;
+  return /^(?:(?:no|nope|nah)\b[,\s]*)?(?:please\s+)?(?:flag|flat|mark|report)\s+(?:this|that|it|chat|reply|response|answer|message)(?:\s+for\s+(?:review|check|audit|fixing))?[.!?]*$/i.test(trimmed);
+}
+
+const advisoryConversationRe =
+  /(?:\?|\b(?:how\s+about|what\s+about|can\s+i|could\s+i|should\s+i|shall\s+i|what\s+should|what\s+i\s+should|what\s+can\s+i|what\s+shall\s+i|what\s+to\b|how\s+(?:am\s+i|is\s+my|are\s+my|did\s+i|much\s+(?:should|can|left|more)|many\s+(?:should|can|left|more))|is\s+(?:it|this|that)\s+(?:ok|okay|fine|good|enough)|do\s+(?:we|i)\s+(?:recorded?|have|logged)|did\s+(?:we|i|you)\s+(?:record|log|save|add)|analy[sz]e|review|evaluat|compar|suggest|recommend|plan|balance|enough|no\s+need|why|when\s+will|progress|trend|plateau|improve|what\s+do\s+you\s+think|thoughts\s+on|any\s+tips|help\s+me|feel(?:ing)?|tired|sore|pain|recover|rest\s+day|advice|coach|explain|check\s+(?:my|how)|overall|talk\s+to\s+me|motivat)\b)/i;
+
+const pureLogActionRe =
+  /^(?:add|log|record|save|update|edit|delete|remove|undo|yes|no|cancel|ok|okay)\b/i;
+
+function isAdvisoryConversationTurn(message: string, voice: boolean | undefined): boolean {
+  if (voice) return false;
+  const trimmed = message.trim();
+  if (!trimmed || trimmed.length < 4) return false;
+  if (isStatusVerificationQuestion(trimmed)) return true;
+  if (pureLogActionRe.test(trimmed) && !trimmed.includes('?') && !/\b(?:should\s+i|can\s+i|how\s+(?:am\s+i|is\s+my)|analy[sz]e|review|overall|what\s+(?:should|can)\s+i|balance|enough)\b/i.test(trimmed)) {
+    return false;
+  }
+  return advisoryConversationRe.test(trimmed);
+}
+
+const advisoryModeDirective = [
+  '[ADVISORY_CONVERSATION_MODE]',
+  'This turn is an advisory, analytical, or casual coaching conversation:',
+  '1. Lead with a direct, warm, human verdict in everyday language (do not sound robotic or clipped).',
+  '2. Synthesize across ALL relevant tables using the Live Goal Gaps & 7-Day Digest below: compare today’s exact totals against BOTH lower floors and upper ceilings, note multi-day trends, and connect activity, schedule, or reflection tables when relevant.',
+  '3. Sanity-check today’s rows before advising: if any single row looks like a glaring unit/scale outlier compared to usual entries or targets, explicitly flag it before making recommendations.',
+  '4. Structure the reply cleanly with **bold** takeaways, short bullet lists, or a compact comparison table when helpful — and always follow the person’s stored Assistant style preference if one is set.',
+  '5. When answering directly from the preloaded Live Goal Gaps and today rows in system context without calling a read tool in this turn, set "did":["none"] (never claim a save unless a tool saved in this turn).'
+].join('\n');
 
 const listOrderInstruction =
   'When one message lists several items, keep each number with the item it touches. A unit word belongs to the nearest number. Quantities may come before or after a name in the same list, so read the whole sentence before pairing them. Never make a row whose name is only a unit word. When a pairing is unclear, ask about that item instead of guessing. When the person asks to make a stored row half, double, or any other multiple, call tracker.correct with scale and the item name; every measurement stored with that row scales together.';
@@ -1871,7 +2294,12 @@ async function modelLoop(
     }))
   ]);
   const config = assistantConfig();
+  const advisoryTurn = isAdvisoryConversationTurn(text, input.voice);
+  const hypotheticalOnlyTurn = isHypotheticalInquiryWithoutLogCommand(text);
+  const statusCheckOnlyTurn = isStatusVerificationQuestion(text);
+  const explicitAddCommandTurn = /^(?:(?:hey|hi|ok|okay|please)\s+)?(?:add|log|record|save)\b/i.test(text) && !hypotheticalOnlyTurn && !statusCheckOnlyTurn;
   let knowledge = '';
+  let profileStyle = '';
   const tableNames = new Map<string, string>();
   try {
     const [trackers, counts, notes, views, goals] = await Promise.all([
@@ -1888,15 +2316,18 @@ async function modelLoop(
     const prioritizedTrackers = [...trackers].sort(
       (a, b) => (countByName.get(b.name.toLowerCase()) ?? 0) - (countByName.get(a.name.toLowerCase()) ?? 0)
     );
-    const [about, todayLines, missingContracts, settingsList, profileMap] = await Promise.all([
+    const [about, trackerDigests, missingContracts, settingsList, storedProfile] = await Promise.all([
       (async () => {
         try { await copyNotesOnce(input.pool, input.workspace, input.owner); } catch { /* older notes still show on the Remembered line */ }
         try { return await memoryLines(input.pool, input.workspace, input.owner, text); } catch { return ''; }
       })(),
-      Promise.all(prioritizedTrackers.slice(0, 16).map(async tracker => {
+      Promise.all(prioritizedTrackers.slice(0, 16).map(async (tracker, tIdx) => {
         const yesterday = shiftDate(input.day.localDate, -1);
-        const sinceBound = `${shiftDate(yesterday, -1)}T00:00:00.000Z`;
-        const rawRows = await selectTrackerEntries(input.pool, input.workspace, input.owner, tracker.name, sinceBound, 160).catch(() => []);
+        const day7Start = shiftDate(input.day.localDate, -6);
+        const lookbackStart = advisoryTurn && tIdx < 8 ? shiftDate(input.day.localDate, -13) : shiftDate(yesterday, -1);
+        const sinceBound = `${lookbackStart}T00:00:00.000Z`;
+        const rowLimit = advisoryTurn && tIdx < 8 ? 260 : 160;
+        const rawRows = await selectTrackerEntries(input.pool, input.workspace, input.owner, tracker.name, sinceBound, rowLimit).catch(() => []);
         const dayOfRow = (row: (typeof rawRows)[number]) => {
           const rawTime = row.values?.[tracker.timeField];
           const ownDay = typeof rawTime === 'string' ? rawTime.slice(0, 10) : '';
@@ -1905,21 +2336,27 @@ async function modelLoop(
           return dateInZone(instant, row.timeZone || input.day.timeZone);
         };
         const numericFields = tracker.fields.filter(field => numberFieldTypes.has(field.type));
+        const hasTextKey = tracker.fields.some(f => f.type === 'text' && f.name !== tracker.timeField);
         const formatDayLine = (label: string, dayRows: typeof rawRows, cap: number) => {
           const sums = numericFields.map(field => {
             let total = 0;
             let count = 0;
+            let latestVal = 0;
             for (const row of dayRows) {
               const val = row.values?.[field.name];
               if (typeof val === 'number' && Number.isFinite(val)) {
+                if (count === 0) latestVal = val;
                 total += val;
                 count += 1;
               }
             }
-            return count > 0 ? `${field.name}=${Math.round(total * 100) / 100}` : '';
+            if (count === 0) return '';
+            const shownVal = hasTextKey && field.type !== 'percent' ? total : latestVal;
+            return `${field.name}=${Math.round(shownVal * 100) / 100}`;
           }).filter(Boolean).join(', ');
           const shown = dayRows.slice(0, cap).map(row => JSON.stringify({ id: row.id, ...row.values })).join('; ');
-          const summaryPrefix = dayRows.length ? ` (${dayRows.length} rows${sums ? `, exact sums: ${sums}` : ''})` : '';
+          const aggWord = hasTextKey ? 'exact sums' : 'latest reading';
+          const summaryPrefix = dayRows.length ? ` (${dayRows.length} ${dayRows.length === 1 ? 'row' : 'rows'}${sums ? `, ${aggWord}: ${sums}` : ''})` : '';
           return `${tracker.name} ${label}${summaryPrefix}: ${shown || 'none'}`;
         };
         const todayRows = rawRows.filter(row => dayOfRow(row) === input.day.localDate);
@@ -1928,15 +2365,48 @@ async function modelLoop(
         if (yesterdayRows.length) {
           lines.push(formatDayLine(`yesterday (${yesterday})`, yesterdayRows, 25));
         }
-        return lines;
-      })).then(groups => groups.flat()),
+        let advisorySummary = '';
+        if (advisoryTurn && tIdx < 8 && rawRows.length > 0) {
+          const hasTextKey = tracker.fields.some(f => f.type === 'text' && f.name !== tracker.timeField);
+          const recent7 = rawRows.filter(r => {
+            const d = dayOfRow(r);
+            return d >= day7Start && d <= input.day.localDate;
+          });
+          const statParts: string[] = [];
+          for (const nf of numericFields.slice(0, 6)) {
+            const byDay = new Map<string, number[]>();
+            for (const r of recent7) {
+              const d = dayOfRow(r);
+              const v = r.values?.[nf.name];
+              if (typeof v === 'number' && Number.isFinite(v)) {
+                const arr = byDay.get(d) ?? [];
+                arr.push(v);
+                byDay.set(d, arr);
+              }
+            }
+            if (!byDay.size) continue;
+            const dailyVals = [...byDay.values()].map(arr =>
+              hasTextKey && nf.type !== 'percent' ? arr.reduce((a, b) => a + b, 0) : arr[arr.length - 1]!
+            );
+            const avg7 = Math.round((dailyVals.reduce((a, b) => a + b, 0) / dailyVals.length) * 10) / 10;
+            statParts.push(`${nf.label}=${avg7}${nf.unit ? ' ' + nf.unit : ''}`);
+          }
+          if (statParts.length) {
+            advisorySummary = `${tracker.name} (7d avg): ${statParts.join(', ')}`;
+          }
+        }
+        return { tracker, lines, rawRows, advisorySummary };
+      })),
       Promise.all(missingGoalTableIds.map(async id => [
         id,
         (await selectTrackerContract(input.pool, input.workspace, input.owner, id).catch(() => undefined))?.name ?? ''
       ] as const)),
       Promise.all(trackers.map(tracker => readTableSettings(input.pool, input.workspace, input.owner, tracker.id).catch(() => undefined))),
-      readProfile(input.pool, input.workspace, input.owner).then(profileValueMap).catch(() => ({} as Record<string, string | number>))
+      readProfile(input.pool, input.workspace, input.owner).catch(() => null)
     ]);
+    const todayLines = trackerDigests.flatMap(d => d.lines);
+    const profileMap = storedProfile ? profileValueMap(storedProfile) : ({} as Record<string, string | number>);
+    profileStyle = storedProfile?.style?.trim() ?? '';
     // A goal is stored against the table version it was made on. Each one is listed under the table's name.
     for (const [id, name] of missingContracts) nameOfId.set(id, name);
     const goalsByTable = new Map<string, TableGoal[]>();
@@ -1945,6 +2415,52 @@ async function modelLoop(
       if (!name) continue;
       const key = name.toLowerCase();
       goalsByTable.set(key, [...(goalsByTable.get(key) ?? []), goal]);
+    }
+    const liveGoalGaps: string[] = [];
+    const trendLines: string[] = [];
+    if (advisoryTurn) {
+      for (const digest of trackerDigests) {
+        if (digest.advisorySummary) trendLines.push(digest.advisorySummary);
+        const tGoals = goalsByTable.get(digest.tracker.name.toLowerCase()) ?? [];
+        if (!tGoals.length || !digest.rawRows.length) continue;
+        const contract = trackerContract.parse({
+          name: digest.tracker.name,
+          timeField: digest.tracker.timeField,
+          fields: digest.tracker.fields
+        });
+        const tableRows: TableRow[] = digest.rawRows.map(r => ({
+          id: r.id,
+          at: r.occurredAt instanceof Date ? r.occurredAt.toISOString() : String(r.occurredAt),
+          values: r.values ?? {}
+        }));
+        for (const g of tGoals) {
+          if (!g.field) continue;
+          try {
+            const ev = evaluateGoal(contract, tableRows, g, input.day.localDate);
+            if (ev.actual === null) continue;
+            const fMeta = contract.fields.find(f => f.name === g.field);
+            const u = fMeta?.unit ? ` ${fMeta.unit}` : '';
+            const act = Math.round(ev.actual * 10) / 10;
+            let targetTxt = '';
+            let gapTxt = '';
+            if (g.comparator === 'between' && g.valueHigh != null) {
+              targetTxt = `${g.value}–${g.valueHigh}${u}`;
+              if (act < g.value) gapTxt = `${Math.round((g.value - act) * 10) / 10}${u} below floor (${Math.round((g.valueHigh - act) * 10) / 10}${u} to ceiling)`;
+              else if (act > g.valueHigh) gapTxt = `${Math.round((act - g.valueHigh) * 10) / 10}${u} above ceiling`;
+              else gapTxt = `in target range (${Math.round((g.valueHigh - act) * 10) / 10}${u} to ceiling)`;
+            } else if (g.comparator === 'at-most') {
+              targetTxt = `≤ ${g.value}${u}`;
+              gapTxt = act <= g.value ? `${Math.round((g.value - act) * 10) / 10}${u} headroom left` : `${Math.round((act - g.value) * 10) / 10}${u} over cap`;
+            } else {
+              targetTxt = `≥ ${g.value}${u}`;
+              gapTxt = act >= g.value ? 'target hit' : `${Math.round((g.value - act) * 10) / 10}${u} still needed`;
+            }
+            liveGoalGaps.push(`${digest.tracker.name} · ${fMeta?.label ?? g.field} (${g.period}): ${act}${u} / ${targetTxt} → ${gapTxt}`);
+          } catch {
+            /* skip formula or un-evaluable goal */
+          }
+        }
+      }
     }
     const tableLines = trackers.map((tracker, index) => {
       const fields = tracker.fields.map(fieldForModel).join(', ');
@@ -1965,9 +2481,20 @@ async function modelLoop(
     const profileLine = Object.entries(profileMap).length
       ? `Profile: ${Object.entries(profileMap).map(([key, val]) => `${key}=${val}`).join(', ')}`
       : '';
+    const styleLine = profileStyle
+      ? `Assistant style preference (ALWAYS honor this tone and structure on advice & casual conversation turns): ${profileStyle}`
+      : '';
+    const advisoryDigestBlock = advisoryTurn && (liveGoalGaps.length || trendLines.length)
+      ? [
+          liveGoalGaps.length ? `Live Goal Gaps (${input.day.localDate}):\n${liveGoalGaps.join('\n')}` : '',
+          trendLines.length ? `7-Day Rolling Trends:\n${trendLines.join('\n')}` : ''
+        ].filter(Boolean).join('\n')
+      : '';
     knowledge = [
       tableLines.length ? `Tables:\n${tableLines.join('\n')}` : 'Tables: none yet.',
       profileLine,
+      styleLine,
+      advisoryDigestBlock,
       todayLines.length ? todayLines.join('\n') : '',
       views.length ? `Saved pages: ${views.map(view => view.name).join(', ')}` : 'Saved pages: none.',
       notes.length ? `Remembered: ${notes.map(note => note.body).join(' | ')}` : '',
@@ -1977,6 +2504,16 @@ async function modelLoop(
   const activeView = turnCurrent.get(input) ?? input.current;
   const system = [
     staticSystemPrefix(config, extraTools),
+    advisoryTurn ? advisoryModeDirective : '',
+    hypotheticalOnlyTurn
+      ? 'IMPORTANT: The user is asking a hypothetical "how about / can I / should I" evaluation question and did NOT ask to log or save yet. Evaluate the numbers against their live totals and targets, and ask if they want to log it — do NOT call tracker.propose, entry.propose, or tracker.correct in this turn.'
+      : '',
+    statusCheckOnlyTurn
+      ? 'IMPORTANT: The user is asking whether an entry was ALREADY recorded/saved — do NOT call tracker.propose, entry.propose, or record.add! Check today’s stored rows in context (or call table.query) and answer directly yes or no with the stored details.'
+      : '',
+    explicitAddCommandTurn
+      ? 'IMPORTANT: The user explicitly asked to add/log/record an entry right now. Call tracker.propose (or the matching propose tool) in this turn even if similar items were discussed in earlier chat messages.'
+      : '',
     dateAnswer(input.day),
     knowledge,
     input.interrupted ? 'The user interrupted the previous spoken reply. Acknowledge briefly if useful, then answer the new request.' : '',
@@ -2000,6 +2537,7 @@ async function modelLoop(
   let sentBackUnknown = false;
   let sentBackUnbacked = false;
   let sentBackNoDraw = false;
+  let sentBackExplicitAdd = false;
   const known = new Set(builtinTools.map(tool => tool.name));
   const readTools = new Set([
     ...builtinTools.filter(tool => tool.effect === 'read').map(tool => tool.name),
@@ -2024,7 +2562,16 @@ async function modelLoop(
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : 'unknown error';
       console.error('conversation-model-failed', errMsg);
-      const goodSummaries = trace.filter(item => item.ok !== false && item.summary).map(item => item.summary!);
+      const goodSummaries = trace
+        .filter(item => item.ok !== false && item.summary)
+        .map(item =>
+          item.summary!
+            .replace(/\b(?:Describe those|Describe it|Do not invent numbers[^.]*|Use page\.show next[^.]*)\.?/gi, '')
+            .replace(/\s+\d+\s+returned,\s+in\s+the\s+last[\s\S]*$/i, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+        )
+        .filter(Boolean);
       if (step > 0 && goodSummaries.length > 0) {
         const recoveredReply = truncate(cleanReply(goodSummaries.join(' ')), config.limits.replyChars);
         if (recoveredReply) {
@@ -2051,7 +2598,7 @@ async function modelLoop(
         if (loose && typeof loose === 'object' && typeof loose.reply === 'string' && loose.reply.trim()) {
           recovered = {
             action: 'final',
-            reply: loose.reply.trim().slice(0, 2000),
+            reply: loose.reply.trim().slice(0, 4000),
             ...(typeof loose.spoken === 'string' && loose.spoken.trim() ? { spoken: loose.spoken.trim().slice(0, 240) } : {}),
             ...(typeof loose.asksToSave === 'boolean' ? { asksToSave: loose.asksToSave } : {})
           };
@@ -2062,7 +2609,11 @@ async function modelLoop(
       } else {
         const spoken = cleanReply(raw);
         if (spoken && !spoken.startsWith('{') && !spoken.startsWith('[')) {
-          parsed = { action: 'final', reply: spoken.slice(0, 2000) };
+          parsed = { action: 'final', reply: spoken.slice(0, 4000) };
+        } else if (/"action"\s*:\s*"tools?"/.test(raw)) {
+          messages.push({ role: 'assistant', content: raw });
+          messages.push({ role: 'user', content: 'Your JSON tool call was malformed or had invalid parameter types. Resend a valid JSON tool call matching {"action":"tool","tool":"...","input":{...}}.' });
+          continue;
         } else {
           messages.push({ role: 'assistant', content: raw });
           messages.push({ role: 'user', content: 'Say that again as plain sentences for the person. No JSON.' });
@@ -2083,6 +2634,14 @@ async function modelLoop(
           const summary = `${call.tool} is not a tool, so nothing ran. To add a row, call tracker.propose with the table name and values. Never tell the person a tool is missing, disconnected, or not connected.`;
           const toolInput = redactCardNumbers(JSON.stringify(call.input ?? {}));
           trace.push({ name: call.tool, ms: 0, ok: false, unknown: true, input: clip(toolInput, 300), summary: clip(summary, 300) });
+          return { tool: call.tool, summary, data: null };
+        }
+        if ((hypotheticalOnlyTurn || statusCheckOnlyTurn) && (call.tool === 'tracker.propose' || call.tool === 'entry.propose' || call.tool === 'record.add')) {
+          const summary = statusCheckOnlyTurn
+            ? 'The person asked whether this item is ALREADY added/logged — do NOT add a duplicate row! Check today’s stored rows in system context (or call table.query) and answer directly yes or no.'
+            : 'The person asked a hypothetical question ("how about" / "can I" / "don\'t log") without asking to save yet. Do NOT save or stage rows — evaluate the numbers against today\'s totals and targets in your final reply and ask if they want you to log it.';
+          const toolInput = redactCardNumbers(JSON.stringify(call.input ?? {}));
+          trace.push({ name: call.tool, ms: 0, ok: true, input: clip(toolInput, 300), summary: clip(summary, 300) });
           return { tool: call.tool, summary, data: null };
         }
         if (call.tool === 'change.confirm' && stagesThisBatch) {
@@ -2151,12 +2710,15 @@ async function modelLoop(
       }
       const held = accepted.held.length ? ` These calls were not run in this step: ${accepted.held.map(call => call.tool).join(', ')}. Send them in the next step.` : '';
 
+      const followUpTone = advisoryTurn
+        ? 'Continue. This is an advisory/coaching turn — give a direct, warm, well-structured answer grounded in exact totals, remaining goal floors/ceilings, and cross-table context (honoring the person’s Assistant style preference if set).'
+        : 'Continue. Keep "reply" short, warm, and scannable (1-2 short sentences max); never repeat row-by-row numbers, field lists, or formulas when a visual card, table, chart, or proposal box already shows them.';
       messages.push({ role: 'assistant', content: raw });
       messages.push({
         role: 'user',
         content: JSON.stringify({
           toolResults: outcomes,
-          instruction: `Continue. Keep "reply" short, warm, and scannable (1-2 short sentences max); never repeat row-by-row numbers, field lists, or formulas when a visual card, table, chart, or proposal box already shows them. When a propose tool has left a change waiting, ask for yes or no and do not claim a save. A missing public figure does not block that yes. When the person wants the same stored row again, call tracker.propose with those stored values and today's date. Never tell the person a tool is missing, disconnected, or not connected.${held}`
+          instruction: `${followUpTone} When a propose tool has left a change waiting, ask for yes or no and do not claim a save. A missing public figure does not block that yes. When the person wants the same stored row again, call tracker.propose with those stored values and today's date. Never tell the person a tool is missing, disconnected, or not connected.${held}`
         })
       });
       continue;
@@ -2182,8 +2744,8 @@ async function modelLoop(
     }
     // A reply that says a row is already stored or newly saved needs a tool result from this turn. Chat is not the table.
     const facts = traceFacts(trace);
-    const unbackedAlready = replyClaimsStoredRow(reply) && !facts.read && !facts.saved && !facts.staged;
-    const unbackedNewSave = replyClaimsNewSave(reply) && !facts.saved && !facts.staged;
+    const unbackedAlready = !advisoryTurn && !statusCheckOnlyTurn && replyClaimsStoredRow(reply) && !facts.read && !facts.saved && !facts.staged;
+    const unbackedNewSave = !(statusCheckOnlyTurn && /\balready\b/i.test(reply)) && replyClaimsNewSave(reply) && !facts.saved && !facts.staged;
     const stagedClaimedAsSaved = replyClaimsNewSave(reply) && !facts.saved && facts.staged;
     const unbacked = unbackedAlready || unbackedNewSave || stagedClaimedAsSaved;
     if (unbacked && !sentBackUnbacked) {
@@ -2200,10 +2762,25 @@ async function modelLoop(
       });
       continue;
     }
+    if (
+      explicitAddCommandTurn && !facts.saved && !facts.staged && !clarify
+    ) {
+      if (!sentBackExplicitAdd) {
+        sentBackExplicitAdd = true;
+        input.onProgress?.({ type: 'token', text: '' });
+        messages.push({ role: 'assistant', content: raw });
+        messages.push({
+          role: 'user',
+          content: 'The person explicitly asked to add/log/record an item in this message, and chat history is not the table. Call tracker.propose now to record what they asked for before replying.'
+        });
+        continue;
+      }
+      return { reply: 'Nothing was saved.', model: generation.model };
+    }
     // The model says what it did. The tool trace of this turn says what happened. They must agree.
     // A typed answer that quotes stored numbers without reading and drawing them is sent back once, so the person sees the data.
     if (
-      !sentBackNoDraw && !input.voice && !pendingUi && !facts.read && !facts.saved && !facts.staged
+      !advisoryTurn && !sentBackNoDraw && !input.voice && !pendingUi && !facts.read && !facts.saved && !facts.staged
       && !unbacked && /\d/.test(reply) && trace.length === 0
     ) {
       sentBackNoDraw = true;
@@ -2213,7 +2790,11 @@ async function modelLoop(
       continue;
     }
     let said = unbacked ? (stagedClaimedAsSaved ? traceSentence(trace) : 'Nothing was saved.') : reply;
-    const mismatches = claimMismatches({ did: parsed.did, tables: parsed.tables }, trace);
+    const effectiveDid = advisoryTurn && trace.length === 0 && Array.isArray(parsed.did)
+      ? parsed.did.filter(item => item !== 'read')
+      : parsed.did;
+    const effectiveTables = advisoryTurn && trace.length === 0 ? undefined : parsed.tables;
+    const mismatches = claimMismatches({ did: effectiveDid, tables: effectiveTables }, trace);
     if (mismatches.length) {
       if (!sentBackClaim) {
         sentBackClaim = true;
@@ -2727,6 +3308,7 @@ async function runWorkspaceSnapshot(input: ConversationTurnInput, args: ToolInpu
       return d >= fromDay && d <= toDay;
     });
     const numericFields = tracker.fields.filter(field => numericSeriesTypes.has(field.type));
+    const hasTextKey = tracker.fields.some(f => f.type === 'text' && f.name !== tracker.timeField);
     const fieldStats = numericFields.map(field => {
       const byDay = new Map<string, number[]>();
       const ordered: Array<{ day: string; val: number }> = [];
@@ -2739,19 +3321,21 @@ async function runWorkspaceSnapshot(input: ConversationTurnInput, args: ToolInpu
         ordered.push({ day: d, val: num });
       }
       if (!ordered.length) {
-        return { field: field.name, label: field.label, unit: field.unit ?? '', entries: 0, daysLogged: 0 };
+        return { field: field.name, label: field.label, unit: field.unit ?? '', entries: 0, daysLogged: 0, additiveDaily: false };
       }
+      const additiveDaily = hasTextKey && field.type !== 'percent';
       const dailyTotals = new Map<string, number>();
       for (const [d, vals] of byDay) {
-        const aggVal = vals.length > 1 ? vals.reduce((a, b) => a + b, 0) : vals[vals.length - 1]!;
+        const aggVal = additiveDaily && vals.length > 1 ? vals.reduce((a, b) => a + b, 0) : vals[vals.length - 1]!;
         dailyTotals.set(d, aggVal);
       }
       if (dailyTotals.size >= 4) {
         dailySeriesPool.push({ key: `${tracker.name}.${field.label}`, byDay: dailyTotals });
       }
       const sum = Number(ordered.reduce((acc, item) => acc + item.val, 0).toFixed(2));
+      const dailySum = Number([...dailyTotals.values()].reduce((acc, v) => acc + v, 0).toFixed(2));
       const daysLogged = byDay.size;
-      const dailyAvg = Number((sum / Math.max(1, daysLogged)).toFixed(2));
+      const dailyAvg = Number((dailySum / Math.max(1, daysLogged)).toFixed(2));
       const entryAvg = Number((sum / ordered.length).toFixed(2));
       const earliest = ordered[0]!.val;
       const latest = ordered.at(-1)!.val;
@@ -2762,6 +3346,7 @@ async function runWorkspaceSnapshot(input: ConversationTurnInput, args: ToolInpu
         unit: field.unit ?? '',
         entries: ordered.length,
         daysLogged,
+        additiveDaily,
         sum,
         dailyAvg,
         entryAvg,
@@ -2860,7 +3445,8 @@ async function runWorkspaceSnapshot(input: ConversationTurnInput, args: ToolInpu
       .filter(f => f.entries > 0)
       .map(f => {
         const chg = f.change ?? 0;
-        return `${f.label}: latest ${f.latest}${f.unit ? ` ${f.unit}` : ''}, dailyAvg ${f.dailyAvg}, sum ${f.sum}, change ${chg >= 0 ? `+${chg}` : chg} (${f.daysLogged}d)`;
+        const sumPart = f.additiveDaily ? `, sum ${f.sum}` : '';
+        return `${f.label}: latest ${f.latest}${f.unit ? ` ${f.unit}` : ''}, dailyAvg ${f.dailyAvg}${sumPart}, change ${chg >= 0 ? `+${chg}` : chg} (${f.daysLogged}d)`;
       })
       .join('; ');
     const neglectedPart = snap.neglectedGroups.length ? ` | Untouched >5d: ${snap.neglectedGroups.join('; ')}` : '';
@@ -3318,6 +3904,14 @@ async function confirmOne(input: ConversationTurnInput, pending: Pending, tableK
     await clearPending(input.pool, input.workspace, tableKey);
     return { reply: `Deleted saved dashboard “${pending.board}”.` };
   }
+  if (pending.kind === 'reminder-change') {
+    const applied = await applyReminderProposal(input.pool, input.workspace, input.owner, {
+      preferencesPatch: pending.preferencesPatch,
+      operations: pending.operations
+    });
+    await clearPending(input.pool, input.workspace, tableKey);
+    return { reply: applied.lines.join(' ') || 'Saved your reminder & notification settings.' };
+  }
   if (pending.kind === 'entry-remove') {
     if (pending.table !== 'tracker' || !pending.id) {
       await clearPending(input.pool, input.workspace, tableKey);
@@ -3422,13 +4016,42 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
     if (!continued) return saved;
     return { ...continued, reply: `${saved.reply}\n${continued.reply}`.trim() };
   }
+  if (isQualityReviewFlagRequest(text)) {
+    let hadPending = false;
+    if (pending) {
+      hadPending = true;
+      await clearPending(input.pool, input.workspace).catch(() => undefined);
+      noteTool(tools, input, 'change.cancel');
+    }
+    try {
+      const { rows } = await input.pool.query<{ id: string }>(
+        `SELECT id FROM conversation_exchanges
+         WHERE workspace = $1 AND owner = $2
+         ORDER BY started_at DESC LIMIT 1`,
+        [input.workspace, input.owner]
+      );
+      const prevId = rows[0]?.id;
+      if (prevId) {
+        await insertConversationSignal(input.pool, input.workspace, input.owner, prevId, 'thumb-down', text);
+      }
+    } catch { /* signal table optional in unit tests */ }
+    return {
+      reply: hadPending
+        ? 'Cancelled the pending change and flagged the previous reply for quality review.'
+        : 'Flagged the previous reply for quality review.'
+    };
+  }
   const cancelled = splitCancel(text);
-  if (pending && cancelled) {
+  const unspokenNoCancel = !cancelled && pending && /^(?:no|nope|nah|cancel)\s+/i.test(text.trim()) && !splitAgreement(text)
+    ? { rest: text.trim().replace(/^(?:no|nope|nah|cancel)\s+/i, '').trim() }
+    : undefined;
+  const effectiveCancel = cancelled ?? unspokenNoCancel;
+  if (pending && effectiveCancel) {
     input.onProgress?.({ type: 'status', label: activityLabel('change.cancel') });
     await clearPending(input.pool, input.workspace);
     noteTool(tools, input, 'change.cancel');
-    if (!cancelled.rest || !input.generate) return { reply: 'Okay — nothing was saved.' };
-    const continued = await modelLoop({ ...input, confirmGate: { proposed: false, agreed: false } }, cancelled.rest, memory, tools, trace, steps);
+    if (!effectiveCancel.rest || !input.generate) return { reply: 'Okay — nothing was saved.' };
+    const continued = await modelLoop({ ...input, confirmGate: { proposed: false, agreed: false } }, effectiveCancel.rest, memory, tools, trace, steps);
     if (!continued) return { reply: 'Okay — nothing was saved.' };
     return { ...continued, reply: `Okay — nothing was saved.\n${continued.reply}`.trim() };
   }
@@ -3459,7 +4082,11 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
     if (ui) input.onProgress?.({ type: 'ui', ui: withCompact(ui) });
     return { reply: room.reply, ...(ui ? { ui } : {}) };
   }
-  const split = await splitAcrossTables(input.pool, input.workspace, input.owner, input.day.localDate, text).catch(() => undefined);
+  // Only use the deterministic splitAcrossTables heuristic when no LLM generator is configured (offline/test mode).
+  // When an LLM is available, let modelLoop parse all natural-language log requests accurately via tracker.propose.
+  const split = !input.generate
+    ? await splitAcrossTables(input.pool, input.workspace, input.owner, input.day.localDate, text).catch(() => undefined)
+    : undefined;
   if (split?.length) {
     input.onProgress?.({ type: 'status', label: activityLabel('tracker.propose') });
     const outcomes: ToolOutcome[] = [];

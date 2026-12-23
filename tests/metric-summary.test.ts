@@ -106,5 +106,40 @@ describe('metric summary (data-driven)', () => {
     expect(card.targetValue).toBe(2400);
     expect(card.percent).toBe(50);
     expect(card.progress).toBe(0.5);
+    expect(card.tone).toBe('good');
+  });
+
+  it('sets danger tone when dynamic cap progress exceeds progressTarget without a static goal', () => {
+    const calorieSpec = parseSummarySpec({
+      primary: 'Eaten',
+      progress: 'Energy target',
+      direction: 'cap',
+      secondaries: []
+    });
+    const calorieNumbers: PageNumber[] = [
+      { id: 't', kind: 'calculation', period: 'today', label: 'Energy target', calculation: 'Energy target', value: 1800, unit: 'kcal' },
+      { id: 'e', kind: 'calculation', period: 'today', label: 'Eaten', calculation: 'Eaten', value: 2200, unit: 'kcal' }
+    ];
+    const card = buildMetricSummary(calorieSpec!, calorieNumbers, [], 'Today', 'Dynamic cap');
+    expect(card.tone).toBe('danger');
+    expect(card.percent).toBe(122);
+  });
+
+  it('computes directional progress from a baseline calculation toward a target', () => {
+    const spec = parseSummarySpec({
+      primary: 'Current reading',
+      baseline: 'Start reading',
+      direction: 'cap',
+      secondaries: []
+    });
+    const numbers: PageNumber[] = [
+      { id: 'c', kind: 'calculation', period: 'today', label: 'Current reading', calculation: 'Current reading', value: 84, unit: 'u', target: 74, comparator: 'at-most' },
+      { id: 's', kind: 'calculation', period: 'today', label: 'Start reading', calculation: 'Start reading', value: 94, unit: 'u' }
+    ];
+    const card = buildMetricSummary(spec!, numbers, [], 'Today', 'Progress');
+    expect(card.progress).toBe(0.5);
+    expect(card.percent).toBe(50);
+    expect(card.progressBaseline).toBe(94);
+    expect(card.tone).toBe('neutral');
   });
 });

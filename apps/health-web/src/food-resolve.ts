@@ -271,7 +271,8 @@ async function estimateUnknownFood(
   const system = [
     'You are a nutrition reference resolver. Return ONLY valid JSON matching:',
     '{"gramsOrMl": number, "unit": "g"|"ml"|"count", "energyKcal": number, "proteinG": number, "fatG": number, "carbsG": number, "fiberG": number}',
-    'Give total nutrition figures for the exact requested quantity. Use the public lookup text when relevant, otherwise use standard USDA / IFCT / brand nutrition reference figures.'
+    'Give total nutrition figures for the exact requested quantity. Use the public lookup text when relevant, otherwise use standard USDA / IFCT / brand nutrition reference figures.',
+    'Pay strict attention to unit size: 1 tsp is ~4-6 g (never a full cup or 100 g); 1 tbsp is ~12-16 g; 1 count/whole piece is ONE single piece (never 100 g unless a single piece weighs ~100 g); 1 tablet, capsule, softgel, pill, or drop is typically 0.2-2 g and 0-15 kcal (never 100 g or 500 kcal). Never multiply per-100g figures by count.'
   ].join('\n');
   const user = [
     `Item: ${amount} ${spokenUnit} ${name} (${preparation})`,
@@ -284,6 +285,19 @@ async function estimateUnknownFood(
     const d = parsed.data;
     const baseUnit: BaseUnit = d.unit ?? (spokenUnit === 'ml' ? 'ml' : spokenUnit === 'count' ? 'count' : 'g');
     const resolvedAmount = baseUnit === 'count' ? amount : (d.gramsOrMl ?? amount);
+    // Guard against absurd spoon/cup or tablet/capsule lookup hallucinations (e.g., returning 145g / 434 kcal for 1 tsp or 500 kcal for 1 tablet)
+    const mInfo = measureById(spokenUnit);
+    if (mInfo?.household && mInfo.family === 'volume' && baseUnit === 'g') {
+      const maxPlausibleGrams = amount * mInfo.toBase * 2.5;
+      if (resolvedAmount > maxPlausibleGrams || d.energyKcal > maxPlausibleGrams * 9.5) {
+        return undefined;
+      }
+    }
+    if (DISCRETE_DOSE_UNITS.has(spokenUnit.toLowerCase())) {
+      if (d.energyKcal > amount * 35 || d.carbsG > amount * 8 || (baseUnit === 'g' && resolvedAmount > amount * 5)) {
+        return undefined;
+      }
+    }
     const macros = nutrients.parse({
       energyKcal: round(d.energyKcal),
       proteinG: round(d.proteinG),
@@ -313,7 +327,17 @@ async function estimateUnknownFood(
  * A household spoon or cup holds a known volume, so what it weighs is bounded by how dense a food can be.
  * A page that states "per 100 g" must not be read as the weight of one spoon.
  */
+const DISCRETE_DOSE_UNITS = new Set([
+  'tablet', 'tablets', 'capsule', 'capsules', 'softgel', 'softgels',
+  'pill', 'pills', 'cap', 'caps', 'drop', 'drops'
+]);
+
 function plausibleHouseholdWeight(spoken: string, found: { amount: number; unit: string }): boolean {
+  const lower = spoken.trim().toLowerCase();
+  if (DISCRETE_DOSE_UNITS.has(lower)) {
+    if (found.unit === 'g') return found.amount > 0 && found.amount <= 5;
+    if (found.unit === 'ml') return found.amount > 0 && found.amount <= 5;
+  }
   const id = measureId(spoken);
   const measure = id ? measureById(id) : undefined;
   if (!measure || !measure.household || measure.family !== 'volume') return true;

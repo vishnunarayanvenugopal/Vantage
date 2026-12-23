@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { z } from 'zod';
 import type { BuilderAdapter, Generation, Message } from './contracts.js';
 
@@ -36,7 +36,8 @@ export const modelChildEnvAllowlist = [
   'NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS',
   'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY',
   'SSL_CERT_FILE', 'SSL_CERT_DIR',
-  'VERTEX_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'VERTEX_LOCATION', 'VERTEX_MODEL', 'VERTEX_FORCE_MODEL', 'VANTAGE_VERTEX_DAILY_CAP',
+  'VERTEX_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'VERTEX_LOCATION', 'VERTEX_MODEL', 'VERTEX_FORCE_MODEL',
+  'VANTAGE_VERTEX_DAILY_CAP', 'VANTAGE_VERTEX_PRO_DAILY_CAP', 'VANTAGE_USAGE_FILE',
   'LIFE_OS_COMPOSER_MODEL', 'LIFE_OS_COMPOSER_TIMEOUT_MS',
   'SYSTEMROOT', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'PATHEXT'
 ] as const;
@@ -55,10 +56,82 @@ export function modelChildEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.P
  * outside the repository; credentials never enter arguments, output or source. */
 export class CommandBuilder implements BuilderAdapter {
   readonly id: string;
+  private daemonChild: ChildProcessWithoutNullStreams | null = null;
+  private daemonCarry = '';
+  private daemonSeq = 0;
+  private readonly daemonPending = new Map<number, { resolve: (raw: string) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+
   constructor(private readonly command: string[], private readonly model: string, private readonly timeoutMs = 8_000) {
     commandSchema.parse(command);
     if (!model.trim()) throw new Error('Composer model is required');
     this.id = `command/${model}`;
+  }
+
+  private get supportsDaemon(): boolean {
+    return this.command.some(part => part.includes('vertex-zero-training-adapter.mjs'));
+  }
+
+  private ensureDaemon(): ChildProcessWithoutNullStreams {
+    if (this.daemonChild && !this.daemonChild.killed && this.daemonChild.exitCode === null) {
+      return this.daemonChild;
+    }
+    const args = this.command.includes('--daemon') ? this.command.slice(1) : [...this.command.slice(1), '--daemon'];
+    const child = spawn(this.command[0]!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: modelChildEnv() });
+    this.daemonChild = child;
+    this.daemonCarry = '';
+
+    child.stdout.on('data', chunk => {
+      this.daemonCarry += String(chunk);
+      const lines = this.daemonCarry.split('\n');
+      this.daemonCarry = lines.pop() ?? '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const msg = JSON.parse(trimmed) as { id?: number };
+          if (typeof msg.id === 'number') {
+            const waiter = this.daemonPending.get(msg.id);
+            if (waiter) {
+              clearTimeout(waiter.timer);
+              this.daemonPending.delete(msg.id);
+              const { id: _id, ...rest } = msg as Record<string, unknown>;
+              waiter.resolve(JSON.stringify(rest));
+            }
+          }
+        } catch { /* ignore malformed line */ }
+      }
+    });
+
+    const failAll = (reason: string) => {
+      if (this.daemonChild === child) this.daemonChild = null;
+      for (const [id, waiter] of this.daemonPending.entries()) {
+        clearTimeout(waiter.timer);
+        this.daemonPending.delete(id);
+        waiter.reject(new Error(reason));
+      }
+    };
+    child.once('error', () => failAll('model transport daemon could not start'));
+    child.once('close', code => failAll(`model transport daemon exited (${code ?? 'unknown'})`));
+    return child;
+  }
+
+  private generateViaDaemon(payload: Record<string, unknown>): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const child = this.ensureDaemon();
+      const id = (this.daemonSeq += 1);
+      const timer = setTimeout(() => {
+        this.daemonPending.delete(id);
+        reject(new Error('model transport deadline exceeded'));
+      }, this.timeoutMs);
+      this.daemonPending.set(id, { resolve, reject, timer });
+      child.stdin.write(JSON.stringify({ id, ...payload }) + '\n', err => {
+        if (err) {
+          clearTimeout(timer);
+          this.daemonPending.delete(id);
+          reject(new Error('model transport write failed'));
+        }
+      });
+    });
   }
 
   static fromEnvironment(): CommandBuilder | null {
@@ -79,10 +152,12 @@ export class CommandBuilder implements BuilderAdapter {
 
   async generate(messages: readonly Message[], seed: number, onPartial?: (text: string) => void): Promise<Generation> {
     const started = performance.now();
-    const payload = { model: this.model, messages, max_tokens: 4096, temperature: 0.1,
+    const payload = { model: this.model, messages, max_tokens: 3072, temperature: 0.1,
       seed, response_format: { type: 'json_object' }, stream: Boolean(onPartial) };
     const hidden = messages.map(message => message.content).filter(content => content.length >= 8);
-    const raw = await new Promise<string>((resolve, reject) => {
+    const raw = this.supportsDaemon
+      ? await this.generateViaDaemon(payload)
+      : await new Promise<string>((resolve, reject) => {
       const child = spawn(this.command[0]!, this.command.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], env: modelChildEnv() });
       let stdout = '';
       let stderr = '';
@@ -117,7 +192,7 @@ export class CommandBuilder implements BuilderAdapter {
       child.stdin.end(JSON.stringify(payload));
     });
     const lines = raw.split('\n').map(line => line.trim()).filter(Boolean);
-    const document = onPartial ? [...lines].reverse().find(line => line.includes('"choices"')) ?? raw : raw;
+    const document = !this.supportsDaemon && onPartial ? [...lines].reverse().find(line => line.includes('"choices"')) ?? raw : raw;
     const parsed = providerResultSchema.parse(JSON.parse(document));
     if ('ok' in parsed && parsed.ok === false) throw new Error(`model transport failed at ${parsed.stage ?? 'provider'} (${parsed.httpStatus ?? parsed.errorType ?? 'unavailable'})`);
     const response = 'ok' in parsed && parsed.ok === true ? parsed.response : parsed;

@@ -207,7 +207,7 @@ async function sourcesFor(pool: Pool, workspace: string, owner: string, day: str
       const table = tables.find(item => item.name.toLowerCase() === key);
       if (!table) { rows[key] = []; continue; }
       const entries = await listEntries(pool, workspace, owner, table.name, '1970-01-01T00:00:00.000Z', 500);
-      rows[key] = entries.map(entry => {
+      rows[key] = [...entries].reverse().map(entry => {
         const own = entry.values[table.timeField];
         const at = entry.occurredAt instanceof Date ? entry.occurredAt.toISOString() : String(entry.occurredAt);
         return { day: (typeof own === 'string' && own ? own : at).slice(0, 10), values: entry.values };

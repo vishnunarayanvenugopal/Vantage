@@ -37,7 +37,7 @@ function centreText(component, items, total) {
   return { value: formatNumber(total - top.value, component), note: `besides ${top.label}` };
 }
 
-export function drawDonut(component, rows) {
+export function drawDonut(component, rows, _meta = {}) {
   const options = component.options ?? {};
   const animate = options.animate !== false;
   const share = shareItems(rows, component, { limitDefault: 8, defaultSort: 'value-desc' });
@@ -50,16 +50,43 @@ export function drawDonut(component, rows) {
   const outer = 96;
   const inner = holeMode === 'none' ? 0 : holeMode === 'small' ? outer * 0.45 : outer * 0.64;
   const svg = svgNode('svg', { viewBox: `0 0 ${width} ${height}`, class: 'compose-chart', role: 'img', 'aria-label': component.title || 'Shares' });
+  const centre = centreText(component, share.items, share.total);
+  const centreValNode = centre ? svgNode('text', { x: cx, y: cy + 2, 'text-anchor': 'middle', 'font-size': '20', 'font-weight': '700', fill: 'var(--chat-ink, currentColor)' }) : null;
+  const centreCapNode = centre ? svgNode('text', { x: cx, y: cy + 20, 'text-anchor': 'middle', class: 'compose-axis-label' }) : null;
+  const resetCentre = () => {
+    if (!centreValNode || !centreCapNode || !centre) return;
+    centreValNode.textContent = centre.value;
+    centreCapNode.textContent = centre.note;
+  };
+  resetCentre();
+  const bindSlice = (slice, item) => {
+    titled(slice, `${item.label}: ${formatNumber(item.value, component)} (${percentText(item.share)})`);
+    slice.style.setProperty('transition', 'opacity 0.15s ease');
+    slice.addEventListener('pointerenter', () => {
+      if (centreValNode && centreCapNode) {
+        centreValNode.textContent = percentText(item.share);
+        centreCapNode.textContent = `${item.label} · ${formatNumber(item.value, component)}`;
+      }
+    });
+  };
+  svg.addEventListener('pointerleave', resetCentre);
   if (share.items.length === 1) {
     const item = share.items[0];
-    svg.append(svgNode('circle', { cx, cy, r: (outer + inner) / 2, fill: 'none', stroke: swatch(0), 'stroke-width': String(outer - inner) }));
-    titled(svg.lastChild, `${item.label}: ${formatNumber(item.value, component)}`);
+    const ring = svgNode('circle', { cx, cy, r: (outer + inner) / 2, fill: 'none', stroke: swatch(0), 'stroke-width': String(outer - inner) });
+    bindSlice(ring, item);
+    svg.append(ring);
   } else if (holeMode === 'none' && share.items.length > 1) {
     let start = -Math.PI / 2;
     share.items.forEach((item, index) => {
       const end = start + (item.share ?? 0) * Math.PI * 2;
-      const slice = svgNode('path', { d: `M ${cx} ${cy} L ${round(cx + outer * Math.cos(start))} ${round(cy + outer * Math.sin(start))} A ${outer} ${outer} 0 ${end - start > Math.PI ? 1 : 0} 1 ${round(cx + outer * Math.cos(end))} ${round(cy + outer * Math.sin(end))} Z`, fill: swatch(index) });
-      titled(slice, `${item.label}: ${formatNumber(item.value, component)} (${percentText(item.share)})`);
+      const slice = svgNode('path', {
+        d: `M ${cx} ${cy} L ${round(cx + outer * Math.cos(start))} ${round(cy + outer * Math.sin(start))} A ${outer} ${outer} 0 ${end - start > Math.PI ? 1 : 0} 1 ${round(cx + outer * Math.cos(end))} ${round(cy + outer * Math.sin(end))} Z`,
+        fill: swatch(index),
+        stroke: 'var(--chat-card, var(--surface, #ffffff))',
+        'stroke-width': '2',
+        'stroke-linejoin': 'round'
+      });
+      bindSlice(slice, item);
       svg.append(slice);
       start = end;
     });
@@ -67,20 +94,19 @@ export function drawDonut(component, rows) {
     let start = -Math.PI / 2;
     share.items.forEach((item, index) => {
       const end = start + (item.share ?? 0) * Math.PI * 2;
-      const slice = svgNode('path', { d: donutPath(cx, cy, outer, inner, start, end), fill: swatch(index) });
-      titled(slice, `${item.label}: ${formatNumber(item.value, component)} (${percentText(item.share)})`);
+      const slice = svgNode('path', {
+        d: donutPath(cx, cy, outer, inner, start, end),
+        fill: swatch(index),
+        stroke: 'var(--chat-card, var(--surface, #ffffff))',
+        'stroke-width': '2',
+        'stroke-linejoin': 'round'
+      });
+      bindSlice(slice, item);
       svg.append(slice);
       start = end;
     });
   }
-  const centre = centreText(component, share.items, share.total);
-  if (centre) {
-    const value = svgNode('text', { x: cx, y: cy + 2, 'text-anchor': 'middle', 'font-size': '20', 'font-weight': '700', fill: 'var(--chat-ink, currentColor)' });
-    value.textContent = centre.value;
-    const caption = svgNode('text', { x: cx, y: cy + 20, 'text-anchor': 'middle', class: 'compose-axis-label' });
-    caption.textContent = centre.note;
-    svg.append(value, caption);
-  }
+  if (centreValNode && centreCapNode) svg.append(centreValNode, centreCapNode);
   const wrap = node('div');
   const legendMode = optionChoice(options, 'legend', ['none', 'top', 'right', 'inline'], 'none');
   const key = legend(share.items.map((item, index) => ({ name: `${item.label} ${percentText(item.share)}`, colour: swatch(index) })));

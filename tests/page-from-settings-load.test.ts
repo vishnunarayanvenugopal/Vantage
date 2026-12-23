@@ -4,6 +4,7 @@ import { executePageSpec } from '../apps/health-web/src/adaptive-data.js';
 import { startLocalDatabase } from '../apps/health-web/src/local-db.js';
 import { compactFromPage } from '../apps/health-web/src/page-compact.js';
 import { loadSettingsPage } from '../apps/health-web/src/page-from-settings.js';
+import { layoutPage, validatePageSpec } from '../apps/health-web/src/page-spec.js';
 import { saveProfile } from '../apps/health-web/src/profile-read.js';
 import { saveGoal } from '../apps/health-web/src/table-goals.js';
 import { saveTableSettings } from '../apps/health-web/src/table-settings.js';
@@ -95,4 +96,84 @@ it('builds the page from the stored record, with a profile value and a missing o
   const card = compactFromPage(built.page, data, { numbers: built.numbers });
   expect(card.numbers).toHaveLength(5);
   expect(card.draw).toBe('table');
+}, 60_000);
+
+it('validates and executes multi-series tables.series@1, donut, and good-bad columns', async () => {
+  if (!runtime) throw new Error('database did not start');
+  const spec = layoutPage({
+    title: 'Reading Overview',
+    queries: [
+      {
+        id: 'trend',
+        source: 'tables.series@1',
+        params: {
+          name: 'Reading log',
+          days: 10,
+          request: JSON.stringify({ series: [{ name: 'Pages', key: 'pages' }, { name: 'Minutes', key: 'minutes' }] })
+        }
+      },
+      {
+        id: 'shelves',
+        source: 'tables.query@1',
+        params: {
+          name: 'Reading log',
+          days: 10,
+          request: JSON.stringify({ groupBy: [{ field: 'shelf' }], measures: [{ name: 'sum', field: 'pages' }] })
+        }
+      },
+      {
+        id: 'daily',
+        source: 'tables.series@1',
+        params: {
+          name: 'Reading log',
+          days: 10,
+          request: JSON.stringify({ name: 'Pages' })
+        }
+      }
+    ],
+    components: [
+      {
+        id: 'multi',
+        lego: 'ui.line-multi@1',
+        title: 'Pages vs Minutes',
+        query: 'trend',
+        xField: 'localDate',
+        yFields: ['pages', 'minutes'],
+        goalComparator: 'at-least',
+        unit: '',
+        options: { fill: 'between', height: 'tall', legend: 'top' }
+      },
+      {
+        id: 'mix',
+        lego: 'ui.share-donut@1',
+        title: 'By shelf',
+        query: 'shelves',
+        labelField: 'shelf',
+        valueField: 'sum_pages',
+        unit: 'pages',
+        options: { hole: 'large', centre: 'total', legend: 'right' }
+      },
+      {
+        id: 'cols',
+        lego: 'ui.columns-goal@1',
+        title: 'Daily pages vs goal',
+        query: 'daily',
+        xField: 'localDate',
+        yField: 'value',
+        target: 25,
+        goalComparator: 'at-least',
+        unit: 'pages',
+        options: { palette: 'good-bad', reference: 'target', height: 'short' }
+      }
+    ]
+  });
+  const validated = validatePageSpec(spec);
+  expect(validated.components).toHaveLength(4);
+  const data = await drawn(validated);
+  const trendQuery = data.queries.find(item => item.id === 'trend');
+  expect(trendQuery?.meta.labels).toMatchObject({ pages: 'Pages', minutes: 'Minutes' });
+  const todayRow = trendQuery?.rows.find(row => row.localDate === day);
+  expect(todayRow).toMatchObject({ localDate: day, pages: 20, minutes: 30 });
+  const shelfQuery = data.queries.find(item => item.id === 'shelves');
+  expect(shelfQuery?.rows.length).toBeGreaterThanOrEqual(2);
 }, 60_000);

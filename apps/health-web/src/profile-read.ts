@@ -10,6 +10,8 @@ export type SavedProfile = {
   goal: string | null;
   /** Activity factor, about 1.2 at rest to 1.9 very active. */
   activity: number | null;
+  /** Optional plain-language tone, coaching, and reply style preference. */
+  style?: string | null;
 };
 
 /** One named number the person added to the profile. Stored under `values` in personal_profile.value. */
@@ -38,8 +40,9 @@ export const profileInput = z.strictObject({
   heightCm: z.number().positive().max(300).nullable(),
   age: z.number().int().positive().max(130).nullable(),
   gender: z.enum(['female', 'male', 'non-binary', 'prefer-not-to-say']).nullable(),
-  goal: z.string().trim().max(200).nullable(),
+  goal: z.string().trim().max(800).nullable(),
   activity: z.number().min(1).max(2.5).nullable().optional(),
+  style: z.string().trim().max(400).nullable().optional(),
   values: z.array(valueInput).max(profileValueLimit).optional()
 }).superRefine((profile, context) => {
   const seen = new Set<string>();
@@ -72,7 +75,8 @@ function readSaved(value: unknown): SavedProfile {
   const gender = typeof row.gender === 'string' && genders.has(row.gender) ? row.gender as SavedProfile['gender'] : null;
   const goal = typeof row.goal === 'string' ? row.goal : null;
   const activity = typeof row.activity === 'number' && row.activity >= 1 && row.activity <= 2.5 ? row.activity : null;
-  return { heightCm, age, gender, goal, activity };
+  const style = typeof row.style === 'string' && row.style.trim() ? row.style.trim().slice(0, 400) : null;
+  return style ? { heightCm, age, gender, goal, activity, style } : { heightCm, age, gender, goal, activity };
 }
 
 /** Reads the named values from a stored record. Entries that do not fit the rules are dropped. */
@@ -121,19 +125,26 @@ export function profileValueMap(profile: SavedProfile & { values?: ProfileValue[
  */
 export async function saveProfile(pool: Pool, workspace: string, input: unknown): Promise<StoredProfile> {
   const parsed = profileInput.parse(input);
-  let values: ProfileValue[];
-  if (parsed.values) values = readValues(parsed.values);
-  else {
-    const { rows } = await pool.query<{ value: unknown }>('SELECT value FROM personal_profile WHERE workspace=$1', [workspace]);
-    values = readStoredProfile(rows[0]?.value).values;
-  }
+  const { rows } = await pool.query<{ value: unknown }>('SELECT value FROM personal_profile WHERE workspace=$1', [workspace]);
+  const rawExisting = rows[0]?.value && typeof rows[0].value === 'object' && !Array.isArray(rows[0].value)
+    ? (rows[0].value as Record<string, unknown>)
+    : {};
+  const existing = readStoredProfile(rawExisting);
+  const values = parsed.values ? readValues(parsed.values) : existing.values;
+  const style = parsed.style === undefined
+    ? (existing.style ?? null)
+    : (parsed.style && parsed.style.trim() ? parsed.style.trim().slice(0, 400) : null);
   const stored: StoredProfile = {
     heightCm: parsed.heightCm, age: parsed.age, gender: parsed.gender, goal: parsed.goal,
-    activity: parsed.activity ?? null, values
+    activity: parsed.activity ?? null,
+    ...(style ? { style } : {}),
+    values
   };
+  const merged = { ...rawExisting, ...stored };
+  if (!style) delete merged.style;
   await pool.query(
     'INSERT INTO personal_profile(workspace,value) VALUES($1,$2) ON CONFLICT(workspace) DO UPDATE SET value=EXCLUDED.value,updated_at=now()',
-    [workspace, JSON.stringify(stored)]
+    [workspace, JSON.stringify(merged)]
   );
   return stored;
 }

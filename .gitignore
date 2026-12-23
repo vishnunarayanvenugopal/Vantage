@@ -38,7 +38,11 @@ apps/mobile/ios/App/Pods/
 apps/mobile/ios/App/App/public/
 apps/mobile/ios/App/DerivedData/
 
-# Never commit personal DB dumps or exported backups
+# Never commit personal DB dumps, runtime logs, bytecode caches, or host-bound signed shortcuts
 snapshots/*.sql
 snapshots/*.json
 *.backup.json
+logs/
+__pycache__/
+*.pyc
+apps/health-web/public/Vantage-Health-Sync.shortcut

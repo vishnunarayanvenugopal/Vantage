@@ -13,8 +13,8 @@ exports.stopOnBudget = async (pubsubEvent) => {
 
   if (budget > 0 && cost >= budget) {
     const project = process.env.GCP_PROJECT;
-    const zone = process.env.GCP_ZONE || 'asia-south1-a';
-    const instance = process.env.VANTAGE_VM || 'vantage-prod';
+    const zone = process.env.GCP_ZONE || 'us-central1-a';
+    const instance = process.env.VANTAGE_VM || 'vantage-vm';
     const client = new compute.InstancesClient();
     console.warn(`Budget exceeded (${cost} >= ${budget}). Stopping VM ${instance} in ${zone}...`);
     await client.stop({ project, zone, instance });

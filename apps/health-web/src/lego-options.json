@@ -5,6 +5,11 @@
     "describe": "Second line under the title."
   },
   {
+    "name": "info",
+    "type": "text",
+    "describe": "Plain-language explanation shown when the info button is tapped."
+  },
+  {
     "name": "icon",
     "type": "icon",
     "describe": "Icon shown beside the title or the number."
@@ -301,7 +306,8 @@
     "values": [
       "none",
       "soft",
-      "solid"
+      "solid",
+      "between"
     ]
   },
   {
@@ -442,6 +448,16 @@
     ]
   },
   {
+    "name": "hole",
+    "type": "choice",
+    "describe": "Inner cut-out size for a donut or ring.",
+    "values": [
+      "none",
+      "small",
+      "large"
+    ]
+  },
+  {
     "name": "density",
     "type": "choice",
     "describe": "Row height.",
@@ -554,5 +570,80 @@
     "name": "starterSeconds",
     "type": "number",
     "describe": "Countdown seconds for the quick-start button."
+  },
+  {
+    "name": "regions",
+    "type": "text",
+    "describe": "JSON list of shape definitions and aliases."
+  },
+  {
+    "name": "unit",
+    "type": "text",
+    "describe": "Unit shown alongside aggregated region values."
+  },
+  {
+    "name": "regionField",
+    "type": "text",
+    "describe": "Field holding the shape or region label."
+  },
+  {
+    "name": "itemField",
+    "type": "text",
+    "describe": "Field holding the item or movement label."
+  },
+  {
+    "name": "loadField",
+    "type": "text",
+    "describe": "Numeric field holding primary load or magnitude."
+  },
+  {
+    "name": "loadUnit",
+    "type": "text",
+    "describe": "Unit shown alongside primary load values."
+  },
+  {
+    "name": "countField",
+    "type": "text",
+    "describe": "Numeric field holding count or repetition values."
+  },
+  {
+    "name": "countUnit",
+    "type": "text",
+    "describe": "Unit or short label shown alongside count values."
+  },
+  {
+    "name": "intensityFactor",
+    "type": "number",
+    "describe": "Scale factor combining primary load and count per entry as load * (1 + count * factor); uses load * count when omitted."
+  },
+  {
+    "name": "noteField",
+    "type": "text",
+    "describe": "Text field holding per-row notes."
+  },
+  {
+    "name": "itemRegions",
+    "type": "text",
+    "describe": "JSON map from item keyword to one or more shape names."
+  },
+  {
+    "name": "regionSuggestions",
+    "type": "text",
+    "describe": "JSON map from shape name to starter suggestions when untracked."
+  },
+  {
+    "name": "stepTriggerCount",
+    "type": "number",
+    "describe": "Count threshold per entry required before stepping up primary load."
+  },
+  {
+    "name": "stepTriggerSets",
+    "type": "number",
+    "describe": "Number of qualifying entries required before stepping up primary load."
+  },
+  {
+    "name": "stepIncrement",
+    "type": "number",
+    "describe": "Suggested step increment when threshold is met."
   }
 ]

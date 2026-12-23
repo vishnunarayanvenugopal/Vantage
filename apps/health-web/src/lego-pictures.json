@@ -61,6 +61,7 @@
     "options": [
       "height",
       "tone",
+      "info",
       "viewPeriod",
       "rangeFrom",
       "rangeTo",
@@ -139,6 +140,7 @@
     },
     "options": [
       "subtitle",
+      "info",
       "icon",
       "tone",
       "height",
@@ -245,6 +247,13 @@
       "target": [
         "number"
       ],
+      "targetField": [
+        "number"
+      ],
+      "goalComparator": [
+        "text",
+        "string"
+      ],
       "iconField": [
         "text",
         "string"
@@ -252,6 +261,7 @@
     },
     "options": [
       "subtitle",
+      "info",
       "icon",
       "tone",
       "height",
@@ -416,6 +426,7 @@
     },
     "options": [
       "subtitle",
+      "info",
       "icon",
       "tone",
       "height",
@@ -658,6 +669,7 @@
     },
     "options": [
       "subtitle",
+      "info",
       "icon",
       "tone",
       "height",
@@ -697,13 +709,29 @@
     },
     "options": [
       "subtitle",
+      "aggregation",
+      "unit",
       "height",
       "emptyText",
       "figure",
       "picture",
       "mapTable",
       "weeklyTarget",
-      "muscleTargets"
+      "muscleTargets",
+      "regions",
+      "regionField",
+      "itemField",
+      "loadField",
+      "loadUnit",
+      "countField",
+      "countUnit",
+      "intensityFactor",
+      "noteField",
+      "itemRegions",
+      "regionSuggestions",
+      "stepTriggerCount",
+      "stepTriggerSets",
+      "stepIncrement"
     ]
   },
   {
@@ -745,6 +773,42 @@
       "subtitle",
       "emptyText",
       "starterSeconds"
+    ]
+  },
+  {
+    "id": "donut",
+    "group": "share",
+    "describe": "Shares of a total.",
+    "slots": {
+      "valueField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "labelField": [
+        "text",
+        "string"
+      ],
+      "target": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "info",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote",
+      "hole",
+      "centre",
+      "legend",
+      "palette",
+      "limit",
+      "others",
+      "sort",
+      "format",
+      "labels"
     ]
   }
 ]

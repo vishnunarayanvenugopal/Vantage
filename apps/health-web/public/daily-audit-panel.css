@@ -75,6 +75,9 @@ html body header #daily-audit-header-btn.da-header-pill:hover .da-header-icon {
 
 /* Top Notification Banner inside <main id="journal"> */
 .da-banner {
+  position: sticky;
+  top: 0.45rem;
+  z-index: 30;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -83,14 +86,15 @@ html body header #daily-audit-header-btn.da-header-pill:hover .da-header-icon {
   margin: 0 0 0.9rem;
   padding: 0.75rem 1rem;
   border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--da-accent) 28%, var(--da-line));
-  background: linear-gradient(
+  border: 1px solid color-mix(in srgb, var(--da-accent) 34%, var(--da-line));
+  background: var(--da-surface);
+  background-image: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--da-accent) 8%, var(--da-surface)),
-    color-mix(in srgb, var(--da-warn) 7%, var(--da-surface))
+    color-mix(in srgb, var(--da-accent) 10%, var(--da-surface)),
+    color-mix(in srgb, var(--da-warn) 9%, var(--da-surface))
   );
   color: var(--da-ink);
-  box-shadow: 0 6px 18px -8px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 10px 26px -8px rgba(15, 23, 42, 0.24);
 }
 
 .da-banner-body {
@@ -184,6 +188,7 @@ html body header #daily-audit-header-btn.da-header-pill:hover .da-header-icon {
 
 /* Dedicated Slide-Over / Modal Review Dialog */
 #daily-audit-dialog.da-review-dialog {
+  z-index: 1000;
   width: min(680px, calc(100vw - 20px));
   max-width: 100%;
   max-height: min(88dvh, 840px);

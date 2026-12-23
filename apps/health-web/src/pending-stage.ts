@@ -38,17 +38,74 @@ export function pendingKey(pending: Pending): string {
 }
 
 /** Decide whether `pending` may wait next to what is already waiting. Pure, so it can be tested without a database. */
-export function stageDecision(waiting: readonly WaitingRow[], pending: Pending): { allowed: true; replaces: string[] } | { allowed: false; waiting: string } {
+export function stageDecision(waiting: readonly WaitingRow[], pending: Pending): { allowed: true; replaces: string[]; merged?: Pending } | { allowed: false; waiting: string } {
   const table = pendingTable(pending);
   if (!table) {
     const current = waiting.find(row => row.tableKey === 'workspace' && !pendingTable(row.pending));
     if (current && current.pending.kind !== pending.kind) {
       return { allowed: false, waiting: `Another change is already waiting (${current.pending.kind}). It was kept. Ask yes or no before proposing a different change.` };
     }
+    if (current && current.pending.kind === 'reminder-change' && pending.kind === 'reminder-change') {
+      const mergedPrefs =
+        current.pending.preferencesPatch || pending.preferencesPatch
+          ? { ...(current.pending.preferencesPatch ?? {}), ...(pending.preferencesPatch ?? {}) }
+          : undefined;
+      return {
+        allowed: true,
+        replaces: [],
+        merged: {
+          kind: 'reminder-change',
+          ...(mergedPrefs ? { preferencesPatch: mergedPrefs } : {}),
+          operations: [...current.pending.operations, ...pending.operations],
+          summary: [current.pending.summary, pending.summary].filter(Boolean).join(' ')
+        }
+      };
+    }
     return { allowed: true, replaces: [] };
   }
   const sameTable = waiting.filter(row => pendingTable(row.pending) === table);
-  if (isRowAdd(pending)) return { allowed: true, replaces: [] };
+  if (isRowAdd(pending)) {
+    const existingRowBatch = sameTable.find(row => isRowAdd(row.pending));
+    if (existingRowBatch) {
+      const prevEntries =
+        existingRowBatch.pending.kind === 'tracker-batch'
+          ? existingRowBatch.pending.entries
+          : existingRowBatch.pending.kind === 'tracker-commit'
+            ? [{
+                values: existingRowBatch.pending.values,
+                occurredAt: existingRowBatch.pending.occurredAt,
+                timeZone: existingRowBatch.pending.timeZone,
+                idempotencyKey: existingRowBatch.pending.idempotencyKey
+              }]
+            : [];
+      const nextEntries =
+        pending.kind === 'tracker-batch'
+          ? pending.entries
+          : pending.kind === 'tracker-commit'
+            ? [{
+                values: pending.values,
+                occurredAt: pending.occurredAt,
+                timeZone: pending.timeZone,
+                idempotencyKey: pending.idempotencyKey
+              }]
+            : [];
+      const trackerId =
+        pending.kind === 'tracker-batch' || pending.kind === 'tracker-commit' ? pending.trackerId : '';
+      const name =
+        pending.kind === 'tracker-batch' || pending.kind === 'tracker-commit' ? pending.name : table;
+      return {
+        allowed: true,
+        replaces: [],
+        merged: {
+          kind: 'tracker-batch',
+          trackerId,
+          name,
+          entries: [...prevEntries, ...nextEntries]
+        }
+      };
+    }
+    return { allowed: true, replaces: [] };
+  }
   const others = sameTable.filter(row => !isRowAdd(row.pending));
   const different = others.find(row => row.pending.kind !== pending.kind);
   if (different) {
@@ -64,7 +121,8 @@ export async function stageForTable(
   const decision = stageDecision(waiting, pending);
   if (!decision.allowed) return { staged: false, waiting: decision.waiting };
   for (const key of decision.replaces) await clearPending(pool, workspace, key);
-  await savePending(pool, workspace, owner, pending, pendingKey(pending), threadId);
+  const toSave = 'merged' in decision && decision.merged ? decision.merged : pending;
+  await savePending(pool, workspace, owner, toSave, pendingKey(toSave), threadId);
   return { staged: true };
 }
 

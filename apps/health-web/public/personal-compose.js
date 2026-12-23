@@ -1089,22 +1089,28 @@ function actionCue(bundle, direction, rangePast) {
     const high = bundle.rangeHigh;
     if (value == null || low == null || high == null) return null;
     if (value > high) {
-      if (rangePast === 'good') return { cue: 'ok', text: 'Above the desired range' };
+      if (rangePast === 'good') return { cue: 'ok', text: 'Above target range' };
       const aboveTop = Math.round((value - high) * 10) / 10;
-      const aboveFloor = Math.round((value - low) * 10) / 10;
       const unit = bundle.unit ? ` ${bundle.unit}` : '';
-      return { cue: 'more', text: `+${aboveTop}–${aboveFloor}${unit} above the range` };
+      return { cue: 'more', text: `${aboveTop}${unit} above target` };
     }
     if (value < low) {
       const belowFloor = Math.round((low - value) * 10) / 10;
-      const belowTop = Math.round((high - value) * 10) / 10;
       const unit = bundle.unit ? ` ${bundle.unit}` : '';
-      return { cue: 'less', text: `${belowFloor}–${belowTop}${unit} below the range` };
+      return { cue: 'less', text: `${belowFloor}${unit} below target` };
     }
-    return { cue: 'ok', text: 'Inside the range' };
+    return { cue: 'ok', text: 'In target zone' };
   }
   const actual = bundle.primaryValue;
   const target = bundle.targetValue;
+  if (bundle.progressBaseline != null && actual != null && target != null && Number.isFinite(actual) && Number.isFinite(target)) {
+    const left = Math.round(Math.abs(target - actual) * 10) / 10;
+    const suffix = bundle.unit ? ` ${bundle.unit}` : '';
+    const reached = (bundle.progressBaseline > target && actual <= target) || (bundle.progressBaseline < target && actual >= target);
+    return reached
+      ? { cue: 'ok', text: 'Target reached' }
+      : { cue: 'ok', text: `${left}${suffix} left to target` };
+  }
   if (actual != null && target != null && Number.isFinite(actual) && Number.isFinite(target) && (direction === 'fill' || direction === 'cap')) {
     const diff = target - actual;
     const mag = Math.abs(Math.round(diff * 10) / 10);
@@ -1130,7 +1136,54 @@ function appendCue(card, bundle, direction, rangePast) {
   return true;
 }
 
+function formatZoneBound(value, whole = false) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  if (whole) return String(Math.round(num));
+  return String(Math.round(num * 10) / 10);
+}
+
 function renderProgress(bundle, component, direction) {
+  const low = Number(bundle.rangeLow);
+  const high = Number(bundle.rangeHigh);
+  if (bundle.rangeLow != null && bundle.rangeHigh != null && Number.isFinite(low) && Number.isFinite(high) && high > low) {
+    const val = Number(bundle.primaryValue);
+    const hasVal = bundle.primaryValue != null && Number.isFinite(val);
+    const bandWidth = high - low;
+    const wholeBounds = bandWidth >= 3;
+    const pad = Math.max(bandWidth * 0.65, Math.abs(high) * 0.15, 0.5);
+    const nonNegative = low >= 0 && (!hasVal || val >= 0);
+    const rawMin = Math.min(low - pad, hasVal ? val - bandWidth * 0.2 : low - pad);
+    const spanMin = wholeBounds
+      ? Math.floor(nonNegative ? Math.max(0, rawMin) : rawMin)
+      : (nonNegative ? Math.max(0, rawMin) : rawMin);
+    const rawMax = Math.max(high + pad, hasVal ? val + bandWidth * 0.2 : high + pad);
+    const spanMax = wholeBounds ? Math.ceil(rawMax) : rawMax;
+    const denom = Math.max(spanMax - spanMin, 1e-6);
+    const pctAt = v => Math.max(0, Math.min(100, ((v - spanMin) / denom) * 100));
+    const wrap = node('div', 'metric-progress');
+    const track = node('div', 'metric-range-track');
+    const zone = node('div', 'metric-range-zone');
+    const zLeft = pctAt(low);
+    const zWidth = Math.max(4, pctAt(high) - zLeft);
+    zone.style.left = `${Math.round(zLeft * 10) / 10}%`;
+    zone.style.width = `${Math.round(zWidth * 10) / 10}%`;
+    track.append(zone);
+    if (hasVal) {
+      const pin = node('div', 'metric-range-pin');
+      pin.style.left = `${Math.max(2, Math.min(98, Math.round(pctAt(val) * 10) / 10))}%`;
+      pin.dataset.state = progressState(bundle, 'range', component.options?.accent);
+      track.append(pin);
+    }
+    const scale = node('div', 'metric-range-scale');
+    scale.append(
+      node('span', '', formatZoneBound(spanMin, wholeBounds)),
+      node('span', '', `Target ${formatZoneBound(low)}–${formatZoneBound(high)}${bundle.unit ? ` ${bundle.unit}` : ''}`),
+      node('span', '', formatZoneBound(spanMax, wholeBounds))
+    );
+    wrap.append(track, scale);
+    return wrap;
+  }
   const ratio = bundle.progressRatio ?? bundle.progress;
   const has = ratio !== null && ratio !== undefined && Number.isFinite(Number(ratio));
   if (!has) return null;
@@ -1147,9 +1200,14 @@ function renderProgress(bundle, component, direction) {
   track.append(fill);
   wrap.append(track);
   if (direction !== 'range') {
-    const pctLabel = over
-      ? (direction === 'fill' ? `${pct}% · target met` : `${pct}% · over target`)
-      : `${pct}% of target`;
+    let pctLabel;
+    if (bundle.progressBaseline != null) {
+      pctLabel = `${pct}% of goal (${bundle.progressBaseline} → ${bundle.targetDisplay ?? bundle.targetValue})`;
+    } else {
+      pctLabel = over
+        ? (direction === 'fill' ? `${pct}% · target met` : `${pct}% · over target`)
+        : `${pct}% of target`;
+    }
     wrap.append(node('span', 'metric-percent', pctLabel));
   }
   return wrap;
@@ -1239,13 +1297,42 @@ function renderMetricSummary(card, component, bundle) {
   if (component.options?.editHost) appendSeriesFormula(card, component);
 }
 
+function attachCardInfo(card, component) {
+  const text = typeof component?.options?.info === 'string' ? component.options.info.trim() : '';
+  if (!text) return;
+  card.classList.add('has-info');
+  const btn = node('button', 'card-info-btn', 'i');
+  btn.type = 'button';
+  btn.title = 'What is this?';
+  btn.setAttribute('aria-label', `Explain ${component.title || 'this card'}`);
+  btn.setAttribute('aria-expanded', 'false');
+  const box = node('p', 'card-info-box', text);
+  box.hidden = true;
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    const open = box.hidden;
+    box.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.classList.toggle('is-open', open);
+  });
+  const head = card.querySelector('h3, .metric-kicker, .metric-summary-title');
+  if (head && head.parentElement === card) {
+    head.insertAdjacentElement('afterend', box);
+  } else {
+    card.prepend(box);
+  }
+  card.append(btn);
+}
+
 function renderComponent(component, rows, meta = {}, targetId = '') {
   const card = node('article', 'compose-card');
   card.dataset.lego = component.lego;
+  if (component.options?.height) card.dataset.height = String(component.options.height);
   applyCardSize(card, component, targetId);
   applyCardTone(card, component);
   if (component.lego === 'ui.metric-summary@1') {
     renderMetricSummary(card, component, meta.bundles?.[component.id]);
+    attachCardInfo(card, component);
     return card;
   }
   if (component.lego === 'ui.heading@1' || (component.draw === 'text' && String(component.lego).includes('heading'))) {
@@ -1305,6 +1392,7 @@ function renderComponent(component, rows, meta = {}, targetId = '') {
     if (drawn.dataset.state) card.dataset.state = drawn.dataset.state;
     card.append(drawn);
     appendSourceNote(card, meta);
+    attachCardInfo(card, component);
     return card;
   }
   const shapes = shapesFromDraw(component);
@@ -2613,7 +2701,7 @@ function appendTable(container, rows) {
     const row = document.createElement('tr');
     for (const cell of cells) {
       const item = document.createElement(index === 0 ? 'th' : 'td');
-      item.textContent = cell;
+      appendPlain(item, cell);
       row.append(item);
     }
     table.append(row);
@@ -2653,16 +2741,23 @@ function fillMessage(container, text) {
       if (rows.length) appendTable(container, rows);
       continue;
     }
-    if (line.startsWith('- ')) {
+    if (/^\s*(?:[-*•])\s+/.test(line)) {
       list ??= document.createElement('ul');
       const item = document.createElement('li');
-      appendPlain(item, line.slice(2));
+      appendPlain(item, line.replace(/^\s*(?:[-*•])\s+/, ''));
       list.append(item);
       continue;
     }
     closeList();
-    if (!line) {
+    if (!line.trim()) {
       container.append(document.createElement('br'));
+      continue;
+    }
+    if (/^#{1,4}\s+/.test(line.trim())) {
+      const heading = document.createElement('strong');
+      heading.className = 'conversation-line';
+      appendPlain(heading, line.trim().replace(/^#{1,4}\s+/, ''));
+      container.append(heading);
       continue;
     }
     const paragraph = document.createElement('span');

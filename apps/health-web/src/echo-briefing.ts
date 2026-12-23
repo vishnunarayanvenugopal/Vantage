@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { dateInZone } from '@life-os/health-contracts';
 import { cleanSpeechText, sendAlexaOutboundSpeech, spokenAccountLabel } from './alexa-bridge.js';
 import { buildFocusStrip } from './focus-strip.js';
+import { dispatchNotificationToChannels, readNotificationPreferences, type NotificationChannel } from './reminder-notifications.js';
 
 /**
  * Proactive Morning (8 AM) & Evening (9 PM) Echo Briefings.
@@ -302,11 +303,28 @@ export async function runScheduledEchoBriefings(
 
       try {
         const text = await buildDeterministicEchoBriefing(pool, row.workspace, username, kind, cfg.timeZone, now);
-        await sendAlexaOutboundSpeech(pool, row.workspace, username, { text }, fetchImpl);
+        const prefs = await readNotificationPreferences(pool, row.workspace, username).catch(() => null);
+        const channels: NotificationChannel[] =
+          prefs && prefs.updatedAt !== new Date(0).toISOString() && prefs.preferredChannels.length
+            ? prefs.preferredChannels
+            : ['voice'];
+        await dispatchNotificationToChannels(
+          pool,
+          row.workspace,
+          username,
+          {
+            kind: 'checkin',
+            title: kind === 'morning' ? 'Morning Focus Check-in' : 'Evening Progress Check-in',
+            body: text,
+            scheduledFor: `${String(hour).padStart(2, '0')}:00`
+          },
+          channels,
+          fetchImpl
+        );
         await markBriefingDelivered(pool, row.workspace, username, kind, localDate);
         sentCount += 1;
       } catch {
-        // Non-fatal if Echo speaker is temporarily offline.
+        // Non-fatal if channel is temporarily offline.
       }
     }
   }

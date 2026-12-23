@@ -14,27 +14,48 @@ public class VantageHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private let store = HKHealthStore()
 
-    private func quantityType(for metricKey: String) -> (HKQuantityType, HKUnit, String, Bool)? {
+    private func quantityType(for metricKey: String) -> (HKQuantityType, HKUnit, String, Bool, Double)? {
         switch metricKey {
         case "active_energy_burned":
             guard let t = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) else { return nil }
-            return (t, .kilocalorie(), "kcal", true)
+            return (t, .kilocalorie(), "kcal", true, 1.0)
         case "basal_energy_burned":
             guard let t = HKQuantityType.quantityType(forIdentifier: .basalEnergyBurned) else { return nil }
-            return (t, .kilocalorie(), "kcal", true)
+            return (t, .kilocalorie(), "kcal", true, 1.0)
         case "step_count":
             guard let t = HKQuantityType.quantityType(forIdentifier: .stepCount) else { return nil }
-            return (t, .count(), "steps", true)
+            return (t, .count(), "steps", true, 1.0)
         case "body_mass":
             guard let t = HKQuantityType.quantityType(forIdentifier: .bodyMass) else { return nil }
-            return (t, .gramUnit(with: .kilo), "kg", false)
+            return (t, .gramUnit(with: .kilo), "kg", false, 1.0)
+        case "body_fat_pct":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .bodyFatPercentage) else { return nil }
+            return (t, .percent(), "%", false, 100.0)
+        case "lean_body_mass":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .leanBodyMass) else { return nil }
+            return (t, .gramUnit(with: .kilo), "kg", false, 1.0)
+        case "resting_heart_rate":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .restingHeartRate) else { return nil }
+            return (t, HKUnit.count().unitDivided(by: .minute()), "bpm", false, 1.0)
+        case "blood_pressure_systolic":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .bloodPressureSystolic) else { return nil }
+            return (t, .millimeterOfMercury(), "mmHg", false, 1.0)
+        case "blood_pressure_diastolic":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .bloodPressureDiastolic) else { return nil }
+            return (t, .millimeterOfMercury(), "mmHg", false, 1.0)
+        case "hydration_ml":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .dietaryWater) else { return nil }
+            return (t, .literUnit(with: .milli), "ml", true, 1.0)
+        case "workout_minutes":
+            guard let t = HKQuantityType.quantityType(forIdentifier: .appleExerciseTime) else { return nil }
+            return (t, .minute(), "min", true, 1.0)
         default:
             return nil
         }
     }
 
     @objc func isAvailable(_ call: CAPPluginCall) {
-        call.resolve(["available": HKHealthStore.isHealthDataAvailable()])
+        call.resolve(["available": HKHealthStore.isHealthDataAvailable(), "source": "apple-health"])
     }
 
     @objc public override func requestPermissions(_ call: CAPPluginCall) {
@@ -45,7 +66,12 @@ public class VantageHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
         let keys = call.getArray("metricKeys", String.self) ?? []
         var readTypes = Set<HKObjectType>()
         for key in keys {
-            if let resolved = quantityType(for: key) {
+            if key == "sleep_hours", let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
+                readTypes.insert(sleepType)
+            } else if key == "total_energy_burned" {
+                if let a = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) { readTypes.insert(a) }
+                if let b = HKQuantityType.quantityType(forIdentifier: .basalEnergyBurned) { readTypes.insert(b) }
+            } else if let resolved = quantityType(for: key) {
                 readTypes.insert(resolved.0)
             }
         }
@@ -86,9 +112,44 @@ public class VantageHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
         let group = DispatchGroup()
         let lock = NSLock()
         var samples: [[String: Any]] = []
+        var activeByDay: [String: Double] = [:]
+        var basalByDay: [String: Double] = [:]
 
-        for key in keys {
-            guard let (qType, unit, unitLabel, isCumulative) = quantityType(for: key) else { continue }
+        let effectiveKeys = Set(keys).union(keys.contains("total_energy_burned") ? ["active_energy_burned", "basal_energy_burned"] : [])
+
+        for key in effectiveKeys {
+            if key == "sleep_hours", let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
+                group.enter()
+                let predicate = HKQuery.predicateForSamples(withStart: startDate, end: now, options: .strictStartDate)
+                let query = HKSampleQuery(sampleType: sleepType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, results, _ in
+                    var hoursByDay: [String: Double] = [:]
+                    for case let sample as HKCategorySample in (results ?? []) {
+                        if sample.value != HKCategoryValueSleepAnalysis.inBed.rawValue && sample.value != HKCategoryValueSleepAnalysis.awake.rawValue {
+                            let dayStr = formatter.string(from: sample.endDate)
+                            hoursByDay[dayStr, default: 0.0] += sample.endDate.timeIntervalSince(sample.startDate) / 3600.0
+                        }
+                    }
+                    lock.lock()
+                    for (dayStr, hrs) in hoursByDay where hrs > 0 {
+                        let val = (hrs * 100).rounded() / 100
+                        samples.append([
+                            "source": "apple-health",
+                            "metricKey": "sleep_hours",
+                            "onDate": dayStr,
+                            "value": val,
+                            "unit": "h",
+                            "timeZone": tzName,
+                            "retryKey": "apple-health:sleep_hours:\(dayStr)"
+                        ])
+                    }
+                    lock.unlock()
+                    group.leave()
+                }
+                store.execute(query)
+                continue
+            }
+
+            guard let (qType, unit, unitLabel, isCumulative, scale) = quantityType(for: key) else { continue }
             group.enter()
             let options: HKStatisticsOptions = isCumulative ? .cumulativeSum : .mostRecent
             let interval = DateComponents(day: 1)
@@ -105,19 +166,22 @@ public class VantageHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
                     collection.enumerateStatistics(from: startDate, to: now) { stats, _ in
                         let quantity = isCumulative ? stats.sumQuantity() : stats.mostRecentQuantity()
                         if let q = quantity {
-                            let val = (q.doubleValue(for: unit) * 100).rounded() / 100
+                            let val = (q.doubleValue(for: unit) * scale * 100).rounded() / 100
                             let dayStr = formatter.string(from: stats.startDate)
-                            let record: [String: Any] = [
-                                "source": "apple-health",
-                                "metricKey": key,
-                                "onDate": dayStr,
-                                "value": val,
-                                "unit": unitLabel,
-                                "timeZone": tzName,
-                                "retryKey": "apple-health:\(key):\(dayStr)"
-                            ]
                             lock.lock()
-                            samples.append(record)
+                            if key == "active_energy_burned" { activeByDay[dayStr] = val }
+                            if key == "basal_energy_burned" { basalByDay[dayStr] = val }
+                            if keys.contains(key) {
+                                samples.append([
+                                    "source": "apple-health",
+                                    "metricKey": key,
+                                    "onDate": dayStr,
+                                    "value": val,
+                                    "unit": unitLabel,
+                                    "timeZone": tzName,
+                                    "retryKey": "apple-health:\(key):\(dayStr)"
+                                ])
+                            }
                             lock.unlock()
                         }
                     }
@@ -128,6 +192,23 @@ public class VantageHealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         group.notify(queue: .main) {
+            if keys.contains("total_energy_burned") {
+                let allDays = Set(activeByDay.keys).union(basalByDay.keys)
+                for dayStr in allDays {
+                    let total = ((activeByDay[dayStr] ?? 0) + (basalByDay[dayStr] ?? 0))
+                    if total > 0 {
+                        samples.append([
+                            "source": "apple-health",
+                            "metricKey": "total_energy_burned",
+                            "onDate": dayStr,
+                            "value": (total * 100).rounded() / 100,
+                            "unit": "kcal",
+                            "timeZone": tzName,
+                            "retryKey": "apple-health:total_energy_burned:\(dayStr)"
+                        ])
+                    }
+                }
+            }
             call.resolve(["samples": samples])
         }
     }

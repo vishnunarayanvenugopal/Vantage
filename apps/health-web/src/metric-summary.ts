@@ -27,6 +27,7 @@ export type MetricSummaryPayload = {
   rangeLow?: number;
   rangeHigh?: number;
   percent?: number | null;
+  progressBaseline?: number | null;
   secondaries: Array<{ label: string; display: string; tone?: SummaryTone }>;
 };
 
@@ -56,6 +57,8 @@ export const summarySpecSchema = z.object({
   rangeShort: z.enum(['good', 'warn', 'danger']).optional(),
   /** Number that fills the bar. When omitted, the primary number fills it. */
   progressFrom: z.string().min(1).max(80).optional(),
+  /** Starting reference calculation name for directional progress (e.g. baseline -> target). */
+  baseline: z.string().min(1).max(80).optional(),
   size: z.enum(['lead', 'stat']).optional(),
   targetFrom: z.string().min(1).max(80).optional(),
   secondaries: z.array(secondarySchema).max(6)
@@ -74,6 +77,12 @@ function num(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const rounded = Math.round(value * 10 ** digits) / 10 ** digits;
   return rounded.toLocaleString('en-IN', { maximumFractionDigits: digits });
+}
+
+function smartNum(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  const digits = Math.abs(value) < 10 ? 2 : 1;
+  return num(value, digits);
 }
 
 function signed(value: number | null | undefined, digits = 0): string {
@@ -174,7 +183,7 @@ function buildSecondary(
   const unit = source?.unit ?? '';
   const variant = row.variant ?? 'plain';
   if (variant === 'plain') {
-    return { label, display: source?.value === null || source?.value === undefined ? '—' : `${num(source.value, 3)} ${unit}`.trim() };
+    return { label, display: source?.value === null || source?.value === undefined ? '—' : `${smartNum(source.value)} ${unit}`.trim() };
   }
   const actual = source?.value ?? null;
   const target = resolveTarget(numbers, spec, goals, row.against, row.againstField);
@@ -213,7 +222,30 @@ export function buildMetricSummary(
   const progressActual = spec.progressFrom
     ? (pickNumber(numbers, spec.progressFrom)?.value ?? (progressTarget !== null ? 0 : null))
     : (primary?.value ?? null);
-  const { ratio, capped } = progressRatio(progressActual, progressTarget);
+  const baselineValue = spec.baseline ? (pickNumber(numbers, spec.baseline)?.value ?? null) : null;
+  const baselineSpan = baselineValue !== null && progressTarget !== null ? progressTarget - baselineValue : null;
+  let ratio: number | null;
+  let capped: boolean;
+  let percent: number | null;
+  if (baselineValue !== null && progressActual !== null && progressTarget !== null && baselineSpan !== null && Math.abs(baselineSpan) > 1e-9) {
+    const raw = (progressActual - baselineValue) / baselineSpan;
+    ratio = Math.min(1, Math.max(0, raw));
+    capped = raw > 1;
+    percent = Math.round(raw * 100);
+  } else {
+    const computed = progressRatio(progressActual, progressTarget);
+    ratio = computed.ratio;
+    capped = computed.capped;
+    percent = progressTarget && progressActual != null ? Math.round((progressActual / progressTarget) * 100) : null;
+  }
+  let tone = spec.direction === 'range' ? toneFromRange(spec, primary) : toneFromNumber(primary);
+  if (baselineValue !== null && progressActual !== null && progressTarget !== null && baselineSpan !== null && Math.abs(baselineSpan) > 1e-9) {
+    const raw = (progressActual - baselineValue) / baselineSpan;
+    tone = raw >= 1 ? 'good' : raw > 0 ? 'neutral' : 'warn';
+  } else if (tone === 'neutral' && primary?.comparator == null && progressTarget !== null && progressActual !== null) {
+    if (spec.direction === 'cap') tone = progressActual <= progressTarget ? 'good' : 'danger';
+    else if (spec.direction === 'fill') tone = progressActual >= progressTarget ? 'good' : 'neutral';
+  }
   let targetDisplay: string | undefined;
   if (primary?.comparator === 'between' && primary.target !== undefined) {
     const high = primary.targetHigh !== undefined ? `–${num(primary.targetHigh, 0)}` : '';
@@ -227,18 +259,19 @@ export function buildMetricSummary(
     title,
     primaryLabel: spec.primaryLabel ?? primary?.label ?? spec.primary,
     primaryValue: primary?.value ?? null,
-    primaryDisplay: num(primary?.value ?? null, 3),
+    primaryDisplay: smartNum(primary?.value ?? null),
     unit,
     targetLabel: spec.targetLabel ?? 'Target',
     targetDisplay: targetDisplay ?? '—',
     targetValue: progressTarget,
     progress: ratio,
     progressCapped: capped,
-    tone: spec.direction === 'range' ? toneFromRange(spec, primary) : toneFromNumber(primary),
+    tone,
     missing: fillEmpty ? false : primary?.value === null,
     footnote: spec.footnote ? formatFootnote(numbers, spec.footnote) : undefined,
     periodCaption,
-    percent: progressTarget && progressActual != null ? Math.round((progressActual / progressTarget) * 100) : null,
+    percent,
+    ...(baselineValue !== null ? { progressBaseline: baselineValue } : {}),
     ...(primary?.target !== undefined ? { rangeLow: primary.target } : {}),
     ...(primary?.targetHigh !== undefined ? { rangeHigh: primary.targetHigh } : {}),
     secondaries: spec.secondaries.map(row => buildSecondary(

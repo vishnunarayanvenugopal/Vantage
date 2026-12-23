@@ -43,7 +43,7 @@ function genericFiles(): string[] {
     'field-types.ts', 'file-store.ts', 'focus-strip.ts', 'a2ui-protocol.ts', 'life-os-mcp.ts', 'limit-notices.ts',
     'measures.ts', 'memory-context.ts', 'memory-select.ts', 'memory-writer.ts', 'personal-adaptive.ts',
     'photo-extract.ts', 'privacy-settings.ts', 'profile-read.ts', 'promote-block.ts', 'request-limit.ts',
-    'room-left.ts', 'setup-export.ts', 'siri-voice.ts', 'split-across-tables.ts', 'statement-import.ts', 'tracker-rules.ts',
+    'room-left.ts', 'setup-export.ts', 'siri-voice.ts', 'split-across-tables.ts', 'statement-import.ts', 'target-alignment.ts', 'tracker-rules.ts',
     'trackers.ts', 'user-memory.ts', 'user-notes.ts',
     '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js'
   ];

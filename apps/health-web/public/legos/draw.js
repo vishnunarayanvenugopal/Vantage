@@ -310,20 +310,20 @@ export function drawLego(component, rows, meta = {}) {
   const safe = Array.isArray(rows) ? rows : [];
   if (picture === 'raw-line') {
     const resolved = rawObservedSpec(component, safe);
-    return drawTrend(resolved.component, resolved.rows, 'line');
+    return drawTrend(resolved.component, resolved.rows, 'line', meta);
   }
   if (picture === 'line' || picture === 'area') {
-    const drawn = drawTrend(component, safe, picture);
+    const drawn = drawTrend(component, safe, picture, meta);
     mountChartFollow(drawn, meta);
     return drawn;
   }
-  if (picture === 'sparkline') return drawTrend(component, safe, 'spark');
+  if (picture === 'sparkline') return drawTrend(component, safe, 'spark', meta);
   if (picture === 'bars') {
-    const drawn = drawBars(component, safe);
+    const drawn = drawBars(component, safe, meta);
     mountChartFollow(drawn, meta);
     return drawn;
   }
-  if (picture === 'columns') return drawColumns(component, safe);
+  if (picture === 'columns') return drawColumns(component, safe, meta);
   if (picture === 'number') return drawNumber(component, safe);
   if (picture === 'table') return drawTable(component, safe);
   if (picture === 'progress') return drawProgress(component, safe);
@@ -350,7 +350,7 @@ export function drawLego(component, rows, meta = {}) {
   if (picture === 'steps') return drawSteps(component, safe);
   if (picture === 'checklist') return drawChecklist(component, safe);
   if (picture === 'waffle') return drawWaffle(component, safe);
-  if (picture === 'donut') return drawDonut(component, safe);
+  if (picture === 'donut') return drawDonut(component, safe, meta);
   if (picture === 'segmented') return drawSegmented(component, safe);
   if (picture === 'treemap') return drawTreemap(component, safe);
   if (picture === 'funnel') return drawFunnel(component, safe);

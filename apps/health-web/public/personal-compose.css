@@ -2693,6 +2693,22 @@ body[data-chat-preset] header .quiet { min-height: 32px; padding: .2rem .75rem; 
 .region-stage[data-highlight="heatmap"] .region-svg [data-shape][data-band="4"] { fill: rgba(190, 36, 48, .94) !important; }
 .region-stage[data-highlight="heatmap"] .region-svg [data-shape][data-hovered="true"] { stroke: rgba(255, 255, 255, .7) !important; stroke-width: 1.6 !important; }
 .region-stage[data-highlight="heatmap"] .region-svg [data-shape][data-selected="true"] { stroke: rgba(255, 255, 255, .9) !important; stroke-width: 2.2 !important; }
+/* Untracked Discovery Mode: Illuminates band="0" shapes in glowing sky-cyan while dimming tracked shapes */
+.region-stage[data-highlight="untracked"] .region-svg [data-shape]:not([data-band="0"]) { fill: rgba(148, 163, 184, .14) !important; }
+.region-stage[data-highlight="untracked"] .region-svg [data-shape][data-band="0"] {
+  fill: rgba(56, 189, 248, .76) !important;
+  stroke: rgba(186, 230, 253, .92) !important;
+  stroke-width: 1.3 !important;
+}
+.region-stage[data-highlight="untracked"] .region-svg [data-shape][data-hovered="true"] {
+  fill: rgba(14, 165, 233, .92) !important;
+  stroke: #ffffff !important;
+  stroke-width: 1.9 !important;
+}
+.region-stage[data-highlight="untracked"] .region-svg [data-shape][data-selected="true"] {
+  stroke: #ffffff !important;
+  stroke-width: 2.4 !important;
+}
 
 .region-heat-bar {
   display: flex;
@@ -2833,10 +2849,24 @@ body[data-chat-preset] header .quiet { min-height: 32px; padding: .2rem .75rem; 
   color: #9a3412;
   border: 1px solid #fdba74;
 }
-.region-summary-pill.is-left {
+.region-summary-pill.is-left,
+.region-summary-pill.is-untracked-toggle {
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 700;
   background: color-mix(in srgb, var(--chat-card, var(--surface)) 86%, var(--chat-bg, transparent));
   color: var(--chat-muted, var(--muted));
   border: 1px solid var(--chat-border, var(--chat-line, var(--line)));
+}
+.region-summary-pill.is-untracked-toggle {
+  cursor: pointer;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.region-summary-pill.is-untracked-toggle:hover,
+.region-summary-pill.is-untracked-toggle.is-active {
+  background: rgba(56, 189, 248, .15);
+  color: #0284c7;
+  border-color: rgba(56, 189, 248, .55);
 }
 .region-summary-hint {
   font-size: .78rem;
@@ -2866,9 +2896,12 @@ body[data-chat-preset] header .quiet { min-height: 32px; padding: .2rem .75rem; 
   color: var(--chat-ink, var(--ink));
   cursor: pointer;
 }
-.region-leftout-chip:hover {
-  border-color: var(--chat-accent, #4f46e5);
-  color: var(--chat-accent, #4f46e5);
+.region-leftout-chip:hover,
+.region-leftout-chip.is-selected {
+  border-color: var(--chat-accent, #0284c7);
+  color: var(--chat-accent, #0284c7);
+  background: color-mix(in srgb, #38bdf8 12%, var(--chat-card, #fff));
+  font-weight: 650;
 }
 .region-more-details {
   border: 1px solid var(--chat-border, #d5dde6);
@@ -2937,6 +2970,68 @@ body[data-chat-preset] header .quiet { min-height: 32px; padding: .2rem .75rem; 
 .region-chart-dot { fill: var(--chat-accent, #2563eb); stroke: var(--chat-card, #fff); stroke-width: 1.5; }
 .region-chart-axis { fill: var(--chat-muted, #667); font-size: 9.5px; }
 .region-chart-value { fill: currentColor; font-size: 10.5px; font-weight: 700; }
+.region-chart-baseline { stroke: var(--chat-accent, #2563eb); stroke-width: 1.2; stroke-dasharray: 4 4; opacity: .45; }
+.region-dual-legend { display: inline-flex; flex-wrap: wrap; gap: .55rem; font-size: .73rem; font-weight: 650; }
+.region-legend-primary, .region-chart-axis.is-primary-axis, .region-chart-value.is-primary-axis { color: #e85d3b; fill: #e85d3b; }
+.region-legend-secondary, .region-chart-axis.is-secondary-axis, .region-chart-value.is-secondary-axis { color: #0284c7; fill: #0284c7; }
+.region-chart-line.is-primary-line { stroke: #e85d3b; stroke-width: 2.3; }
+.region-chart-line.is-secondary-line { stroke: #0284c7; stroke-width: 2.1; stroke-dasharray: 5 3; }
+.region-chart-dot.is-primary-dot { fill: #e85d3b; }
+.region-chart-dot.is-secondary-dot { fill: #0284c7; }
+
+.region-untracked-card {
+  display: grid;
+  gap: .4rem;
+  padding: .65rem .75rem;
+  border-radius: 11px;
+  border: 1px solid rgba(56, 189, 248, .45);
+  background: color-mix(in srgb, #38bdf8 9%, var(--chat-card, transparent));
+}
+.region-untracked-title { font-size: .88rem; }
+.region-untracked-sub { margin: 0; font-size: .78rem; color: var(--chat-muted, #64748b); }
+.region-suggestion-list { margin: 0; padding-left: 1.15rem; display: grid; gap: .22rem; font-size: .8rem; }
+
+.region-progression-list { display: grid; gap: .5rem; }
+.region-progression-card {
+  display: grid;
+  gap: .42rem;
+  padding: .62rem .72rem;
+  border: 1px solid var(--chat-border, #d5dde6);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--chat-bg, #f6f8fb) 45%, transparent);
+}
+.region-progression-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+.region-progression-name { font-size: .88rem; }
+.region-progression-date { font-size: .76rem; color: var(--chat-muted, #64748b); }
+.region-progression-verdict { margin: 0; font-size: .8rem; line-height: 1.38; }
+.region-progression-delta { font-size: .74rem; color: var(--chat-muted, #64748b); font-weight: 600; }
+
+.region-readiness-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .18rem .58rem;
+  border-radius: 999px;
+  font-size: .73rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.region-readiness-badge.is-ready { background: rgba(34, 197, 94, .16); color: #15803d; border: 1px solid rgba(34, 197, 94, .4); }
+.region-readiness-badge.is-hold { background: rgba(245, 158, 11, .16); color: #b45309; border: 1px solid rgba(245, 158, 11, .4); }
+.region-readiness-badge.is-untracked { background: rgba(56, 189, 248, .16); color: #0369a1; border: 1px solid rgba(56, 189, 248, .4); }
+
+.region-set-chips { display: flex; flex-wrap: wrap; gap: .32rem; }
+.region-set-chip {
+  font-size: .74rem;
+  padding: .18rem .5rem;
+  border-radius: 7px;
+  border: 1px solid var(--chat-border, #d5dde6);
+  background: var(--chat-card, #fff);
+  font-variant-numeric: tabular-nums;
+}
+.region-set-chip.has-note {
+  border-color: rgba(245, 158, 11, .48);
+  background: color-mix(in srgb, #f59e0b 8%, var(--chat-card, #fff));
+}
 
 .region-balance-list { display: grid; gap: .55rem; }
 .region-balance-item { display: grid; gap: .22rem; }

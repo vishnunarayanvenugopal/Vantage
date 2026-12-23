@@ -62,14 +62,19 @@ function compareItems(sort) {
 /** Rows become one item per label with a share of the total. Missing values are skipped. */
 export function shareItems(rows, component = {}, settings = {}) {
   const options = component.options ?? {};
-  const labelField = typeof component.labelField === 'string' ? component.labelField : '';
-  const valueField = typeof component.valueField === 'string' ? component.valueField : '';
+  const labelField = typeof component.labelField === 'string' && component.labelField
+    ? component.labelField
+    : (typeof component.xField === 'string' ? component.xField : '');
+  const valueField = typeof component.valueField === 'string' && component.valueField
+    ? component.valueField
+    : (typeof component.yField === 'string' ? component.yField : '');
   const safe = rowsOf(rows);
   const items = [];
   for (const row of safe) {
     const value = numericValue(row[valueField]);
     if (value === null) continue;
-    items.push({ label: labelField ? String(row[labelField] ?? '') : '', value, row });
+    const rawLabel = labelField ? String(row[labelField] ?? '').trim() : '';
+    items.push({ label: labelField ? (rawLabel || 'Other') : '', value, row });
   }
   const sort = typeof options.sort === 'string' ? options.sort : (settings.defaultSort ?? 'value-desc');
   if (sort !== 'none') items.sort(compareItems(sort));

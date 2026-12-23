@@ -88,18 +88,44 @@ export type DailyAuditNotification = {
   message: string;
 };
 
+export type DailyAuditRunSummary = {
+  localDate: string;
+  checkedAt: string;
+  proposedCount: number;
+  stageACount: number;
+  stageBCount: number;
+  silent: boolean;
+  model: string | null;
+};
+
+export type DailyAuditTrustMetrics = {
+  totalRunsTracked: number;
+  silentRunsCount: number;
+  totalDecided: number;
+  approvedCount: number;
+  dismissedCount: number;
+  destructiveFalsePositivesLast14d: number;
+  recent14dDecided: number;
+  recent14dApproved: number;
+  precision14dPct: number | null;
+  handoverReady: boolean;
+};
+
 export type DailyAuditPublicState = {
   config: DailyAuditConfig;
   pendingCount: number;
   notification: DailyAuditNotification | null;
   items: DailyAuditItem[];
   recentResolved: DailyAuditItem[];
+  runs?: DailyAuditRunSummary[];
+  trust?: DailyAuditTrustMetrics;
 };
 
 type StoredDailyAuditBucket = {
   config: DailyAuditConfig;
   items: DailyAuditItem[];
   corrections: ImplicitCorrectionItem[];
+  runs?: DailyAuditRunSummary[];
 };
 
 export const dailyAuditSettingsPatchSchema = z.strictObject({
@@ -291,6 +317,20 @@ function parseStoredCorrection(raw: unknown): ImplicitCorrectionItem | null {
   };
 }
 
+function parseStoredRun(raw: unknown): DailyAuditRunSummary | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.localDate !== 'string' || typeof raw.checkedAt !== 'string') return null;
+  return {
+    localDate: raw.localDate,
+    checkedAt: raw.checkedAt,
+    proposedCount: Number.isFinite(Number(raw.proposedCount)) ? Math.max(0, Number(raw.proposedCount)) : 0,
+    stageACount: Number.isFinite(Number(raw.stageACount)) ? Math.max(0, Number(raw.stageACount)) : 0,
+    stageBCount: Number.isFinite(Number(raw.stageBCount)) ? Math.max(0, Number(raw.stageBCount)) : 0,
+    silent: Boolean(raw.silent),
+    model: typeof raw.model === 'string' ? raw.model : null
+  };
+}
+
 export function parseDailyAuditBucket(rawProfileValue: unknown, username: string): StoredDailyAuditBucket {
   const root = isPlainRecord(rawProfileValue) ? rawProfileValue : {};
   const byUser = isPlainRecord(root.dailyAuditByUser) ? root.dailyAuditByUser : {};
@@ -302,7 +342,79 @@ export function parseDailyAuditBucket(rawProfileValue: unknown, username: string
   const corrections = Array.isArray(userBucket.corrections)
     ? userBucket.corrections.map(parseStoredCorrection).filter((item): item is ImplicitCorrectionItem => item !== null)
     : [];
-  return { config, items, corrections };
+  const runs = Array.isArray(userBucket.runs)
+    ? userBucket.runs.map(parseStoredRun).filter((run): run is DailyAuditRunSummary => run !== null)
+    : [];
+  return { config, items, corrections, runs };
+}
+
+function trimRuns(runs: readonly DailyAuditRunSummary[] | undefined): DailyAuditRunSummary[] {
+  if (!runs?.length) return [];
+  const byDate = new Map<string, DailyAuditRunSummary>();
+  for (const run of [...runs].sort((a, b) => a.checkedAt.localeCompare(b.checkedAt))) {
+    byDate.set(run.localDate, run);
+  }
+  return [...byDate.values()]
+    .sort((a, b) => b.localDate.localeCompare(a.localDate))
+    .slice(0, 45);
+}
+
+function computeTrustMetrics(
+  resolvedItems: readonly DailyAuditItem[],
+  runs: readonly DailyAuditRunSummary[],
+  refDateStr: string
+): DailyAuditTrustMetrics {
+  const cutoff14d = shiftDate(refDateStr, -13);
+  const cutoff21d = shiftDate(refDateStr, -20);
+  let approvedCount = 0;
+  let dismissedCount = 0;
+  let recent14dDecided = 0;
+  let recent14dApproved = 0;
+  let destructiveFalsePositivesLast14d = 0;
+  let recent21dDecided = 0;
+  let recent21dApproved = 0;
+  let destructiveFalsePositivesLast21d = 0;
+
+  for (const item of resolvedItems) {
+    if (item.status === 'approved') approvedCount += 1;
+    else if (item.status === 'dismissed') dismissedCount += 1;
+    if (item.localDate >= cutoff14d) {
+      recent14dDecided += 1;
+      if (item.status === 'approved') recent14dApproved += 1;
+      if (item.status === 'dismissed' && item.kind === 'delete_entry') {
+        destructiveFalsePositivesLast14d += 1;
+      }
+    }
+    if (item.localDate >= cutoff21d) {
+      recent21dDecided += 1;
+      if (item.status === 'approved') recent21dApproved += 1;
+      if (item.status === 'dismissed' && item.kind === 'delete_entry') {
+        destructiveFalsePositivesLast21d += 1;
+      }
+    }
+  }
+
+  const precision14dPct =
+    recent14dDecided > 0 ? Math.round((recent14dApproved / recent14dDecided) * 1000) / 10 : null;
+  const runsIn21d = runs.filter(r => r.localDate >= cutoff21d);
+  const precision21d = recent21dDecided > 0 ? recent21dApproved / recent21dDecided : 1;
+  const handoverReady =
+    runsIn21d.length >= 18 &&
+    destructiveFalsePositivesLast21d === 0 &&
+    precision21d >= 0.95;
+
+  return {
+    totalRunsTracked: runs.length,
+    silentRunsCount: runs.filter(r => r.silent).length,
+    totalDecided: approvedCount + dismissedCount,
+    approvedCount,
+    dismissedCount,
+    destructiveFalsePositivesLast14d,
+    recent14dDecided,
+    recent14dApproved,
+    precision14dPct,
+    handoverReady
+  };
 }
 
 function trimItems(items: readonly DailyAuditItem[]): DailyAuditItem[] {
@@ -326,6 +438,9 @@ function toPublicState(bucket: StoredDailyAuditBucket): DailyAuditPublicState {
   const ordered = trimItems(bucket.items);
   const pending = ordered.filter(item => item.status === 'pending');
   const recentResolved = ordered.filter(item => item.status !== 'pending');
+  const runs = trimRuns(bucket.runs);
+  const refDate = bucket.config.lastCheckedDate ?? safeDateInZone(new Date().toISOString(), bucket.config.timeZone);
+  const trust = computeTrustMetrics(recentResolved, runs, refDate);
   const pendingCount = pending.length;
   const latestPendingLocalDate = pending[0]?.localDate ?? '';
   const notification: DailyAuditNotification | null =
@@ -339,8 +454,10 @@ function toPublicState(bucket: StoredDailyAuditBucket): DailyAuditPublicState {
     config: bucket.config,
     pendingCount,
     notification,
-    items: ordered,
-    recentResolved
+    items: pending,
+    recentResolved,
+    runs,
+    trust
   };
 }
 
@@ -365,7 +482,8 @@ async function saveDailyAuditBucket(
   const nextBucket: StoredDailyAuditBucket = {
     config: nextRaw.config,
     items: trimItems(nextRaw.items),
-    corrections: trimCorrections(nextRaw.corrections)
+    corrections: trimCorrections(nextRaw.corrections),
+    runs: trimRuns(nextRaw.runs)
   };
   const nextRoot: Record<string, unknown> = {
     ...root,
@@ -408,7 +526,34 @@ export async function readDailyAuditState(
   username: string
 ): Promise<DailyAuditPublicState> {
   const root = await loadProfileRoot(pool, workspace);
-  const bucket = parseDailyAuditBucket(root, username);
+  let bucket = parseDailyAuditBucket(root, username);
+
+  // Auto-prune stale pending update/delete items whose underlying row was already deleted or undone
+  const pendingWithEntry = bucket.items.filter(
+    item => item.status === 'pending' && item.entryId && (item.kind === 'update_entry' || item.kind === 'delete_entry')
+  );
+  if (pendingWithEntry.length > 0) {
+    const entryIds = [...new Set(pendingWithEntry.map(item => item.entryId!))];
+    const existingIds = await pool
+      .query<{ id: string }>(
+        `SELECT id FROM tracker_entries WHERE workspace = $1 AND owner = $2 AND id = ANY($3::uuid[])`,
+        [workspace, username, entryIds]
+      )
+      .then(res => new Set(res.rows.map(r => r.id)))
+      .catch(() => null);
+    if (existingIds && pendingWithEntry.some(item => !existingIds.has(item.entryId!))) {
+      const nowIso = new Date().toISOString();
+      bucket = await saveDailyAuditBucket(pool, workspace, username, prev => ({
+        ...prev,
+        items: prev.items.map(item =>
+          item.status === 'pending' && item.entryId && !existingIds.has(item.entryId)
+            ? { ...item, status: 'dismissed', decidedAt: nowIso }
+            : item
+        )
+      }));
+    }
+  }
+
   return toPublicState(bucket);
 }
 
@@ -582,12 +727,14 @@ function computeKeyBaselines(
 
   for (const [groupKey, group] of groups) {
     const sortedRows = [...group.rows].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
-    const basisEntry = sortedRows.find(row =>
+    const positiveDerivedRows = sortedRows.filter(row =>
       meta.derivedNumericFields.some(f => {
         const val = asNum(row.values[f.name]);
         return val !== null && val > 0;
       })
-    ) ?? sortedRows[0]!;
+    );
+    const basisEntry = positiveDerivedRows[0] ?? sortedRows[0]!;
+    const activeBaselineRows = positiveDerivedRows.length > 0 ? positiveDerivedRows : sortedRows;
 
     const perUnitMedians: Record<string, number> = {};
     const rawMedians: Record<string, number> = {};
@@ -595,9 +742,10 @@ function computeKeyBaselines(
     for (const field of meta.derivedNumericFields) {
       const perUnitSamples: number[] = [];
       const rawSamples: number[] = [];
-      for (const row of sortedRows) {
+      for (const row of activeBaselineRows) {
         const val = asNum(row.values[field.name]);
-        if (val === null || val <= 0) continue;
+        // Keep explicit 0s on otherwise-healthy rows so one old mis-logged outlier cannot fabricate a positive median for a zero-valued column!
+        if (val === null || val < 0) continue;
         rawSamples.push(val);
         if (meta.qtyField) {
           const qty = asNum(row.values[meta.qtyField.name]);
@@ -719,6 +867,9 @@ const AUDIT_SYSTEM_PROMPT = [
   '2. update_entry: User stated a different quantity, unit, date, choice, or correction than what is stored in todayEntries, OR derived numeric fields are zero/unscaled relative to keyBaselines.',
   '3. delete_entry: User asked to remove an entry that still remains, OR an accidental duplicate row exists.',
   'Never flag normal questions, chart/view requests, pending proposals the user declined, or accurate rows.',
+  'CRITICAL FOR delete_entry: NEVER propose delete_entry unless either (a) an identical duplicate row exists on targetDate with matching values, OR (b) the user explicitly asked to undo/delete/remove THAT EXACT item and never re-confirmed or re-logged it afterward. When a user says "Yes" or "Log them" to confirm a proposed item, that item IS supposed to be saved — NEVER confuse an earlier undo on different items with a later confirmed item! When an item was accidentally duplicated and the user said "undo" to remove the duplicate (leaving only the one original entry), that undo ALREADY succeeded — NEVER propose delete_entry on the remaining original entry! And when the user declined a proposed deletion ("No..."), NEVER re-propose deleting those rows! When an item IS present in todayEntries with the wrong quantity or unit, ALWAYS propose update_entry (never delete_entry).',
+  'When a table has no keyField (a keyless daily reading/summary table) and already has a saved row on targetDate, an earlier number mentioned in todayExchanges that differs from the saved row was superseded by a later update — never propose create_entry for an earlier superseded reading.',
+  'Never flag legitimately zero-valued items whose primary derived numeric field has a 0 baseline.',
   'Keep values strictly aligned to the table field names and types. Return JSON only: {"findings":[{"kind":"update_entry|create_entry|delete_entry","confidence":"high|medium","table":"TableName","entryId":"uuid-or-null","reason":"concise explanation","evidenceQuote":"short user quote","proposedValues":{...}}]}'
 ].join('\n');
 
@@ -812,7 +963,7 @@ export async function runDailyAuditForUser(
     metaById.set(tracker.id, meta);
   }
 
-  // Load exchanges on targetDate
+  // Load exchanges on targetDate (up to 160 so full active days from morning through night are visible without dropping morning turns!)
   const exchangeRows = await pool
     .query<{
       started_at: Date | string;
@@ -826,7 +977,7 @@ export async function runDailyAuditForUser(
        FROM conversation_exchanges
        WHERE workspace = $1 AND owner = $2 AND local_date = $3::date
        ORDER BY started_at ASC, id ASC
-       LIMIT 60`,
+       LIMIT 160`,
       [workspace, username, targetDate]
     )
     .then(res => res.rows)
@@ -926,13 +1077,26 @@ export async function runDailyAuditForUser(
   if (exchangeRows.length === 0 && turnRows.length === 0 && todayEntries.length === 0) {
     let finalBucket = bucket;
     if (!dryRun) {
+      const nowRunIso = new Date().toISOString();
       finalBucket = await saveDailyAuditBucket(pool, workspace, username, prev => ({
         ...prev,
         config: {
           ...prev.config,
           lastCheckedDate: targetDate,
-          updatedAt: new Date().toISOString()
-        }
+          updatedAt: nowRunIso
+        },
+        runs: [
+          ...(prev.runs ?? []),
+          {
+            localDate: targetDate,
+            checkedAt: nowRunIso,
+            proposedCount: 0,
+            stageACount: 0,
+            stageBCount: 0,
+            silent: true,
+            model: null
+          }
+        ]
       }));
     }
     return {
@@ -1005,6 +1169,11 @@ export async function runDailyAuditForUser(
           const u2 = normalizeUnitKey(second.values[meta.unitField.name]);
           if (u1 !== u2) continue;
         }
+        // Distinct numeric fields (e.g. sequential set/lap numbers or different counts) are never identical duplicates.
+        const allNumFields = meta.fields.filter(f => numericTypes.has(f.type) && f.name !== meta.timeField);
+        if (allNumFields.some(f => !valuesEqualForField(f, first.values[f.name], second.values[f.name]))) {
+          continue;
+        }
 
         duplicateFlaggedIds.add(second.id);
         const labelText = meta.keyField ? String(second.values[meta.keyField] ?? meta.name) : meta.name;
@@ -1034,10 +1203,11 @@ export async function runDailyAuditForUser(
 
     let flaggedByA2 = false;
     if (meta.keyField && meta.derivedNumericFields.length > 0 && baseline) {
-      const hasPositiveBaseline = meta.derivedNumericFields.some(
-        f => (baseline.rawMedians[f.name] ?? 0) > 0 || (baseline.perUnitMedians[f.name] ?? 0) > 0
-      );
-      if (hasPositiveBaseline) {
+      const primaryDerived = meta.derivedNumericFields[0]!;
+      const primaryHasPositiveBaseline =
+        (baseline.rawMedians[primaryDerived.name] ?? 0) > 0 ||
+        (baseline.perUnitMedians[primaryDerived.name] ?? 0) > 0;
+      if (primaryHasPositiveBaseline) {
         const allZeroOrBlank = meta.derivedNumericFields.every(f => {
           const v = asNum(entry.values[f.name]);
           return v === null || v === 0;
@@ -1046,7 +1216,6 @@ export async function runDailyAuditForUser(
         let ratioOutlierReason = '';
         if (!allZeroOrBlank && meta.qtyField) {
           const qty = asNum(entry.values[meta.qtyField.name]);
-          const primaryDerived = meta.derivedNumericFields[0]!;
           const perUnitExpected = baseline.perUnitMedians[primaryDerived.name];
           const actualPrimary = asNum(entry.values[primaryDerived.name]);
           if (qty !== null && qty > 0 && perUnitExpected !== undefined && perUnitExpected > 0 && actualPrimary !== null) {
@@ -1101,7 +1270,10 @@ export async function runDailyAuditForUser(
         ).catch(() => null);
         if (outcome && 'filled' in outcome && outcome.filled.length > 0) {
           const diffsCheck = buildDiffs(meta.contract, 'update_entry', entry.values, outcome.values);
-          if (diffsCheck.length > 0) {
+          const hasMeaningfulNonZeroDiff = diffsCheck.some(d =>
+            typeof d.after === 'number' ? d.after !== 0 : d.after != null && d.after !== ''
+          );
+          if (diffsCheck.length > 0 && hasMeaningfulNonZeroDiff) {
             stageACandidates.push({
               kind: 'update_entry',
               confidence: 'high',
@@ -1120,11 +1292,25 @@ export async function runDailyAuditForUser(
     }
   }
 
+  const localClockInZone = (isoStr: string) => {
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: config.timeZone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+      }).format(new Date(isoStr));
+    } catch {
+      return isoStr.slice(11, 16);
+    }
+  };
+
   // Build compact exchanges digest and Rule A4 chat_save_gap hints
   const todayExchanges: ExchangeDigest[] = [];
   if (exchangeRows.length > 0) {
     for (const ex of exchangeRows) {
       const iso = ex.started_at instanceof Date ? ex.started_at.toISOString() : new Date(ex.started_at).toISOString();
+      const atLocal = localClockInZone(iso);
       const rawTools = Array.isArray(ex.tools) ? ex.tools : [];
       const toolNames = rawTools
         .map(t => (isPlainRecord(t) && typeof t.name === 'string' ? t.name : ''))
@@ -1132,7 +1318,7 @@ export async function runDailyAuditForUser(
       const q = String(ex.question ?? '').trim().slice(0, 260);
       const r = String(ex.reply ?? '').trim().slice(0, 160);
       todayExchanges.push({
-        at: iso.slice(11, 16),
+        at: atLocal,
         channel: ex.channel,
         outcome: ex.outcome,
         question: q,
@@ -1151,7 +1337,7 @@ export async function runDailyAuditForUser(
         name === 'record.add'
       );
       if (ex.outcome === 'error' || ex.outcome === 'fallback' || ((hasDigits || hasMultiList) && !mutatingToolRan && !/\?$/.test(q))) {
-        stageAHints.push(`Rule A4: exchange at ${iso.slice(11, 16)} outcome=${ex.outcome} tools=[${toolNames.join(',')}] q="${q.slice(0, 90)}"`);
+        stageAHints.push(`Rule A4: exchange at ${atLocal} outcome=${ex.outcome} tools=[${toolNames.join(',')}] q="${q.slice(0, 90)}"`);
       }
     }
   } else if (turnRows.length > 0) {
@@ -1160,10 +1346,11 @@ export async function runDailyAuditForUser(
       if (cur.role !== 'user') continue;
       const next = turnRows[i + 1]?.role === 'assistant' ? turnRows[i + 1] : undefined;
       const iso = cur.created_at instanceof Date ? cur.created_at.toISOString() : new Date(cur.created_at).toISOString();
+      const atLocal = localClockInZone(iso);
       const q = String(cur.body ?? '').trim().slice(0, 260);
       const r = next ? String(next.body ?? '').trim().slice(0, 160) : '';
       todayExchanges.push({
-        at: iso.slice(11, 16),
+        at: atLocal,
         channel: 'typed',
         outcome: 'turn',
         question: q,
@@ -1171,7 +1358,7 @@ export async function runDailyAuditForUser(
         tools: []
       });
       if (/\d/.test(q) && !/\?$/.test(q)) {
-        stageAHints.push(`Rule A4: turn at ${iso.slice(11, 16)} q="${q.slice(0, 90)}"`);
+        stageAHints.push(`Rule A4: turn at ${atLocal} q="${q.slice(0, 90)}"`);
       }
     }
   }
@@ -1234,8 +1421,8 @@ export async function runDailyAuditForUser(
         keyField: m.keyField,
         fields: m.fields.map(f => `${f.name}:${f.type}${f.unit ? `(${f.unit})` : ''}`)
       })),
-      todayExchanges: todayExchanges.slice(-16),
-      todayEntries: todayEntries.slice(0, 30).map(e => ({
+      todayExchanges: todayExchanges.slice(-120),
+      todayEntries: todayEntries.slice(0, 160).map(e => ({
         entryId: e.id,
         table: e.tableName,
         values: e.values
@@ -1389,6 +1576,34 @@ export async function runDailyAuditForUser(
         if (derivedBlankOrZero || (qtyChanged && derivedUnchangedFromBefore) || cand.source === 'ai+rules') {
           candidateValues = scaleValuesFromBaseline(meta, candidateValues, baseline);
         }
+      } else if (meta.qtyField && meta.derivedNumericFields.length > 0) {
+        const beforeQty = asNum(existingEntry.values[meta.qtyField.name]);
+        const afterQty = asNum(candidateValues[meta.qtyField.name]);
+        const unitChanged =
+          meta.unitField != null &&
+          !valuesEqualForField(meta.unitField, existingEntry.values[meta.unitField.name], candidateValues[meta.unitField.name]);
+        const derivedUnchangedFromBefore = meta.derivedNumericFields.every(f =>
+          valuesEqualForField(f, existingEntry.values[f.name], candidateValues[f.name])
+        );
+        if (
+          beforeQty !== null &&
+          beforeQty > 0 &&
+          afterQty !== null &&
+          afterQty > 0 &&
+          beforeQty !== afterQty &&
+          !unitChanged &&
+          derivedUnchangedFromBefore
+        ) {
+          const ratio = afterQty / beforeQty;
+          const scaled: Record<string, unknown> = { ...candidateValues };
+          for (const f of meta.derivedNumericFields) {
+            const cur = asNum(existingEntry.values[f.name]);
+            if (cur !== null) {
+              scaled[f.name] = Math.round(cur * ratio * 100) / 100;
+            }
+          }
+          candidateValues = scaled;
+        }
       }
 
       // Run deterministic registered fill rules when fill fields are still blank
@@ -1442,13 +1657,14 @@ export async function runDailyAuditForUser(
         ...cand.proposedValues
       };
 
-      // Guard against creating an entry that already exists in todayEntries
+      // Guard against creating an entry that already exists in todayEntries (including keyless daily summary/reading tables)
       const alreadyLogged = todayEntries.some(existing => {
         if (existing.tableName.toLowerCase() !== meta.name.toLowerCase()) return false;
         if (meta.keyField) {
           return namesMatch(existing.values[meta.keyField], candidateValues[meta.keyField]);
         }
-        return false;
+        const numFields = meta.fields.filter(f => numericTypes.has(f.type) && f.name !== meta.timeField);
+        return numFields.length > 0 && numFields.some(f => !blank(existing.values[f.name]));
       });
       if (alreadyLogged) continue;
 
@@ -1531,13 +1747,15 @@ export async function runDailyAuditForUser(
     };
   }
 
-  // Deduplicate against existing pending items for targetDate
+  // Deduplicate against existing pending OR previously dismissed items for targetDate so dismissed items never pop back up on re-run!
   let addedCount = 0;
   const savedBucket = await saveDailyAuditBucket(pool, workspace, username, prev => {
-    const existingPending = prev.items.filter(item => item.status === 'pending' && item.localDate === targetDate);
+    const existingForDate = prev.items.filter(
+      item => (item.status === 'pending' || item.status === 'dismissed') && item.localDate === targetDate
+    );
     const dedupedNew: DailyAuditItem[] = [];
     for (const candidate of validatedItems) {
-      const duplicate = existingPending.some(existing => {
+      const duplicate = existingForDate.some(existing => {
         if (existing.kind !== candidate.kind) return false;
         if (existing.tableName.toLowerCase() !== candidate.tableName.toLowerCase()) return false;
         if (candidate.entryId && existing.entryId) return candidate.entryId === existing.entryId;
@@ -1548,14 +1766,27 @@ export async function runDailyAuditForUser(
       }
     }
     addedCount = dedupedNew.length;
+    const checkedIso = new Date().toISOString();
     return {
       ...prev,
       config: {
         ...prev.config,
         lastCheckedDate: targetDate,
-        updatedAt: new Date().toISOString()
+        updatedAt: checkedIso
       },
-      items: [...dedupedNew, ...prev.items]
+      items: [...dedupedNew, ...prev.items],
+      runs: [
+        ...(prev.runs ?? []),
+        {
+          localDate: targetDate,
+          checkedAt: checkedIso,
+          proposedCount: dedupedNew.length,
+          stageACount,
+          stageBCount,
+          silent: dedupedNew.length === 0,
+          model: modelUsed
+        }
+      ]
     };
   });
 
@@ -1634,6 +1865,31 @@ export async function decideDailyAuditItem(
         }
       }
     } else if (item.kind === 'create_entry') {
+      const trackers = await listTrackers(pool, workspace, username).catch(() => []);
+      const tracker = trackers.find(t => t.id === item.trackerId || t.name.toLowerCase() === item.tableName.toLowerCase());
+      if (tracker) {
+        const contract = trackerContract.parse({ name: tracker.name, timeField: tracker.timeField, fields: tracker.fields });
+        const settings = await readTableSettings(pool, workspace, username, tracker.id).catch(() => ({ blocks: [], calculations: [] } as TableSettings));
+        const keyField = detectKeyFieldForTable(contract.fields, contract.timeField, settings);
+        const existingRows = await pool
+          .query<{ values: Record<string, unknown> }>(
+            `SELECT values FROM tracker_entries WHERE workspace = $1 AND tracker_id = $2 AND values->>$3 = $4 LIMIT 80`,
+            [workspace, tracker.id, contract.timeField, item.localDate]
+          )
+          .then(res => res.rows)
+          .catch(() => []);
+        const alreadyPresent = existingRows.some(r => {
+          const vals = isPlainRecord(r.values) ? r.values : {};
+          if (keyField) return namesMatch(vals[keyField], mergedValues[keyField]);
+          const numFields = contract.fields.filter(f => numericTypes.has(f.type) && f.name !== contract.timeField);
+          return numFields.length > 0 && numFields.some(f => !blank(vals[f.name]));
+        });
+        if (alreadyPresent) {
+          statusUpdates.set(item.id, { status: 'dismissed' });
+          dismissed += 1;
+          continue;
+        }
+      }
       const saved = await saveEntry(
         pool,
         workspace,

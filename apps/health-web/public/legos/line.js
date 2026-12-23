@@ -92,11 +92,59 @@ function previousValues(rows, component) {
   return values.some(value => value !== null) ? values : null;
 }
 
-export function drawTrend(component, rows, mode = 'line') {
+let gradSeq = 0;
+
+function appendBetweenShade(svg, dotsA, dotsB, comparator) {
+  if (!dotsA.length || dotsA.length !== dotsB.length) return;
+  const favorable = (a, b) => comparator === 'at-most' ? a.value <= b.value : a.value >= b.value;
+  for (let i = 0; i < dotsA.length - 1; i += 1) {
+    const a0 = dotsA[i], a1 = dotsA[i + 1];
+    const b0 = dotsB[i], b1 = dotsB[i + 1];
+    const good0 = favorable(a0, b0);
+    const good1 = favorable(a1, b1);
+    const fillColour = good0 => good0 ? 'var(--chat-good, #16a34a)' : 'var(--chat-danger, #dc2626)';
+    if (good0 === good1) {
+      svg.append(svgNode('polygon', {
+        points: `${round(a0.x)},${round(a0.y)} ${round(a1.x)},${round(a1.y)} ${round(b1.x)},${round(b1.y)} ${round(b0.x)},${round(b0.y)}`,
+        fill: fillColour(good0),
+        'fill-opacity': '0.2',
+        stroke: 'none',
+        'aria-hidden': 'true'
+      }));
+    } else {
+      const d0 = a0.value - b0.value;
+      const d1 = a1.value - b1.value;
+      const denom = d0 - d1;
+      const t = Math.abs(denom) > 1e-9 ? Math.max(0, Math.min(1, d0 / denom)) : 0.5;
+      const crossX = a0.x + (a1.x - a0.x) * t;
+      const crossY = a0.y + (a1.y - a0.y) * t;
+      svg.append(
+        svgNode('polygon', {
+          points: `${round(a0.x)},${round(a0.y)} ${round(crossX)},${round(crossY)} ${round(b0.x)},${round(b0.y)}`,
+          fill: fillColour(good0),
+          'fill-opacity': '0.2',
+          stroke: 'none',
+          'aria-hidden': 'true'
+        }),
+        svgNode('polygon', {
+          points: `${round(crossX)},${round(crossY)} ${round(a1.x)},${round(a1.y)} ${round(b1.x)},${round(b1.y)}`,
+          fill: fillColour(good1),
+          'fill-opacity': '0.2',
+          stroke: 'none',
+          'aria-hidden': 'true'
+        })
+      );
+    }
+  }
+}
+
+export function drawTrend(component, rows, mode = 'line', meta = {}) {
   const options = component.options ?? {};
   const animate = options.animate !== false;
   const spark = mode === 'spark';
   const area = mode === 'area';
+  const labelsMap = meta?.labels && typeof meta.labels === 'object' ? meta.labels : {};
+  const labelFor = name => labelsMap[name] || name;
   const plotted = seriesFrom(rows, component);
   const previous = previousValues(rows, component);
   const series = plotted.series.filter(entry => entry.values.some(value => value !== null));
@@ -113,7 +161,7 @@ export function drawTrend(component, rows, mode = 'line') {
   const labels = optionChoice(options, 'labels', ['none', 'all', 'last', 'extremes'], 'none');
   const fill = area
     ? (options.fill === 'solid' ? 'solid' : 'soft')
-    : optionChoice(options, 'fill', ['none', 'soft', 'solid'], spark ? 'none' : 'soft');
+    : optionChoice(options, 'fill', ['none', 'soft', 'solid', 'between'], spark ? 'none' : 'soft');
   const box = spark ? { width: 540, height: 56 } : chartBox(component);
   const width = box.width;
   const height = box.height;
@@ -189,15 +237,64 @@ export function drawTrend(component, rows, mode = 'line') {
     summary.setAttribute('aria-live', 'polite');
     summary.append(readout, date);
   }
+  const inspectIndex = index => {
+    if (!readout || index < 0 || index >= count) return;
+    if (series.length > 1) {
+      const parts = series
+        .map(entry => entry.values[index] !== null ? `${labelFor(entry.name)}: ${formatValue(entry.values[index], component.unit)}` : null)
+        .filter(Boolean);
+      if (series.length === 2 && series[0].values[index] !== null && series[1].values[index] !== null) {
+        const diff = series[0].values[index] - series[1].values[index];
+        const sign = diff > 0 ? '+' : '';
+        parts.push(`Δ ${sign}${formatValue(Math.round(diff * 10) / 10, component.unit)}`);
+      }
+      readout.textContent = parts.join(' · ');
+    } else {
+      const val = series[0].values[index];
+      readout.textContent = val !== null ? formatValue(val, component.unit) : '—';
+    }
+    date.textContent = shortPeriod(plotted.labels[index]);
+  };
   const inspect = point => {
     if (!readout) return;
+    if (series.length > 1 && Number.isInteger(point.index)) {
+      inspectIndex(point.index);
+      return;
+    }
     readout.textContent = formatValue(point.value, component.unit);
     date.textContent = point.date;
   };
+  let defsNode = null;
+  const defs = () => {
+    if (!defsNode) {
+      defsNode = svgNode('defs', {});
+      svg.append(defsNode);
+    }
+    return defsNode;
+  };
+  if (fill === 'between' && series.length >= 2 && !spark) {
+    const a = series[0].values;
+    const b = series[1].values;
+    let segStart = null;
+    for (let i = 0; i <= count; i += 1) {
+      const bothOk = i < count && a[i] !== null && b[i] !== null;
+      if (bothOk) {
+        if (segStart === null) segStart = i;
+      } else if (segStart !== null) {
+        const idx = Array.from({ length: i - segStart }, (_, k) => segStart + k);
+        if (idx.length > 1) {
+          const toDots = vals => idx.map(k => ({ index: k, value: vals[k], x: xAt(k, count, left, innerW), y: yAt(vals[k], span, top, innerH) }));
+          appendBetweenShade(svg, toDots(a), toDots(b), component.goalComparator);
+        }
+        segStart = null;
+      }
+    }
+  }
   const paintSeries = (values, colour, { dashed = false, name = '' } = {}) => {
     const runs = lineRuns(values, missing === 'connect' ? 'connect' : 'gap');
+    const displayName = labelFor(name);
     const pointLabel = index => {
-      const prefix = series.length > 1 && name ? `${name} · ` : '';
+      const prefix = series.length > 1 && displayName ? `${displayName} · ` : '';
       return `${prefix}${shortPeriod(plotted.labels[index])}: ${formatValue(values[index], component.unit)}`;
     };
     for (const run of runs) {
@@ -210,11 +307,24 @@ export function drawTrend(component, rows, mode = 'line') {
         last: position === run.length - 1 && index === lastPresent(values)
       }));
       const d = curvePath(dots, curve);
-      if (fill !== 'none' && dots.length > 1 && !dashed) {
+      if (fill !== 'none' && fill !== 'between' && dots.length > 1 && !dashed) {
+        let fillRef = colour;
+        let fillOpacity = fill === 'solid' ? '0.45' : '0.22';
+        if (fill === 'soft' && series.length === 1) {
+          const gid = `vantage-area-g-${++gradSeq}`;
+          const grad = svgNode('linearGradient', { id: gid, x1: '0', y1: '0', x2: '0', y2: '1' });
+          grad.append(
+            svgNode('stop', { offset: '0%', 'stop-color': colour, 'stop-opacity': '0.32' }),
+            svgNode('stop', { offset: '100%', 'stop-color': colour, 'stop-opacity': '0.02' })
+          );
+          defs().append(grad);
+          fillRef = `url(#${gid})`;
+          fillOpacity = '1';
+        }
         const shade = svgNode('path', {
           d: `${d} L ${round(dots.at(-1).x)} ${round(baseline)} L ${round(dots[0].x)} ${round(baseline)} Z`,
-          fill: colour,
-          'fill-opacity': fill === 'solid' ? '0.45' : '0.22',
+          fill: fillRef,
+          'fill-opacity': fillOpacity,
           stroke: 'none',
           'aria-hidden': 'true'
         });
@@ -315,13 +425,40 @@ export function drawTrend(component, rows, mode = 'line') {
   });
   bindMarkers(markers);
   const latestIndex = lastPresent(series[0].values);
-  if (latestIndex >= 0 && readout) inspect({ value: series[0].values[latestIndex], date: shortPeriod(plotted.labels[latestIndex]) });
+  const resetInspect = () => {
+    if (latestIndex >= 0) inspectIndex(latestIndex);
+  };
+  resetInspect();
+  if (!spark && count > 1) {
+    const crosshair = svgNode('line', {
+      x1: left, y1: top, x2: left, y2: top + innerH,
+      stroke: 'var(--chat-muted, #94a3b8)', 'stroke-width': '1', 'stroke-dasharray': '3 3',
+      opacity: '0', class: 'compose-crosshair', 'pointer-events': 'none'
+    });
+    svg.append(crosshair);
+    svg.addEventListener('pointermove', event => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const sx = ((event.clientX - rect.left) / rect.width) * width;
+      const clamped = Math.max(left, Math.min(left + innerW, sx));
+      const idx = Math.max(0, Math.min(count - 1, Math.round(((clamped - left) / Math.max(innerW, 1)) * (count - 1))));
+      const cx = round(xAt(idx, count, left, innerW));
+      crosshair.setAttribute('x1', cx);
+      crosshair.setAttribute('x2', cx);
+      crosshair.setAttribute('opacity', '0.7');
+      inspectIndex(idx);
+    });
+    svg.addEventListener('pointerleave', () => {
+      crosshair.setAttribute('opacity', '0');
+      resetInspect();
+    });
+  }
   const missingCount = total - present;
   const note = `${present} observation${present === 1 ? '' : 's'}${missingCount ? ` · ${missingCount} missing` : ''}`;
   if (summary) wrap.append(summary);
   wrap.append(svg);
   const key = [];
-  if (series.length > 1) series.forEach((entry, index) => key.push({ name: entry.name, colour: seriesColour(index) }));
+  if (series.length > 1) series.forEach((entry, index) => key.push({ name: labelFor(entry.name), colour: seriesColour(index) }));
   if (previous) key.push({ name: 'Previous', colour: 'var(--chat-muted, var(--chat-plot))', dashed: true });
   if (level !== null) {
     const name = referenceKind === 'target' ? 'Target' : referenceKind === 'median' ? 'Median' : 'Average';

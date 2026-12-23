@@ -126,15 +126,26 @@
     return false;
   }
 
-  async function syncDeviceConnectors(days = 3) {
+  async function syncDeviceConnectors(days = 3, preferredSource = '') {
     const plugin = getCapacitor()?.Plugins?.VantageHealthSync;
     if (!plugin || typeof plugin.syncRecent !== 'function') {
       return { supported: false, synced: 0, updated: 0 };
     }
+    const platform = typeof getCapacitor()?.getPlatform === 'function' ? getCapacitor().getPlatform() : '';
+    const defaultSource = platform === 'android' ? 'health-connect' : 'apple-health';
+    const targetSource = preferredSource && (preferredSource === 'apple-health' || preferredSource === 'health-connect')
+      ? preferredSource
+      : defaultSource;
     const mapRes = await window.fetch('/api/v1/connectors/mappings');
     if (!mapRes.ok) return { supported: true, synced: 0, updated: 0 };
     const { mappings } = await mapRes.json();
-    const metricKeys = [...new Set((mappings || []).filter((m) => m.connector?.enabled).map((m) => m.connector.metricKey))];
+    const metricKeys = [
+      ...new Set(
+        (mappings || [])
+          .filter((m) => m.connector?.enabled && m.connector?.source === targetSource)
+          .map((m) => m.connector.metricKey)
+      )
+    ];
     if (!metricKeys.length) return { supported: true, synced: 0, updated: 0 };
     await plugin.requestPermissions({ metricKeys });
     const { samples } = await plugin.syncRecent({ metricKeys, days });

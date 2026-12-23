@@ -1576,3 +1576,153 @@ a {
     scroll-behavior: auto;
   }
 }
+
+/* Connected Home, Voice & Health Ecosystem Section */
+.eco-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+@media (min-width: 960px) {
+  .eco-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.35rem;
+  }
+}
+
+.eco-card {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.eco-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-ring);
+  box-shadow: var(--shadow-lg);
+}
+
+.eco-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.eco-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.eco-card-iot .eco-icon {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.eco-card-alexa .eco-icon {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+}
+
+.eco-card-health .eco-icon {
+  background: rgba(244, 63, 94, 0.14);
+  color: #e11d48;
+}
+
+@media (prefers-color-scheme: dark) {
+  .eco-card-iot .eco-icon { color: #34d399; }
+  .eco-card-alexa .eco-icon { color: #a5b4fc; }
+  .eco-card-health .eco-icon { color: #fb7185; }
+}
+
+.eco-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.24rem 0.65rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.eco-card h3 {
+  font-size: 1.15rem;
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.eco-card p {
+  color: var(--ink-secondary);
+  font-size: 0.93rem;
+  line-height: 1.58;
+}
+
+.eco-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.eco-step {
+  color: var(--ink);
+}
+
+.eco-step-ok {
+  color: #059669;
+}
+
+@media (prefers-color-scheme: dark) {
+  .eco-step-ok {
+    color: #34d399;
+  }
+}
+
+.eco-arrow {
+  color: var(--muted);
+}
+
+.eco-bullets {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.eco-bullets code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+}

@@ -64,17 +64,27 @@ function writeSession(key, value) {
 
 function normalizeAuditPayload(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
-  const items = Array.isArray(source.items) ? source.items : [];
+  const rawItems = Array.isArray(source.items) ? source.items : [];
+  const items = rawItems.filter(item => !item?.status || item.status === 'pending');
   const pendingCount = Number.isFinite(Number(source.pendingCount))
     ? Math.max(0, Number(source.pendingCount))
     : items.length;
-  const recentResolved = Array.isArray(source.recentResolved) ? source.recentResolved : [];
+  const rawResolved = Array.isArray(source.recentResolved) ? source.recentResolved : [];
+  const extraResolved = rawItems.filter(item => item?.status && item.status !== 'pending');
+  const seenResolved = new Set();
+  const recentResolved = [...rawResolved, ...extraResolved].filter(item => {
+    const id = String(item?.id || '');
+    if (!id || seenResolved.has(id)) return false;
+    seenResolved.add(id);
+    return true;
+  });
   const config = source.config && typeof source.config === 'object' ? source.config : null;
+  const trust = source.trust && typeof source.trust === 'object' ? source.trust : null;
   const notification =
     pendingCount > 0 && source.notification && typeof source.notification === 'object'
       ? source.notification
       : null;
-  return { config, pendingCount, notification, items, recentResolved };
+  return { config, pendingCount, notification, items, recentResolved, trust };
 }
 
 async function requestJson(path, method, payload, interactive) {
@@ -656,12 +666,16 @@ function renderDialog(audit) {
   const checkedDate = audit?.config?.lastCheckedDate
     ? `Last checked ${audit.config.lastCheckedDate}`
     : 'Automated daily verification';
+  const trustSuffix =
+    audit?.trust && typeof audit.trust.approvedCount === 'number'
+      ? ` · Verified track record: ${audit.trust.approvedCount} approved${audit.trust.precision14dPct !== null ? ` (${audit.trust.precision14dPct}% 14d precision)` : ''}`
+      : '';
 
   if (subtitle) {
     subtitle.textContent =
       count > 0
-        ? `${count} prepared ${count === 1 ? 'change' : 'changes'} awaiting your approval · ${checkedDate}`
-        : `All checked entries look accurate · ${checkedDate}`;
+        ? `${count} prepared ${count === 1 ? 'change' : 'changes'} awaiting your approval · ${checkedDate}${trustSuffix}`
+        : `All checked entries look accurate · ${checkedDate}${trustSuffix}`;
   }
 
   if (approveAllBtn) {

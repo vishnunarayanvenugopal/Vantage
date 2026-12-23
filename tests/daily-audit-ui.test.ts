@@ -127,7 +127,7 @@ describe('daily audit notification banner & dedicated review panel', () => {
       // 2. Flagged state surfaces notification banner & header pill, leaving chat untouched
       mode = 'flagged';
       await page.evaluate(`(async () => {
-        const mod = await import('/daily-audit-panel.js?v=m30');
+        const mod = await import('/daily-audit-panel.js?v=m32');
         await mod.refreshDailyAudit(true);
       })()`);
 

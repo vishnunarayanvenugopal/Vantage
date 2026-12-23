@@ -1,0 +1,2455 @@
+/**
+ * Ultra-Light Zero-Login Telegram Mini App Server (part of isolated `tooling/telegram-adapter`).
+ *
+ * Authenticates users automatically via Telegram WebApp cryptographic `initData` HMAC-SHA256,
+ * immediately presents a native-light Dashboard & Tracker Picker, and mounts Vantage's full
+ * generic browser lego engine (`/legos/draw.js` — all 160+ interactive charts, tables, metric
+ * summaries, and the interactive 3D anatomical Region/Body Diagram!) directly inside Telegram,
+ * plus 1-tap zero-login handoff into Full Studio.
+ *
+ * Code knows shapes; data knows subjects. Zero product-core leakage.
+ */
+
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
+
+const ephemeralPreviews = new Map(); // id -> { tgUserId, title, pageSpec, createdAt }
+
+export function escapeTgHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildFieldDictionary(snapshot) {
+  const map = new Map();
+  const keyFields = new Set();
+  for (const t of snapshot?.tables ?? []) {
+    if (t.keyField) keyFields.add(t.keyField);
+    for (const f of t.fields ?? []) {
+      if (!map.has(f.name)) {
+        map.set(f.name, { label: f.label || f.name, unit: f.unit || '', timeField: f.name === t.timeField });
+      }
+    }
+  }
+  return { fieldMap: map, keyFields };
+}
+
+function parsePipeCells(raw) {
+  return String(raw ?? '').trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+}
+
+function isPipeSeparatorRow(cells) {
+  return cells.length > 0 && cells.every(c => /^:?-{2,}:?$/.test(c));
+}
+
+function humanizeFieldValueTable(pipeLines, snapshot) {
+  const { fieldMap, keyFields } = buildFieldDictionary(snapshot);
+  const parsedRows = pipeLines.map(parsePipeCells).filter(cells => cells.some(Boolean));
+  if (!parsedRows.length) return { html: '', plain: '' };
+
+  const first = parsedRows[0];
+  const isFieldValueHeader = first.length === 2 && /^field$/i.test(first[0]) && /^value$/i.test(first[1]);
+  const isGeneralHeaderedTable = parsedRows.length >= 2 && isPipeSeparatorRow(parsedRows[1]) && !isFieldValueHeader;
+
+  const records = [];
+  if (isGeneralHeaderedTable) {
+    const headers = first;
+    for (let i = 2; i < parsedRows.length; i += 1) {
+      const cells = parsedRows[i];
+      if (isPipeSeparatorRow(cells)) continue;
+      const rec = new Map();
+      for (let col = 0; col < headers.length; col += 1) {
+        const key = headers[col];
+        const val = cells[col];
+        if (!key || val === undefined || val === '') continue;
+        rec.set(key, val);
+      }
+      if (rec.size > 0) records.push(rec);
+    }
+  } else {
+    const pairs = [];
+    for (const cells of parsedRows) {
+      const nonEmpty = cells.filter(Boolean);
+      if (nonEmpty.length < 2) continue;
+      const [k, v] = nonEmpty;
+      if (/^[-:]+$/.test(k) || /^field$/i.test(k)) continue;
+      pairs.push([k, v]);
+    }
+    if (!pairs.length) return { html: '', plain: '' };
+
+    // Group flat Field/Value stream into logical records whenever a repeated field or keyField restarts
+    let current = new Map();
+    for (const [k, v] of pairs) {
+      const isRestart = current.has(k) || (keyFields.has(k) && current.size >= 2);
+      if (isRestart && current.size > 0) {
+        records.push(current);
+        current = new Map();
+      }
+      current.set(k, v);
+    }
+    if (current.size > 0) records.push(current);
+  }
+
+  if (!records.length) return { html: '', plain: '' };
+
+  // Deduplicate identical consecutive records
+  const uniqueRecords = [];
+  const seenSigs = new Set();
+  for (const rec of records) {
+    const sig = JSON.stringify([...rec.entries()]);
+    if (seenSigs.has(sig)) continue;
+    seenSigs.add(sig);
+    uniqueRecords.push(rec);
+  }
+
+  // Only hide timeField when all records share today's localDate (preserve distinct or backdated dates)
+  const localDate = snapshot?.localDate ? String(snapshot.localDate) : '';
+  const timeValues = new Set();
+  for (const rec of uniqueRecords) {
+    for (const [k, v] of rec.entries()) {
+      if (fieldMap.get(k)?.timeField && v) timeValues.add(String(v));
+    }
+  }
+  const hideTimeField = timeValues.size <= 1 && (!localDate || [...timeValues].every(v => v === localDate));
+
+  const htmlLines = [];
+  const plainLines = [];
+  for (const rec of uniqueRecords) {
+    let headline = '';
+    const detailsHtml = [];
+    const detailsPlain = [];
+    for (const [k, v] of rec.entries()) {
+      const meta = fieldMap.get(k);
+      if (meta?.timeField && hideTimeField) continue;
+      const cleanLabel = meta?.label || k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+      const unitSuffix = meta?.unit && !String(v).toLowerCase().endsWith(meta.unit.toLowerCase()) ? ` ${meta.unit}` : '';
+      if (!headline && keyFields.has(k)) {
+        headline = String(v);
+      } else {
+        detailsHtml.push(`${escapeTgHtml(cleanLabel)}: <b>${escapeTgHtml(v + unitSuffix)}</b>`);
+        detailsPlain.push(`${cleanLabel}: ${v}${unitSuffix}`);
+      }
+    }
+    if (headline) {
+      htmlLines.push(`• <b>${escapeTgHtml(headline)}</b>${detailsHtml.length ? ' — ' + detailsHtml.join(' · ') : ''}`);
+      plainLines.push(`• ${headline}${detailsPlain.length ? ' — ' + detailsPlain.join(' · ') : ''}`);
+    } else if (detailsHtml.length) {
+      htmlLines.push(`• ${detailsHtml.join(' · ')}`);
+      plainLines.push(`• ${detailsPlain.join(' · ')}`);
+    }
+  }
+  return {
+    html: htmlLines.join('\n'),
+    plain: plainLines.join('\n')
+  };
+}
+
+function formatMarkdownLineToTgHtml(line) {
+  const trimmed = line.trim();
+  if (/^#{1,4}\s+/.test(trimmed)) {
+    return `\n<b>${escapeTgHtml(trimmed.replace(/^#{1,4}\s+/, ''))}</b>`;
+  }
+  if (/^---+$/.test(trimmed)) {
+    return '';
+  }
+  let escaped = escapeTgHtml(line);
+  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  escaped = escaped.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<i>$2</i>');
+  escaped = escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
+  escaped = escaped.replace(/^(\s*)[-*]\s+/, '$1• ');
+  return escaped;
+}
+
+function buildCompactGoalFooter(snapshot) {
+  const activeGoalTables = (snapshot?.tables ?? []).filter(
+    t => Array.isArray(t.goals) && t.goals.some(g => g.period === 'day')
+  );
+  if (!activeGoalTables.length) return { html: '', plain: '' };
+  const t = activeGoalTables[0];
+  const dayGoals = t.goals.filter(g => g.period === 'day').slice(0, 5);
+  const barFor = (actual, target) => {
+    const ratio = target > 0 ? Math.max(0, Math.min(1, actual / target)) : 0;
+    const filled = Math.round(ratio * 6);
+    return '▓'.repeat(filled) + '░'.repeat(6 - filled);
+  };
+  const hLines = [`\n<b>📊 Live ${escapeTgHtml(t.name)} Today</b>`];
+  const pLines = [`\n📊 Live ${t.name} Today`];
+  for (const g of dayGoals) {
+    const u = g.unit ? ` ${g.unit}` : '';
+    const bar = barFor(Number(g.actual || 0), Number(g.target || 0));
+    const rem = g.remaining != null
+      ? (g.comparator === 'at-most'
+          ? (g.remaining >= 0 ? `${Math.round(g.remaining * 10) / 10} left` : `${Math.round(Math.abs(g.remaining) * 10) / 10} over`)
+          : (g.remaining > 0 ? `${Math.round(g.remaining * 10) / 10} to go` : '✓ hit'))
+      : '';
+    hLines.push(`<code>${bar}</code> <b>${escapeTgHtml(g.label)}:</b> ${Math.round(g.actual * 10) / 10}/${Math.round(g.target * 10) / 10}${escapeTgHtml(u)}${rem ? ` <i>(${escapeTgHtml(rem)})</i>` : ''}`);
+    pLines.push(`${bar} ${g.label}: ${Math.round(g.actual * 10) / 10}/${Math.round(g.target * 10) / 10}${u}${rem ? ` (${rem})` : ''}`);
+  }
+  return { html: hLines.join('\n'), plain: pLines.join('\n') };
+}
+
+function buildUiPageRowsSummary(ui, snapshot) {
+  if (!ui || ui.kind !== 'page' || !Array.isArray(ui.data?.queries)) return { html: '', plain: '' };
+  const queriesWithRows = ui.data.queries.filter(q => Array.isArray(q?.rows) && q.rows.length > 0);
+  if (!queriesWithRows.length) return { html: '', plain: '' };
+
+  // Prefer the query with actual item/label records rather than single-number KPI queries
+  const primary = [...queriesWithRows].sort((a, b) => {
+    const aKeys = Object.keys(a.rows[0] || {}).length;
+    const bKeys = Object.keys(b.rows[0] || {}).length;
+    return (bKeys >= 3 ? 1 : 0) - (aKeys >= 3 ? 1 : 0) || b.rows.length - a.rows.length;
+  })[0];
+  if (!primary || !primary.rows.length) return { html: '', plain: '' };
+
+  const { fieldMap, keyFields } = buildFieldDictionary(snapshot);
+  const title = String(ui.title || ui.pageSpec?.title || 'Entries').trim();
+  const rows = primary.rows.slice(0, 25);
+  const hLines = [`\n<b>📋 ${escapeTgHtml(title)} (${primary.rows.length})</b>`];
+  const pLines = [`\n📋 ${title} (${primary.rows.length})`];
+
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    let label = '';
+    for (const [k, v] of Object.entries(r)) {
+      if (v !== null && v !== undefined && v !== '' && keyFields.has(k)) {
+        label = String(v);
+        break;
+      }
+    }
+    let clock = '';
+    const detailHtml = [];
+    const detailPlain = [];
+    for (const [k, v] of Object.entries(r)) {
+      if (k === 'id' || v === null || v === undefined || v === '') continue;
+      if (keyFields.has(k) && String(v) === label) continue;
+      const meta = fieldMap.get(k);
+      if (meta?.timeField) continue;
+      if (/^\d{2}:\d{2}$/.test(String(v))) {
+        clock = String(v);
+        continue;
+      }
+      if (!label && typeof v === 'string' && !meta?.unit) {
+        label = String(v);
+        continue;
+      }
+      const cleanLbl = meta?.label || k.replace(/_/g, ' ');
+      const valStr = typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v);
+      const u = meta?.unit && !valStr.toLowerCase().endsWith(meta.unit.toLowerCase()) ? ` ${meta.unit}` : '';
+      detailHtml.push(`${escapeTgHtml(cleanLbl)}: <b>${escapeTgHtml(valStr + u)}</b>`);
+      detailPlain.push(`${cleanLbl}: ${valStr}${u}`);
+    }
+    const prefixH = clock ? `<code>${escapeTgHtml(clock)}</code> ` : '';
+    const prefixP = clock ? `${clock} ` : '';
+    if (label) {
+      hLines.push(`• ${prefixH}<b>${escapeTgHtml(label)}</b>${detailHtml.length ? ' — ' + detailHtml.slice(0, 5).join(' · ') : ''}`);
+      pLines.push(`• ${prefixP}${label}${detailPlain.length ? ' — ' + detailPlain.slice(0, 5).join(' · ') : ''}`);
+    } else if (detailHtml.length) {
+      hLines.push(`• ${prefixH}${detailHtml.slice(0, 6).join(' · ')}`);
+      pLines.push(`• ${prefixP}${detailPlain.slice(0, 6).join(' · ')}`);
+    }
+  }
+  if (primary.rows.length > 25) {
+    hLines.push(`<i>…and ${primary.rows.length - 25} more (tap Open View below)</i>`);
+    pLines.push(`…and ${primary.rows.length - 25} more (tap Open View below)`);
+  }
+  return { html: hLines.join('\n'), plain: pLines.join('\n') };
+}
+
+export function formatTelegramTurnOutput(rawReply, snapshot, { includeGoalFooter = false, ui = null } = {}) {
+  const lines = String(rawReply || 'Done.').split(/\r?\n/);
+  const htmlOut = [];
+  const plainOut = [];
+  let pipeBuf = [];
+
+  const flushPipes = () => {
+    if (!pipeBuf.length) return;
+    const rendered = humanizeFieldValueTable(pipeBuf, snapshot);
+    if (rendered.html) {
+      htmlOut.push(rendered.html);
+      plainOut.push(rendered.plain);
+    }
+    pipeBuf = [];
+  };
+
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^(?:Saved from your stored row|[a-z0-9_,\s]+ filled from [a-z0-9_-]+\. Figures from)/i.test(t)) {
+      continue;
+    }
+    if (t.startsWith('|') && t.endsWith('|')) {
+      pipeBuf.push(t);
+      continue;
+    }
+    flushPipes();
+    htmlOut.push(formatMarkdownLineToTgHtml(line));
+    plainOut.push(line.replace(/\*\*([^*]+)\*\*/g, '$1'));
+  }
+  flushPipes();
+
+  let html = htmlOut.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  let plain = plainOut.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+  const existingBulletCount = (plain.match(/^[•\-*]\s+/gm) || []).length;
+  if (ui && existingBulletCount < 2) {
+    const rowsBlock = buildUiPageRowsSummary(ui, snapshot);
+    if (rowsBlock.html && html.length + rowsBlock.html.length <= 3600) {
+      html += '\n' + rowsBlock.html;
+      plain += '\n' + rowsBlock.plain;
+    }
+  }
+
+  if (includeGoalFooter && snapshot) {
+    const footer = buildCompactGoalFooter(snapshot);
+    if (footer.html && html.length + footer.html.length <= 3900) {
+      html += '\n' + footer.html;
+      plain += '\n' + footer.plain;
+    }
+  }
+  return { html: html || 'Done.', plain: plain || 'Done.' };
+}
+
+function pruneEphemeralPreviews(now = Date.now()) {
+  for (const [id, rec] of ephemeralPreviews) {
+    if (now - rec.createdAt > 6 * 3600_000) ephemeralPreviews.delete(id);
+  }
+}
+
+export function registerEphemeralPagePreview(tgUserId, title, pageSpec) {
+  if (!pageSpec || typeof pageSpec !== 'object') return '';
+  pruneEphemeralPreviews();
+  const id = randomBytes(8).toString('hex');
+  ephemeralPreviews.set(id, {
+    tgUserId: String(tgUserId),
+    title: String(title || pageSpec.title || 'Generated Dashboard').trim().slice(0, 80),
+    pageSpec,
+    createdAt: Date.now()
+  });
+  return id;
+}
+
+export async function savePageSpecForUser(vantageLocalUrl, token, rawName, pageSpec) {
+  const cleanName = String(rawName || pageSpec?.title || 'Custom Dashboard').trim().slice(0, 80);
+  const [replanRes, viewsRes] = await Promise.all([
+    fetch(`${vantageLocalUrl}/api/adaptive/replan`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        origin: vantageLocalUrl
+      },
+      body: JSON.stringify({ pageSpec }),
+      signal: AbortSignal.timeout(15_000)
+    }),
+    fetch(`${vantageLocalUrl}/api/adaptive/views`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000)
+    }).catch(() => null)
+  ]);
+  const replan = await replanRes.json().catch(() => ({}));
+  if (!replanRes.ok || !replan.planId) {
+    throw new Error(replan.error || 'PageSpec validation failed');
+  }
+  const viewsData = viewsRes && viewsRes.ok ? await viewsRes.json().catch(() => ({})) : {};
+  const existing = (viewsData.views || []).find(v => String(v.name || '').toLowerCase() === cleanName.toLowerCase());
+  const expectedRevision = existing ? Number(existing.revision || 0) : 0;
+
+  const saveRes = await fetch(`${vantageLocalUrl}/api/adaptive/save`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      origin: vantageLocalUrl
+    },
+    body: JSON.stringify({
+      planId: replan.planId,
+      name: cleanName,
+      expectedRevision
+    }),
+    signal: AbortSignal.timeout(15_000)
+  });
+  const saved = await saveRes.json().catch(() => ({}));
+  if (!saveRes.ok) {
+    throw new Error(saved.error || 'Could not save dashboard');
+  }
+  return { name: cleanName, revision: saved.revision, pageSpec: saved.pageSpec || replan.pageSpec };
+}
+
+export function verifyTelegramWebAppInitData(rawInitData, botToken) {
+  if (!rawInitData || !botToken) return null;
+  const params = new URLSearchParams(rawInitData);
+  const hash = params.get('hash') || '';
+  if (!/^[a-f0-9]{64}$/i.test(hash)) return null;
+
+  const pairs = [];
+  for (const [k, v] of params.entries()) {
+    if (k === 'hash') continue;
+    pairs.push(`${k}=${v}`);
+  }
+  pairs.sort();
+  const dataCheckString = pairs.join('\n');
+
+  const secretKey = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const computed = createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+  const a = Buffer.from(computed, 'hex');
+  const b = Buffer.from(hash, 'hex');
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+
+  const authDate = Number(params.get('auth_date') || 0);
+  if (authDate > 0 && Math.abs(Date.now() / 1000 - authDate) > 86400 * 7) return null;
+
+  try {
+    const user = JSON.parse(params.get('user') || '{}');
+    if (!user || !user.id) return null;
+    return user;
+  } catch {
+    return null;
+  }
+}
+
+function localDateInZone(tz) {
+  try {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(new Date());
+  } catch {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'UTC' }).format(new Date());
+  }
+}
+
+const MINI_APP_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Vantage</title>
+<link rel="stylesheet" href="/personal-compose.css?v=m35">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: #0b1120;
+    --card: #141d31;
+    --card-hover: #1b2742;
+    --border: #263452;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    /* Bridge variables for /personal-compose.css & /legos/* (including 3D Region Map) */
+    --surface: #141d31;
+    --ink: #f1f5f9;
+    --line: #263452;
+    --chat-bg: #0f172a;
+    --chat-card: #141d31;
+    --chat-border: #263452;
+    --chat-line: #263452;
+    --chat-ink: #f1f5f9;
+    --chat-muted: #94a3b8;
+    --chat-accent: #38bdf8;
+    --chat-good: #22c55e;
+    --chat-warn: #f59e0b;
+    --chat-danger: #ef4444;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 12px 12px 86px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    font-size: 14px; line-height: 1.4;
+    overflow-x: hidden;
+  }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .brand { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .pill {
+    background: rgba(56,189,248,0.14); color: var(--accent);
+    border: 1px solid rgba(56,189,248,0.32);
+    padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    cursor: pointer; text-decoration: none; white-space: nowrap;
+  }
+  .btn {
+    background: var(--accent); color: #06101f; border: 0;
+    padding: 9px 14px; border-radius: 10px; font-weight: 700; font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-ghost {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 11px; border-radius: 10px; font-weight: 600; font-size: 12px;
+    cursor: pointer;
+  }
+  .date-pick {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 5px 8px; border-radius: 9px; font-size: 12px; font-family: inherit;
+  }
+  .sec-title {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.8px; color: var(--muted); margin: 16px 2px 8px;
+  }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 9px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 13px 14px;
+  }
+  .card.clickable { cursor: pointer; transition: transform 0.08s ease, background 0.12s; }
+  .card.clickable:active { transform: scale(0.988); background: var(--card-hover); }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-title { font-size: 15px; font-weight: 700; }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    background: rgba(34,197,94,0.15); color: var(--green); font-weight: 600;
+  }
+  .badge-blue { background: rgba(56,189,248,0.15); color: var(--accent); }
+  .bar-wrap { margin-top: 10px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .track { height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+  .entry-row {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+    font-size: 13px;
+  }
+  .entry-row:last-child { border-bottom: 0; }
+  .entry-meta { color: var(--muted); font-size: 12px; text-align: right; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip {
+    background: #1e293b; border: 1px solid var(--border); color: var(--text);
+    padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  }
+  .composer {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    background: rgba(11,17,32,0.96); backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border); padding: 10px 12px;
+    display: flex; gap: 8px;
+  }
+  .composer input {
+    flex: 1; background: var(--card); border: 1px solid var(--border);
+    color: var(--text); border-radius: 10px; padding: 9px 12px; font-size: 14px; outline: none;
+  }
+  .muted { color: var(--muted); }
+  .center { text-align: center; padding: 36px 16px; color: var(--muted); }
+
+  /* Full Interactive Vantage Lego Board inside Telegram Mini App */
+  .miniapp-board {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 10px;
+    align-items: start;
+  }
+  .miniapp-board > .compose-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 13px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--text);
+  }
+  .miniapp-board > .compose-card.is-heading {
+    background: transparent;
+    border: 0;
+    padding: 6px 2px 2px;
+  }
+  .miniapp-board > .compose-card.is-heading h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 750;
+    color: var(--text);
+  }
+  .miniapp-board > .compose-card > h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+  .miniapp-board .compose-kpi {
+    margin: 2px 0 4px;
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--text);
+  }
+  .miniapp-board .compose-kpi-unit {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-left: 3px;
+  }
+  .miniapp-board .compose-note {
+    margin: 4px 0 0;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .miniapp-board .region-filters button,
+  .miniapp-board .region-tab,
+  .miniapp-board .region-inspector-close,
+  .miniapp-board .region-sheet th button,
+  .miniapp-board .region-summary-pill.is-untracked-toggle,
+  .miniapp-board .region-leftout-chip {
+    color: #e2e8f0;
+  }
+  .miniapp-board .region-filters {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0 6px 6px 0;
+  }
+  .miniapp-board .region-filters button {
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .miniapp-board .region-filters button[aria-pressed="true"] {
+    background: #38bdf8;
+    color: #0b1220;
+    border-color: #38bdf8;
+    font-weight: 700;
+  }
+  .miniapp-board .region-tabs {
+    background: #0b1220;
+    border-color: #334155;
+  }
+  .miniapp-board .region-tab {
+    background: transparent;
+    color: #cbd5e1;
+  }
+  .miniapp-board .region-tab[aria-selected="true"] {
+    background: #38bdf8;
+    color: #0b1220;
+    font-weight: 700;
+  }
+  .miniapp-board .region-inspector-close {
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+  }
+  .miniapp-board .region-summary-pill.is-worked {
+    background: rgba(251, 146, 60, 0.22);
+    color: #fed7aa;
+    border: 1px solid rgba(251, 146, 60, 0.5);
+  }
+  .miniapp-board .region-summary-pill.is-untracked-toggle {
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+  }
+  .miniapp-board .region-summary-pill.is-untracked-toggle.is-active,
+  .miniapp-board .region-summary-pill.is-untracked-toggle:hover {
+    background: rgba(56, 189, 248, 0.24);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.65);
+  }
+  .miniapp-board .region-leftout-chip {
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+  }
+  .miniapp-board .region-leftout-chip.is-selected {
+    background: #38bdf8;
+    color: #0b1220;
+    border-color: #38bdf8;
+  }
+  .miniapp-board .region-more-summary {
+    color: #cbd5e1;
+  }
+  .miniapp-board .region-search,
+  .miniapp-board .region-select {
+    background: #0f172a;
+    color: #f1f5f9;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 5px 8px;
+  }
+  .miniapp-board .region-pill[data-band="0"] {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-color: #475569;
+  }
+  .miniapp-board .region-set-chip {
+    background: #1e293b;
+    border-color: #334155;
+    color: #f1f5f9;
+  }
+  .miniapp-board .region-readiness-badge.is-ready { background: rgba(34, 197, 94, 0.2); color: #86efac; border-color: rgba(74, 222, 128, 0.5); }
+  .miniapp-board .region-readiness-badge.is-hold { background: rgba(245, 158, 11, 0.2); color: #fde68a; border-color: rgba(251, 191, 36, 0.5); }
+  .miniapp-board .region-readiness-badge.is-untracked { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.5); }
+  .miniapp-board table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  .miniapp-board th, .miniapp-board td {
+    text-align: left;
+    padding: 6px 7px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+  @media (max-width: 720px) {
+    .miniapp-board > .compose-card {
+      grid-column: span var(--m-span, 12) !important;
+    }
+  }
+</style>
+</head>
+<body>
+  <input id="day" type="hidden" value="">
+  <input id="scan-file-input" type="file" accept="image/*" capture="environment" hidden>
+  <div id="app"><div class="center">Opening your Vantage workspace…</div></div>
+  <form id="quick-form" class="composer" hidden>
+    <input id="quick-input" type="text" placeholder="Quick log or ask Vantage…" autocomplete="off">
+    <button id="quick-send" class="btn" type="submit">Log</button>
+  </form>
+<script type="module">
+import { drawLego } from '/legos/draw.js';
+import { node } from '/legos/dom.js';
+import { formatValue } from '/legos/format.js';
+
+(function() {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+  const initData = (tg && tg.initData) || '';
+  const appEl = document.getElementById('app');
+  const dayInputEl = document.getElementById('day');
+  const scanFileEl = document.getElementById('scan-file-input');
+  const formEl = document.getElementById('quick-form');
+  const inputEl = document.getElementById('quick-input');
+  const sendBtn = document.getElementById('quick-send');
+
+  let state = {
+    home: null,
+    selectedDay: '',
+    viewMode: 'picker',
+    trackerTab: 'charts',
+    activeTracker: null,
+    activeDashboard: null,
+    pendingBanner: null,
+    scanOverlay: null,
+    alignStatus: null,
+    alignLoading: false,
+    alignApplying: false,
+    alignObjective: '',
+    alignProposal: null,
+    alignSelected: {},
+    alignApplyProfile: true,
+    alignNotice: '',
+    remLoading: false,
+    remPrefs: null,
+    remItems: [],
+    remEditId: '',
+    remTitle: '',
+    remTime: '08:30',
+    remDays: 'daily',
+    remLog: '',
+    remNotice: '',
+    initialRouted: false
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function fmt(n) {
+    if (n == null || n === '') return '—';
+    const f = Number(n);
+    if (!Number.isFinite(f)) return esc(n);
+    return Math.abs(f - Math.round(f)) < 0.01 ? Math.round(f).toLocaleString() : f.toFixed(1);
+  }
+  async function api(path, opts) {
+    const res = await fetch('/tg-miniapp' + path, Object.assign({}, opts, {
+      headers: Object.assign({ 'content-type': 'application/json', 'x-tg-init-data': initData }, (opts && opts.headers) || {})
+    }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function goalBarHtml(g) {
+    const actual = Number(g.actual || 0);
+    const target = Number(g.target || 0);
+    const high = g.valueHigh != null ? Number(g.valueHigh) : null;
+    const comp = g.comparator || 'at-least';
+    const u = g.unit ? ' ' + g.unit : '';
+    const denom = (comp === 'between' && high) ? high : (target > 0 ? target : Math.max(actual, 1));
+    const pct = Math.max(0, Math.min(100, Math.round((actual / denom) * 100)));
+    let color = 'var(--accent)';
+    let tTxt = '≥ ' + fmt(target) + u;
+    if (comp === 'between' && high != null) {
+      tTxt = fmt(target) + '–' + fmt(high) + u;
+      color = (actual >= target && actual <= high) ? 'var(--green)' : 'var(--amber)';
+    } else if (comp === 'at-most') {
+      tTxt = '≤ ' + fmt(target) + u;
+      color = actual <= target ? (actual >= target * 0.88 ? 'var(--green)' : 'var(--accent)') : 'var(--red)';
+    } else {
+      color = actual >= target * 0.98 ? 'var(--green)' : 'var(--accent)';
+    }
+    return '<div class="bar-wrap">' +
+      '<div class="bar-head"><span><b>' + esc(g.label) + '</b></span><span class="muted">' + fmt(actual) + u + ' / ' + esc(tTxt) + '</span></div>' +
+      '<div class="track"><div class="fill" style="width:' + pct + '%;background:' + color + '"></div></div>' +
+    '</div>';
+  }
+
+  async function launchFullStudio(revision) {
+    try {
+      const q = revision ? ('?revision=' + encodeURIComponent(revision)) : '';
+      const d = await api('/api/launch' + q, { method: 'POST', body: '{}' });
+      if (d && d.launchUrl) {
+        window.location.href = d.launchUrl;
+      }
+    } catch (e) {
+      alert(e.message || 'Unable to launch full view');
+    }
+  }
+  window.__launchStudio = launchFullStudio;
+
+  window.__openTracker = async function(name, tab) {
+    const t = (state.home.tables || []).find(x => x.name.toLowerCase() === String(name || '').toLowerCase());
+    if (!t) return;
+    state.viewMode = 'tracker';
+    state.trackerTab = tab || 'charts';
+    state.activeTracker = t;
+    inputEl.placeholder = 'Log to ' + t.name + ' or ask to customize chart…';
+    if (state.trackerTab === 'charts') {
+      state.activeDashboard = { name: t.name, revision: 0, source: 'auto-table', loading: true, pageSpec: null, adaptiveData: null };
+      render();
+      try {
+        const dayToUse = state.selectedDay || (state.home && state.home.localDate) || '';
+        const qDay = dayToUse ? ('&date=' + encodeURIComponent(dayToUse)) : '';
+        const d = await api('/api/dashboard?source=table&name=' + encodeURIComponent(t.name) + qDay);
+        state.activeDashboard = {
+          name: d.name || t.name,
+          revision: d.revision || 0,
+          source: d.source || 'auto-table',
+          loading: false,
+          pageSpec: d.pageSpec || null,
+          adaptiveData: d.adaptiveData || null
+        };
+      } catch (e) {
+        state.trackerTab = 'entries';
+      }
+    }
+    render();
+  };
+
+  window.__openPreview = async function(previewId) {
+    state.viewMode = 'dashboard_loading';
+    state.activeDashboard = { name: 'Generated Preview', revision: 0, source: 'preview', pageSpec: null, adaptiveData: null };
+    render();
+    try {
+      const dayToUse = state.selectedDay || (state.home && state.home.localDate) || '';
+      const qDay = dayToUse ? ('&date=' + encodeURIComponent(dayToUse)) : '';
+      const d = await api('/api/preview?id=' + encodeURIComponent(previewId) + qDay);
+      state.viewMode = 'dashboard';
+      state.activeDashboard = {
+        name: d.name || (d.pageSpec && d.pageSpec.title) || 'Generated Dashboard',
+        revision: 0,
+        source: 'preview',
+        pageSpec: d.pageSpec || null,
+        adaptiveData: d.adaptiveData || null
+      };
+      render();
+    } catch (e) {
+      state.viewMode = 'picker';
+      render();
+    }
+  };
+
+  window.__saveCurrentDashboard = async function() {
+    const d = state.activeDashboard;
+    if (!d || !d.pageSpec) return;
+    const defaultName = d.name || d.pageSpec.title || 'Custom Dashboard';
+    const chosen = window.prompt('Save dashboard as:', defaultName);
+    if (!chosen || !chosen.trim()) return;
+    try {
+      const saved = await api('/api/save-page', {
+        method: 'POST',
+        body: JSON.stringify({ name: chosen.trim(), pageSpec: d.pageSpec })
+      });
+      state.home = await api('/api/home');
+      await window.__openDashboard(saved.name, saved.revision, state.selectedDay);
+    } catch (e) {
+      alert(e.message || 'Could not save dashboard');
+    }
+  };
+
+  window.__confirmPending = async function(decision) {
+    state.pendingBanner = null;
+    sendBtn.disabled = true;
+    try {
+      const r = await api('/api/turn', { method: 'POST', body: JSON.stringify({ text: decision }) });
+      await handleTurnResponse(r);
+    } catch (e) {
+      alert(e.message || 'Action failed');
+    } finally {
+      sendBtn.disabled = false;
+    }
+  };
+
+  window.__openDashboard = async function(name, revision, customDay) {
+    const dayToUse = customDay || state.selectedDay || (state.home && state.home.localDate) || '';
+    state.selectedDay = dayToUse;
+    dayInputEl.value = dayToUse;
+    state.viewMode = 'dashboard_loading';
+    state.activeDashboard = { name, revision, pageSpec: null, adaptiveData: null };
+    render();
+    try {
+      const qDay = dayToUse ? ('&date=' + encodeURIComponent(dayToUse)) : '';
+      const d = await api('/api/dashboard?name=' + encodeURIComponent(name) + qDay);
+      state.viewMode = 'dashboard';
+      state.activeDashboard = {
+        name: d.name || name,
+        revision: d.revision != null ? d.revision : revision,
+        pageSpec: d.pageSpec || null,
+        adaptiveData: d.adaptiveData || null
+      };
+      render();
+    } catch (e) {
+      await launchFullStudio(revision);
+    }
+  };
+
+  window.__changeDashboardDay = function(newDay) {
+    if (!newDay || !state.activeDashboard) return;
+    window.__openDashboard(state.activeDashboard.name, state.activeDashboard.revision, newDay);
+  };
+
+  window.__prefill = function(txt) {
+    inputEl.value = txt;
+    inputEl.focus();
+  };
+
+  window.__backHome = function() {
+    state.viewMode = 'picker';
+    state.activeTracker = null;
+    state.activeDashboard = null;
+    inputEl.placeholder = 'Quick log or ask Vantage…';
+    render();
+  };
+
+  function buildScaledScanCommand(item, mult) {
+    const basis = Number(item.basisAmount || 1) || 1;
+    const amt = Math.round((basis * mult + Number.EPSILON) * 100) / 100;
+    const unit = item.basisUnit || 'serving';
+    const fv = item.fieldValues || {};
+    const pairs = Object.entries(fv)
+      .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
+      .map(([k, v]) => k + ' ' + (Math.round((v * mult + Number.EPSILON) * 100) / 100))
+      .join(', ');
+    const tbl = item.table ? (' to ' + item.table) : '';
+    return 'Add ' + amt + ' ' + unit + ' ' + (item.itemName || 'item') + tbl + (pairs ? (' (' + pairs + ')') : '');
+  }
+
+  window.__closeScanOverlay = function() {
+    state.scanOverlay = null;
+    render();
+  };
+
+  window.__triggerPhotoScan = function() {
+    if (scanFileEl) {
+      scanFileEl.value = '';
+      scanFileEl.click();
+    }
+  };
+
+  window.__startQrScan = function() {
+    const canPopup = Boolean(tg && typeof tg.showScanQrPopup === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.4')));
+    if (canPopup) {
+      try {
+        tg.showScanQrPopup({ text: 'Point camera at QR code or product barcode' }, function(scannedText) {
+          if (!scannedText) return false;
+          try { tg.closeScanQrPopup(); } catch (e) {}
+          void handleDecodedQrString(String(scannedText));
+          return true;
+        });
+        return;
+      } catch (e) {
+        /* fallback to camera/photo sheet below */
+      }
+    }
+    state.scanOverlay = { mode: 'chooser' };
+    render();
+  };
+
+  window.__openScanMenu = function() {
+    state.scanOverlay = { mode: 'chooser' };
+    render();
+  };
+
+  async function handleDecodedQrString(codeText) {
+    state.scanOverlay = { mode: 'loading', message: 'Decoding "' + codeText.slice(0, 36) + '" & matching your tables…' };
+    render();
+    try {
+      const res = await api('/api/scan-code', {
+        method: 'POST',
+        body: JSON.stringify({ code: codeText })
+      });
+      state.scanOverlay = { mode: 'result', item: res.analyzed || null, rawCode: codeText };
+      render();
+    } catch (e) {
+      state.scanOverlay = { mode: 'error', message: e.message || 'Could not decode QR/barcode' };
+      render();
+    }
+  }
+
+  if (scanFileEl) {
+    scanFileEl.addEventListener('change', async function() {
+      const file = scanFileEl.files && scanFileEl.files[0];
+      if (!file) return;
+      state.scanOverlay = { mode: 'loading', message: 'Scanning barcode, QR & product specs with Gemini Vision…' };
+      render();
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Could not read image'));
+          reader.readAsDataURL(file);
+        });
+        const commaIdx = dataUrl.indexOf(',');
+        const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        const res = await api('/api/scan-image', {
+          method: 'POST',
+          body: JSON.stringify({
+            mimeType: file.type || 'image/jpeg',
+            dataBase64: b64,
+            caption: ''
+          })
+        });
+        state.scanOverlay = { mode: 'result', item: res.analyzed || null };
+        render();
+      } catch (e) {
+        state.scanOverlay = { mode: 'error', message: e.message || 'Image scan failed' };
+        render();
+      }
+    });
+  }
+
+  window.__logScannedMult = async function(mult) {
+    const item = state.scanOverlay && state.scanOverlay.item;
+    if (!item) return;
+    let chosenMult = Number(mult);
+    if (mult === 'custom') {
+      const basis = Number(item.basisAmount || 1) || 1;
+      const u = item.basisUnit || 'serving';
+      const ans = window.prompt('How many ' + u + ' of ' + (item.itemName || 'this item') + '? (1x = ' + basis + ' ' + u + ')', String(basis));
+      if (!ans) return;
+      const num = parseFloat(String(ans).replace(/[^0-9.]/g, ''));
+      if (!Number.isFinite(num) || num <= 0) return;
+      chosenMult = num / basis;
+    }
+    const cmd = item.itemName ? buildScaledScanCommand(item, chosenMult) : (item.naturalLogCommand || '');
+    if (!cmd) return;
+    state.scanOverlay = { mode: 'loading', message: 'Logging ' + (item.itemName || 'entry') + '…' };
+    render();
+    try {
+      const r = await api('/api/turn', { method: 'POST', body: JSON.stringify({ text: cmd }) });
+      state.scanOverlay = null;
+      await handleTurnResponse(r);
+    } catch (e) {
+      state.scanOverlay = { mode: 'error', message: e.message || 'Failed to log scanned item' };
+      render();
+    }
+  };
+
+  window.__openAlignView = async function() {
+    state.viewMode = 'align';
+    state.alignNotice = '';
+    render();
+    try {
+      state.alignStatus = await api('/api/targets/status');
+      render();
+    } catch (e) {
+      /* keep view interactive even if status fetch fails */
+    }
+  };
+
+  window.__setAlignPreset = function(txt) {
+    state.alignObjective = txt;
+    const box = document.getElementById('align-obj-input');
+    if (box) box.value = txt;
+  };
+
+  window.__runTargetEvaluation = async function() {
+    const box = document.getElementById('align-obj-input');
+    if (box) state.alignObjective = box.value.trim();
+    state.alignLoading = true;
+    state.alignNotice = '';
+    state.alignProposal = null;
+    render();
+    try {
+      const res = await api('/api/targets/evaluate', {
+        method: 'POST',
+        body: JSON.stringify({ objective: state.alignObjective })
+      });
+      state.alignProposal = res.proposal || null;
+      const sel = {};
+      for (const ch of (state.alignProposal && state.alignProposal.changes) || []) {
+        sel[ch.id] = true;
+      }
+      state.alignSelected = sel;
+      state.alignApplyProfile = true;
+    } catch (e) {
+      state.alignNotice = '⚠️ ' + (e.message || 'Target evaluation failed');
+    } finally {
+      state.alignLoading = false;
+      render();
+    }
+  };
+
+  window.__toggleAlignChange = function(id, checked) {
+    state.alignSelected[id] = Boolean(checked);
+  };
+
+  window.__toggleAlignProfile = function(checked) {
+    state.alignApplyProfile = Boolean(checked);
+  };
+
+  window.__applyAlignedTargets = async function() {
+    if (!state.alignProposal) return;
+    const selectedIds = Object.keys(state.alignSelected).filter(k => state.alignSelected[k]);
+    state.alignApplying = true;
+    render();
+    try {
+      const res = await api('/api/targets/apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          proposalId: state.alignProposal.proposalId,
+          selectedIds,
+          applyProfileChanges: state.alignApplyProfile
+        })
+      });
+      const logMsg = res.loggedDecisionRow ? ' (Recorded in Decision log for review!)' : '';
+      state.alignNotice = '✅ Applied ' + res.appliedCount + ' target adjustment(s)' + (res.profileUpdated ? ' + updated profile objective' : '') + '!' + logMsg;
+      state.alignProposal = null;
+      state.alignStatus = await api('/api/targets/status').catch(() => state.alignStatus);
+      state.home = await api('/api/home').catch(() => state.home);
+    } catch (e) {
+      state.alignNotice = '⚠️ ' + (e.message || 'Could not apply changes');
+    } finally {
+      state.alignApplying = false;
+      render();
+    }
+  };
+
+  function aggregateRows(rows, field, agg) {
+    if (!Array.isArray(rows) || !rows.length) return null;
+    if (agg === 'count') return rows.length;
+    const nums = rows.map(r => (r && field && r[field] != null && r[field] !== '' ? Number(r[field]) : NaN)).filter(n => Number.isFinite(n));
+    if (!nums.length) return null;
+    if (agg === 'latest') return nums[nums.length - 1];
+    if (agg === 'min') return Math.min.apply(null, nums);
+    if (agg === 'max') return Math.max.apply(null, nums);
+    const sum = nums.reduce((a, b) => a + b, 0);
+    if (agg === 'average') return sum / nums.length;
+    return sum;
+  }
+
+  function renderMetricSummaryCard(card, comp, bundle) {
+    const title = (bundle && bundle.title) || comp.title || 'Summary';
+    card.append(node('h3', '', title));
+    if (!bundle) {
+      card.append(node('p', 'compose-note', 'Summary data is not available yet.'));
+      card.dataset.state = 'missing';
+      return;
+    }
+    const kpi = node('p', 'compose-kpi', bundle.primaryDisplay ?? '—');
+    if (bundle.unit) kpi.append(node('span', 'compose-kpi-unit', ' ' + bundle.unit));
+    card.append(kpi);
+
+    if (bundle.rangeLow != null && bundle.rangeHigh != null) {
+      card.append(node('p', 'compose-note', ('Desired ' + bundle.rangeLow + '–' + bundle.rangeHigh + ' ' + (bundle.unit || '')).trim()));
+    } else if (bundle.targetDisplay && bundle.targetDisplay !== '—') {
+      const pfx = bundle.targetLabel || 'Target';
+      const sfx = bundle.unit && !String(bundle.targetDisplay).includes(bundle.unit) ? (' ' + bundle.unit) : '';
+      card.append(node('p', 'compose-note', pfx + ' ' + bundle.targetDisplay + sfx));
+    } else if (bundle.statusText || bundle.deltaText) {
+      card.append(node('p', 'compose-note', bundle.statusText || bundle.deltaText));
+    }
+
+    const pctRaw = bundle.progressPct != null ? Number(bundle.progressPct) : (bundle.ratio != null ? Number(bundle.ratio) * 100 : null);
+    if (pctRaw != null && Number.isFinite(pctRaw)) {
+      const track = node('div', 'track');
+      track.style.marginTop = '8px';
+      const fill = node('div', 'fill');
+      fill.style.width = Math.max(0, Math.min(100, Math.round(pctRaw))) + '%';
+      fill.style.background = bundle.tone === 'danger' ? 'var(--red)' : (bundle.tone === 'warn' ? 'var(--amber)' : (bundle.tone === 'good' ? 'var(--green)' : 'var(--accent)'));
+      track.append(fill);
+      card.append(track);
+    }
+  }
+
+  function buildFullLegoCard(comp, qRows, qMeta) {
+    const card = node('article', 'compose-card');
+    card.dataset.component = comp.id || '';
+    card.dataset.lego = comp.lego || '';
+    const span = Math.max(1, Math.min(12, Number(comp.placement && comp.placement.span) || 12));
+    const mSpan = (comp.placement && Number(comp.placement.mobileSpan) === 6) ? 6 : 12;
+    card.style.gridColumn = 'span ' + span;
+    card.style.setProperty('--m-span', String(mSpan));
+
+    if (comp.lego === 'ui.heading@1' || (comp.draw === 'text' && String(comp.lego || '').includes('heading'))) {
+      card.classList.add('is-heading');
+      card.style.gridColumn = 'span 12';
+      card.style.setProperty('--m-span', '12');
+      card.append(node('h2', '', comp.text || comp.title || ''));
+      return card;
+    }
+
+    if (comp.lego === 'ui.metric-summary@1') {
+      const bundle = qMeta && qMeta.bundles ? qMeta.bundles[comp.id] : null;
+      renderMetricSummaryCard(card, comp, bundle);
+      return card;
+    }
+
+    if (comp.lego === 'ui.text@1' || comp.draw === 'text') {
+      if (comp.title) card.append(node('h3', '', comp.title));
+      card.append(node('p', '', comp.text || ''));
+      return card;
+    }
+
+    if (comp.lego === 'ui.form@1' || comp.draw === 'form') {
+      if (comp.title) card.append(node('h3', '', comp.title));
+      const btn = node('button', 'btn-ghost', comp.submitLabel || ('Quick log to ' + (comp.tracker || comp.title || 'tracker')));
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        window.__prefill((comp.tracker ? ('In ' + comp.tracker + ': ') : '') + '');
+      });
+      card.append(btn);
+      return card;
+    }
+
+    if (comp.title) card.append(node('h3', '', comp.title));
+
+    if (comp.lego === 'ui.goal@1' || (comp.lego === 'ui.progress@1' && comp.draw === 'goal')) {
+      const actual = aggregateRows(qRows, comp.valueField, comp.aggregation || 'latest') ?? 0;
+      const wrap = document.createElement('div');
+      wrap.innerHTML = goalBarHtml({
+        label: comp.valueField || 'Progress',
+        actual,
+        target: Number(comp.target || 0),
+        comparator: comp.goalComparator || 'at-least',
+        unit: comp.unit || ''
+      });
+      card.append(wrap);
+      return card;
+    }
+
+    const drawn = drawLego(comp, qRows, qMeta);
+    if (drawn) {
+      card.append(drawn);
+      return card;
+    }
+
+    if (comp.lego === 'ui.kpi@1' || comp.valueField) {
+      const val = aggregateRows(qRows, comp.valueField, comp.aggregation || 'latest');
+      const kpi = node('p', 'compose-kpi', val === null ? '—' : formatValue(val));
+      if (comp.unit && val !== null) kpi.append(node('span', 'compose-kpi-unit', ' ' + comp.unit));
+      card.append(kpi);
+      return card;
+    }
+
+    card.append(node('p', 'compose-note', 'No rows recorded for this block yet.'));
+    return card;
+  }
+
+  function renderPicker() {
+    const h = state.home;
+    const views = (h.views || []).filter(v => v.status === 'active' || v.status === 'draft');
+    const seenNames = new Set();
+    const uniqueViews = views.filter(v => {
+      const k = String(v.name).toLowerCase();
+      if (seenNames.has(k)) return false;
+      seenNames.add(k);
+      return true;
+    });
+
+    const activeTables = (h.tables || []).filter(t => t.todayCount > 0 || (t.goals && t.goals.length > 0));
+    const otherTables = (h.tables || []).filter(t => !(t.todayCount > 0 || (t.goals && t.goals.length > 0)));
+
+    let html = '<div class="top">' +
+      '<div><div class="brand">⚡ Vantage</div><div class="sub">' + esc(h.username) + ' · ' + esc(h.localDate) + ' · Choose a dashboard</div></div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button class="pill" type="button" onclick="__openScanMenu()">📷 Scan QR</button>' +
+        '<button class="pill" type="button" onclick="__openRemindersView()">🔔 Reminders</button>' +
+        '<button class="pill" type="button" onclick="__openAlignView()">🎯 Align</button>' +
+        '<button class="btn-ghost" type="button" onclick="__launchStudio(0)">🖥 Studio ↗</button>' +
+      '</div>' +
+    '</div>';
+
+    if (h.driftSignals && h.driftSignals.length) {
+      html += '<div class="card clickable" style="margin-bottom:10px;border-color:rgba(56,189,248,0.45)" onclick="__openAlignView()">' +
+        '<div class="row-between"><span class="card-title" style="font-size:13.5px;color:var(--accent)">🎯 Progress Shift Detected — Tap to Review Targets</span><span class="badge badge-blue">Align</span></div>' +
+        '<div class="muted" style="font-size:12px;margin-top:4px">' + esc(h.driftSignals[0]) + '</div>' +
+      '</div>';
+    }
+
+    if (uniqueViews.length) {
+      html += '<div class="sec-title">📊 Interactive Dashboards (Full Charts & 3D Views)</div><div class="grid">';
+      for (const v of uniqueViews) {
+        const badge = v.status === 'active' ? '<span class="badge">Active</span>' : '<span class="badge badge-blue">Draft</span>';
+        html += '<div class="card clickable" onclick="__openDashboard(' + JSON.stringify(v.name).replace(/"/g, '&quot;') + ',' + Number(v.revision || 0) + ')">' +
+          '<div class="row-between"><span class="card-title">' + esc(v.title || v.name) + '</span>' + badge + '</div>' +
+          '<div class="row-between" style="margin-top:6px"><span class="muted" style="font-size:12px">Opens full charts & interactive 3D visuals right here</span>' +
+          '<button class="btn-ghost" onclick="event.stopPropagation();__launchStudio(' + Number(v.revision || 0) + ')">Browser ↗</button></div>' +
+        '</div>';
+      }
+      html += '</div>';
+    }
+
+    if (activeTables.length) {
+      html += '<div class="sec-title">🔥 Active Today & Goal Trackers</div><div class="grid">';
+      for (const t of activeTables) {
+        html += '<div class="card clickable" onclick="__openTracker(' + JSON.stringify(t.name).replace(/"/g, '&quot;') + ')">' +
+          '<div class="row-between"><span class="card-title">' + esc(t.name) + '</span>' +
+          '<span class="badge badge-blue">' + Number(t.todayCount || 0) + ' today</span></div>';
+        for (const g of (t.goals || []).slice(0, 3)) {
+          html += goalBarHtml(g);
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    if (otherTables.length) {
+      html += '<div class="sec-title">🗂 All Other Trackers (' + otherTables.length + ')</div><div class="chips">';
+      for (const t of otherTables) {
+        html += '<button class="chip" onclick="__openTracker(' + JSON.stringify(t.name).replace(/"/g, '&quot;') + ')">' + esc(t.name) + '</button>';
+      }
+      html += '</div>';
+    }
+
+    appEl.innerHTML = html;
+  }
+
+  function renderTrackerView() {
+    const t = state.activeTracker;
+    const numFields = (t.fields || []).filter(f => ['number','count','money','percent','duration'].includes(f.type) && f.name !== t.timeField);
+    appEl.replaceChildren();
+
+    const topBar = node('div', 'top');
+    const backBtn = node('button', 'btn-ghost', '← All Dashboards');
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', () => window.__backHome());
+
+    const rightTitle = node('div', '');
+    rightTitle.style.textAlign = 'right';
+    rightTitle.append(
+      node('div', 'brand', t.name),
+      node('div', 'sub', Number(t.todayCount || 0) + ' entries today · Auto-generated charts')
+    );
+    topBar.append(backBtn, rightTitle);
+    appEl.append(topBar);
+
+    const tabRow = node('div', 'chips');
+    tabRow.style.marginBottom = '12px';
+    const chartTabBtn = node('button', state.trackerTab === 'charts' ? 'pill' : 'chip', '📊 Auto Dashboard');
+    chartTabBtn.type = 'button';
+    chartTabBtn.addEventListener('click', () => window.__openTracker(t.name, 'charts'));
+    const entryTabBtn = node('button', state.trackerTab === 'entries' ? 'pill' : 'chip', '⚡ Quick Log & Today (' + Number(t.todayCount || 0) + ')');
+    entryTabBtn.type = 'button';
+    entryTabBtn.addEventListener('click', () => window.__openTracker(t.name, 'entries'));
+    tabRow.append(chartTabBtn, entryTabBtn);
+
+    if (state.activeDashboard && state.activeDashboard.pageSpec && state.trackerTab === 'charts') {
+      const pinBtn = node('button', 'btn-ghost', '📌 Save Custom Dashboard');
+      pinBtn.type = 'button';
+      pinBtn.addEventListener('click', () => window.__saveCurrentDashboard());
+      tabRow.append(pinBtn);
+    }
+    appEl.append(tabRow);
+
+    if (state.trackerTab === 'charts') {
+      const d = state.activeDashboard;
+      if (!d || d.loading) {
+        appEl.append(node('div', 'center', 'Building ' + t.name + ' auto-dashboard…'));
+        return;
+      }
+      if (d.pageSpec) {
+        mountPageSpecBoard(appEl, d.pageSpec, d.adaptiveData || {});
+        return;
+      }
+    }
+
+    let html = '';
+    if (t.goals && t.goals.length) {
+      html += '<div class="card" style="margin-bottom:10px">';
+      for (const g of t.goals) html += goalBarHtml(g);
+      html += '</div>';
+    }
+
+    if (t.keyField && t.recentItems && t.recentItems.length) {
+      html += '<div class="sec-title">⚡ Tap to Quick-Fill</div><div class="chips" style="margin-bottom:12px">';
+      for (const item of t.recentItems.slice(0, 8)) {
+        const lbl = String(item[t.keyField] || '');
+        if (!lbl) continue;
+        const pre = 'Add to ' + t.name + ': ' + lbl + ' ';
+        html += '<button class="chip" onclick="__prefill(' + JSON.stringify(pre).replace(/"/g, '&quot;') + ')">+ ' + esc(lbl) + '</button>';
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="sec-title">Today\\'s Entries (' + (t.todayRows || []).length + ')</div><div class="card">';
+    const rows = [...(t.todayRows || [])].reverse();
+    if (!rows.length) {
+      html += '<div class="muted">No entries today yet — use the quick bar below to log one!</div>';
+    } else {
+      for (const r of rows) {
+        const v = r.values || {};
+        const title = t.keyField && v[t.keyField] != null ? String(v[t.keyField]) : t.name;
+        const qty = (t.qtyField && v[t.qtyField] != null) ? (' · ' + fmt(v[t.qtyField]) + (t.unitField && v[t.unitField] ? ' ' + v[t.unitField] : '')) : '';
+        const metrics = numFields.filter(nf => nf.name !== t.qtyField && v[nf.name] != null && v[nf.name] !== '')
+          .slice(0, 4).map(nf => nf.label.slice(0, 8) + ': ' + fmt(v[nf.name]) + (nf.unit || '')).join(' · ');
+        html += '<div class="entry-row">' +
+          '<div><b>' + esc(title) + '</b><span class="muted">' + esc(qty) + '</span>' +
+          (v.notes ? '<div class="muted" style="font-size:11px">' + esc(v.notes) + '</div>' : '') + '</div>' +
+          '<div class="entry-meta">' + (v.at_time ? esc(v.at_time) + '<br>' : '') + esc(metrics) + '</div>' +
+        '</div>';
+      }
+    }
+    html += '</div>';
+    const wrap = document.createElement('div');
+    wrap.innerHTML = html;
+    appEl.append(wrap);
+  }
+
+  function mountPageSpecBoard(parentEl, spec, ad) {
+    const queryList = Array.isArray(ad.queries) ? ad.queries : [];
+    const rowsByQuery = new Map(queryList.map(q => [q.id, Array.isArray(q.rows) ? q.rows : []]));
+    const metaByQuery = new Map(queryList.map(q => [q.id, q.meta || {}]));
+    const bundles = ad.bundles || {};
+
+    const comps = Array.isArray(spec.components) ? [...spec.components] : [];
+    comps.sort((a, b) => {
+      const ra = Number(a && a.placement && a.placement.row) || 999;
+      const rb = Number(b && b.placement && b.placement.row) || 999;
+      if (ra !== rb) return ra - rb;
+      const ca = Number(a && a.placement && a.placement.column) || 1;
+      const cb = Number(b && b.placement && b.placement.column) || 1;
+      return ca - cb;
+    });
+
+    const board = node('div', 'miniapp-board compose-grid');
+    parentEl.append(board);
+
+    for (const comp of comps) {
+      const qRows = comp.query ? (rowsByQuery.get(comp.query) || []) : [];
+      const qMeta = Object.assign({}, comp.query ? (metaByQuery.get(comp.query) || {}) : {}, { bundles });
+      try {
+        board.append(buildFullLegoCard(comp, qRows, qMeta));
+      } catch (err) {
+        const fallback = node('article', 'compose-card');
+        fallback.style.gridColumn = 'span 12';
+        if (comp.title) fallback.append(node('h3', '', comp.title));
+        fallback.append(node('p', 'compose-note', 'Unable to draw block: ' + (err && err.message ? err.message : String(err))));
+        board.append(fallback);
+      }
+    }
+  }
+
+  function renderDashboardView() {
+    const d = state.activeDashboard;
+    if (state.viewMode === 'dashboard_loading') {
+      appEl.innerHTML = '<div class="center">Loading full interactive ' + esc(d.name) + '…</div>';
+      return;
+    }
+
+    const spec = d.pageSpec || {};
+    const ad = d.adaptiveData || {};
+
+    appEl.replaceChildren();
+
+    const topBar = node('div', 'top');
+    const backBtn = node('button', 'btn-ghost', '← Dashboards');
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', () => window.__backHome());
+
+    const rightControls = node('div', '');
+    rightControls.style.display = 'flex';
+    rightControls.style.alignItems = 'center';
+    rightControls.style.gap = '6px';
+
+    const datePicker = node('input', 'date-pick');
+    datePicker.type = 'date';
+    datePicker.value = state.selectedDay || (state.home && state.home.localDate) || '';
+    datePicker.setAttribute('aria-label', 'Dashboard date');
+    datePicker.addEventListener('change', () => {
+      if (datePicker.value) window.__changeDashboardDay(datePicker.value);
+    });
+    rightControls.append(datePicker);
+
+    if (d.source === 'preview' || d.source === 'auto-table' || !d.revision) {
+      const saveBtn = node('button', 'pill', '📌 Save Dashboard');
+      saveBtn.type = 'button';
+      saveBtn.addEventListener('click', () => window.__saveCurrentDashboard());
+      rightControls.append(saveBtn);
+    } else {
+      const studioBtn = node('button', 'pill', '🖥 Studio ↗');
+      studioBtn.type = 'button';
+      studioBtn.addEventListener('click', () => window.__launchStudio(Number(d.revision || 0)));
+      rightControls.append(studioBtn);
+    }
+
+    topBar.append(backBtn, rightControls);
+    appEl.append(topBar);
+
+    const headWrap = node('div', '');
+    headWrap.style.marginBottom = '10px';
+    headWrap.append(
+      node('div', 'brand', spec.title || d.name),
+      node('div', 'sub', d.source === 'preview' ? 'Chat-generated preview · tap Save Dashboard to pin permanently' : 'Interactive dashboard · tap any chart or 3D region to inspect')
+    );
+    appEl.append(headWrap);
+
+    mountPageSpecBoard(appEl, spec, ad);
+  }
+
+  function prependPendingBannerIfAny() {
+    if (!state.pendingBanner) return;
+    const banner = document.createElement('div');
+    banner.className = 'card';
+    banner.style.marginBottom = '12px';
+    banner.style.borderColor = 'var(--amber)';
+    banner.innerHTML =
+      '<div class="card-title" style="color:var(--amber)">⏳ Pending Confirmation</div>' +
+      '<div style="font-size:13px;margin:6px 0 10px;white-space:pre-line">' + esc(state.pendingBanner) + '</div>' +
+      '<div style="display:flex;gap:8px">' +
+        '<button class="btn" type="button" onclick="__confirmPending(\\'yes\\')">✅ Confirm & Save</button>' +
+        '<button class="btn-ghost" type="button" onclick="__confirmPending(\\'no\\')">❌ Cancel</button>' +
+      '</div>';
+    appEl.prepend(banner);
+  }
+
+  function renderAlignView() {
+    const st = state.alignStatus;
+    const p = state.alignProposal;
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__backHome()">← Dashboards</button>' +
+      '<div style="text-align:right"><div class="brand">🎯 Target Alignment</div><div class="sub">Pro reasoning · Nothing changes without approval</div></div>' +
+    '</div>';
+
+    if (state.alignNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent)">' +
+        '<div style="font-size:13px;font-weight:600">' + esc(state.alignNotice) + '</div>' +
+      '</div>';
+    }
+
+    if (st) {
+      html += '<div class="card" style="margin-bottom:10px">' +
+        '<div class="row-between"><span class="card-title" style="font-size:14px">Current Workspace Baseline</span>' +
+        '<span class="badge badge-blue">' + Number(st.activeGoalCount || 0) + ' active targets</span></div>' +
+        '<div class="muted" style="font-size:12px;margin-top:5px">Objective: <b>' + esc((st.profile && st.profile.goal) || 'Not set') + '</b>' +
+        ((st.profile && st.profile.activity) ? (' · Activity: <b>' + esc(st.profile.activity) + '</b>') : '') + '</div>';
+      if (st.driftSignals && st.driftSignals.length) {
+        html += '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07);font-size:12px">' +
+          '<div style="color:var(--accent);font-weight:700;margin-bottom:4px">📈 Measured Shifts Since Baseline:</div>';
+        for (const ds of st.driftSignals) {
+          html += '<div class="muted">• ' + esc(ds) + '</div>';
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="card" style="margin-bottom:12px">' +
+      '<div class="card-title" style="font-size:14px;margin-bottom:6px">What would you like to evaluate or change?</div>' +
+      '<div class="chips" style="margin-bottom:10px">' +
+        '<button class="chip" type="button" onclick="__setAlignPreset(\\'Realign dependent targets to my latest measured baseline and 7-day rolling trends\\')">📈 Realign to progress</button>' +
+        '<button class="chip" type="button" onclick="__setAlignPreset(\\'Switch from reduction/cut to sustainable maintenance around current baseline\\')">⚖️ Maintenance</button>' +
+        '<button class="chip" type="button" onclick="__setAlignPreset(\\'Shift to balanced general health and recovery without aggressive targets\\')">🌿 Balanced health</button>' +
+        '<button class="chip" type="button" onclick="__setAlignPreset(\\'Recalibrate targets for higher performance and progressive training fuel\\')">🚀 Performance</button>' +
+      '</div>' +
+      '<input id="align-obj-input" type="text" value="' + esc(state.alignObjective) + '" placeholder="Optional: e.g. switch to maintenance, or leave blank for full audit…" style="width:100%;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:9px 11px;font-size:13px;margin-bottom:10px">' +
+      '<button class="btn" type="button" style="width:100%" ' + (state.alignLoading ? 'disabled' : '') + ' onclick="__runTargetEvaluation()">' +
+        (state.alignLoading ? '🧠 Auditing trends & formulas with Gemini 3.1 Pro…' : '🧠 Evaluate Targets with Pro Model') +
+      '</button>' +
+    '</div>';
+
+    if (p) {
+      html += '<div class="card" style="border-color:rgba(56,189,248,0.5)">' +
+        '<div class="row-between"><span class="card-title">' + esc(p.headline || 'Proposed Alignment') + '</span>' +
+        '<span class="badge badge-blue">' + esc(p.model || 'Pro') + '</span></div>' +
+        '<p style="font-size:13px;margin:8px 0 10px;color:#dbeafe">' + esc(p.diagnosis || '') + '</p>';
+
+      if (p.proposedGoalText != null || p.proposedActivity != null) {
+        html += '<label style="display:flex;gap:9px;align-items:flex-start;padding:9px 0;border-top:1px solid rgba(255,255,255,0.08);cursor:pointer">' +
+          '<input type="checkbox" ' + (state.alignApplyProfile ? 'checked' : '') + ' onchange="__toggleAlignProfile(this.checked)" style="margin-top:3px">' +
+          '<div style="font-size:12.5px">' +
+            '<b>Profile Objective & Multiplier</b>' +
+            (p.proposedGoalText != null ? ('<div>' + esc(p.currentGoalText || 'None') + ' → <b style="color:var(--green)">' + esc(p.proposedGoalText) + '</b></div>') : '') +
+            (p.proposedActivity != null ? ('<div>Activity: ' + esc(p.currentActivity ?? '—') + ' → <b style="color:var(--green)">' + esc(p.proposedActivity) + '</b></div>') : '') +
+          '</div>' +
+        '</label>';
+      }
+
+      if (p.changes && p.changes.length) {
+        for (const ch of p.changes) {
+          const cid = String(ch.id);
+          const isChecked = state.alignSelected[cid] !== false;
+          html += '<label style="display:flex;gap:9px;align-items:flex-start;padding:9px 0;border-top:1px solid rgba(255,255,255,0.08);cursor:pointer">' +
+            '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onchange="__toggleAlignChange(' + JSON.stringify(cid).replace(/"/g, '&quot;') + ', this.checked)" style="margin-top:3px">' +
+            '<div style="font-size:12.5px;flex:1">' +
+              '<div><b>' + esc(ch.tableName) + ' · ' + esc(ch.label) + '</b></div>' +
+              '<div style="margin:2px 0"><span class="muted">' + esc(ch.currentDisplay) + '</span> → <b style="color:var(--green)">' + esc(ch.proposedDisplay) + '</b></div>' +
+              '<div class="muted" style="font-size:11.5px">' + esc(ch.reason) + '</div>' +
+            '</div>' +
+          '</label>';
+        }
+      } else if (p.proposedGoalText == null && p.proposedActivity == null) {
+        html += '<div style="padding:8px 0;color:var(--green);font-weight:600">✅ All active targets are already well-calibrated!</div>';
+      }
+
+      if (p.keptSummary) {
+        html += '<div class="muted" style="font-size:11.5px;margin-top:6px">Kept unchanged: ' + esc(p.keptSummary) + '</div>';
+      }
+
+      if ((p.changes && p.changes.length) || p.proposedGoalText != null || p.proposedActivity != null) {
+        html += '<div style="display:flex;gap:8px;margin-top:12px">' +
+          '<button class="btn" type="button" style="flex:1" ' + (state.alignApplying ? 'disabled' : '') + ' onclick="__applyAlignedTargets()">' +
+            (state.alignApplying ? 'Applying…' : '✅ Approve & Apply Selected') +
+          '</button>' +
+        '</div>';
+      }
+      html += '</div>';
+    }
+
+    appEl.innerHTML = html;
+  }
+
+  function prependScanOverlayIfAny() {
+    const ov = state.scanOverlay;
+    if (!ov) return;
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.marginBottom = '12px';
+    card.style.borderColor = 'var(--accent)';
+
+    if (ov.mode === 'chooser') {
+      const canLiveQr = Boolean(tg && typeof tg.showScanQrPopup === 'function');
+      card.innerHTML =
+        '<div class="row-between"><span class="card-title">📷 Scan QR, Barcode or Label</span>' +
+        '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+        '<div class="muted" style="font-size:12.5px;margin:6px 0 10px">Use live camera QR/barcode scanning or snap a product nutrition/spec table photo:</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          (canLiveQr ? '<button class="btn" type="button" onclick="__startQrScan()">📷 Live Camera QR / Barcode</button>' : '') +
+          '<button class="' + (canLiveQr ? 'btn-ghost' : 'btn') + '" type="button" onclick="__triggerPhotoScan()">🖼 Snap Label / Barcode Photo</button>' +
+        '</div>';
+    } else if (ov.mode === 'loading') {
+      card.innerHTML = '<div class="card-title">📷 Scanning…</div><div class="muted" style="margin-top:6px">' + esc(ov.message || 'Processing…') + '</div>';
+    } else if (ov.mode === 'error') {
+      card.innerHTML =
+        '<div class="row-between"><span class="card-title" style="color:var(--red)">⚠️ Scan Issue</span>' +
+        '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+        '<div class="muted" style="margin:6px 0 10px">' + esc(ov.message || 'Try again') + '</div>' +
+        '<button class="btn-ghost" type="button" onclick="__triggerPhotoScan()">🖼 Snap Product Label Photo Instead</button>';
+    } else if (ov.mode === 'result') {
+      const item = ov.item;
+      if (!item || item.mode === 'unknown_code') {
+        card.innerHTML =
+          '<div class="row-between"><span class="card-title">📷 Code Read: ' + esc(ov.rawCode || 'Unknown') + '</span>' +
+          '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+          '<div class="muted" style="margin:6px 0 10px">' + esc((item && item.summaryForUser) || 'This barcode is not in OpenFoodFacts yet. Snap the nutrition/spec table photo so Gemini Vision can read exact numbers:') + '</div>' +
+          '<button class="btn" type="button" onclick="__triggerPhotoScan()">🖼 Snap Nutrition / Spec Label</button>';
+      } else {
+        const bAmt = Number(item.basisAmount || 1) || 1;
+        const bUnit = item.basisUnit || 'serving';
+        const fvPairs = Object.entries(item.fieldValues || {}).map(([k, v]) => esc(k) + ': <b>' + esc(v) + '</b>').join(' · ');
+        card.innerHTML =
+          '<div class="row-between"><span class="card-title">📷 ' + esc(item.itemName || 'Scanned Item') + '</span>' +
+          '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+          '<div class="muted" style="font-size:12px;margin-top:4px">Basis: ' + esc(item.servingNote || (bAmt + ' ' + bUnit)) + (item.table ? (' · Table: ' + esc(item.table)) : '') + '</div>' +
+          (fvPairs ? ('<div style="font-size:12.5px;margin-top:6px">' + fvPairs + '</div>') : ('<div style="font-size:12.5px;margin-top:6px">' + esc(item.summaryForUser || '') + '</div>')) +
+          '<div style="font-size:12px;font-weight:700;margin:10px 0 6px">Tap portion to log:</div>' +
+          '<div class="chips">' +
+            '<button class="chip" type="button" onclick="__logScannedMult(0.5)">½× (' + (Math.round(bAmt * 50) / 100) + ' ' + esc(bUnit) + ')</button>' +
+            '<button class="btn" type="button" onclick="__logScannedMult(1)">✅ 1× (' + bAmt + ' ' + esc(bUnit) + ')</button>' +
+            '<button class="chip" type="button" onclick="__logScannedMult(1.5)">1.5× (' + (Math.round(bAmt * 150) / 100) + ' ' + esc(bUnit) + ')</button>' +
+            '<button class="chip" type="button" onclick="__logScannedMult(2)">2× (' + (Math.round(bAmt * 200) / 100) + ' ' + esc(bUnit) + ')</button>' +
+            '<button class="chip" type="button" onclick="__logScannedMult(\\'custom\\')">⌨️ Custom</button>' +
+          '</div>';
+      }
+    }
+    appEl.prepend(card);
+  }
+
+  function fmt12h(hhmm) {
+    const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || '').trim());
+    if (!m) return String(hhmm || '');
+    const h = parseInt(m[1], 10);
+    const sfx = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + ':' + m[2] + ' ' + sfx;
+  }
+
+  function daysCodeFor(daysArr) {
+    if (!Array.isArray(daysArr) || daysArr.length >= 7) return 'daily';
+    const s = daysArr.slice().sort().join(',');
+    if (s === '1,2,3,4,5') return 'weekdays';
+    if (s === '0,6') return 'weekends';
+    return 'daily';
+  }
+
+  function daysBadgeFor(r) {
+    if (r.onceDate) return 'Once ' + r.onceDate;
+    const c = daysCodeFor(r.daysOfWeek);
+    if (c === 'weekdays') return 'Weekdays';
+    if (c === 'weekends') return 'Weekends';
+    return 'Daily';
+  }
+
+  window.__openRemindersView = async function() {
+    state.viewMode = 'reminders';
+    state.remLoading = true;
+    state.remNotice = '';
+    render();
+    try {
+      const d = await api('/api/reminders');
+      state.remPrefs = d.preferences || { preferredChannels: ['messaging'] };
+      state.remItems = Array.isArray(d.reminders) ? d.reminders : [];
+    } catch (e) {
+      state.remNotice = e.message || 'Unable to load reminders';
+    } finally {
+      state.remLoading = false;
+      render();
+    }
+  };
+
+  window.__toggleRemPrefCh = async function(ch, checked) {
+    const prev = (state.remPrefs && Array.isArray(state.remPrefs.preferredChannels))
+      ? state.remPrefs.preferredChannels.slice()
+      : ['messaging'];
+    let next = checked ? (prev.includes(ch) ? prev : prev.concat([ch])) : prev.filter(x => x !== ch);
+    if (!next.length) next = ['messaging'];
+    state.remPrefs = Object.assign({}, state.remPrefs || {}, { preferredChannels: next });
+    try {
+      const r = await api('/api/reminders/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ preferredChannels: next })
+      });
+      if (r.preferences) state.remPrefs = r.preferences;
+      state.remNotice = 'Saved preferred notification mode.';
+    } catch (e) {
+      state.remNotice = e.message || 'Failed to save mode';
+    }
+    render();
+  };
+
+  window.__editReminder = function(id) {
+    const found = (state.remItems || []).find(x => x.id === id);
+    if (!found) return;
+    state.remEditId = found.id;
+    state.remTitle = found.title || '';
+    state.remTime = found.timeOfDay || '08:30';
+    state.remDays = daysCodeFor(found.daysOfWeek);
+    state.remLog = found.logPrompt || '';
+    state.remNotice = 'Editing "' + found.title + '" — adjust below and tap Save Changes.';
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  window.__cancelEditReminder = function() {
+    state.remEditId = '';
+    state.remTitle = '';
+    state.remTime = '08:30';
+    state.remDays = 'daily';
+    state.remLog = '';
+    state.remNotice = '';
+    render();
+  };
+
+  window.__saveReminderForm = async function() {
+    const titleEl = document.getElementById('ma-rem-title');
+    const timeEl = document.getElementById('ma-rem-time');
+    const daysEl = document.getElementById('ma-rem-days');
+    const logEl = document.getElementById('ma-rem-log');
+    const title = titleEl ? titleEl.value.trim() : '';
+    const timeOfDay = timeEl ? timeEl.value.trim() : '';
+    const daysOfWeek = daysEl ? daysEl.value : 'daily';
+    const logPrompt = logEl && logEl.value.trim() ? logEl.value.trim() : null;
+    if (!title || !timeOfDay) {
+      state.remNotice = 'Enter both a reminder label and time.';
+      render();
+      return;
+    }
+    try {
+      await api('/api/reminders', {
+        method: 'POST',
+        body: JSON.stringify(Object.assign(
+          { title, timeOfDay, daysOfWeek, logPrompt },
+          state.remEditId ? { id: state.remEditId } : {}
+        ))
+      });
+      const wasEdit = Boolean(state.remEditId);
+      state.remEditId = '';
+      state.remTitle = '';
+      state.remTime = '08:30';
+      state.remDays = 'daily';
+      state.remLog = '';
+      const d = await api('/api/reminders');
+      state.remItems = Array.isArray(d.reminders) ? d.reminders : [];
+      state.remNotice = (wasEdit ? 'Updated "' : 'Added "') + title + '" (' + fmt12h(timeOfDay) + ').';
+    } catch (e) {
+      state.remNotice = e.message || 'Could not save reminder';
+    }
+    render();
+  };
+
+  window.__toggleReminderEnabled = async function(id, nextEnabled) {
+    const found = (state.remItems || []).find(x => x.id === id);
+    if (!found) return;
+    try {
+      await api('/api/reminders', {
+        method: 'POST',
+        body: JSON.stringify({ id, title: found.title, timeOfDay: found.timeOfDay, enabled: Boolean(nextEnabled) })
+      });
+      const d = await api('/api/reminders');
+      state.remItems = Array.isArray(d.reminders) ? d.reminders : [];
+      state.remNotice = nextEnabled ? 'Reminder resumed.' : 'Reminder paused.';
+    } catch (e) {
+      state.remNotice = e.message || 'Update failed';
+    }
+    render();
+  };
+
+  window.__testReminderNow = async function(id) {
+    try {
+      await api('/api/reminders/test', { method: 'POST', body: JSON.stringify({ id }) });
+      state.remNotice = 'Test notification sent to your preferred channel!';
+    } catch (e) {
+      state.remNotice = e.message || 'Test failed';
+    }
+    render();
+  };
+
+  window.__deleteReminderItem = async function(id) {
+    try {
+      await api('/api/reminders', { method: 'DELETE', body: JSON.stringify({ id }) });
+      if (state.remEditId === id) state.remEditId = '';
+      const d = await api('/api/reminders');
+      state.remItems = Array.isArray(d.reminders) ? d.reminders : [];
+      state.remNotice = 'Reminder deleted.';
+    } catch (e) {
+      state.remNotice = e.message || 'Delete failed';
+    }
+    render();
+  };
+
+  function renderRemindersView() {
+    const chs = (state.remPrefs && Array.isArray(state.remPrefs.preferredChannels))
+      ? state.remPrefs.preferredChannels
+      : ['messaging'];
+    let html = '<div class="top">' +
+      '<div><div class="brand">🔔 Reminders & Alerts</div><div class="sub">Add, modify, pause, test or delete reminders</div></div>' +
+      '<button class="btn-ghost" type="button" onclick="__backToPicker()">← Back</button>' +
+    '</div>';
+
+    if (state.remNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.5);padding:9px 12px;font-size:12.5px;color:#bae6fd">' + esc(state.remNotice) + '</div>';
+    }
+
+    html += '<div class="card" style="margin-bottom:10px">' +
+      '<div class="card-title" style="font-size:13.5px;margin-bottom:6px">Preferred Notification Mode</div>' +
+      '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px">' +
+        '<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" ' + (chs.includes('messaging') ? 'checked' : '') + ' onchange="__toggleRemPrefCh(\\'messaging\\', this.checked)"> Telegram / Messaging</label>' +
+        '<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" ' + (chs.includes('voice') ? 'checked' : '') + ' onchange="__toggleRemPrefCh(\\'voice\\', this.checked)"> Alexa Voice</label>' +
+        '<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" ' + (chs.includes('web') ? 'checked' : '') + ' onchange="__toggleRemPrefCh(\\'web\\', this.checked)"> Web & Browser</label>' +
+      '</div>' +
+    '</div>';
+
+    const inpStyle = 'background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 10px;font-size:13px;';
+    html += '<div class="card" style="margin-bottom:12px;border-color:' + (state.remEditId ? 'var(--accent)' : 'var(--border)') + '">' +
+      '<div class="row-between" style="margin-bottom:8px"><span class="card-title" style="font-size:13.5px">' +
+        (state.remEditId ? '✏️ Modify Reminder' : '➕ Add New Reminder') +
+      '</span>' +
+      (state.remEditId ? '<button class="btn-ghost" type="button" onclick="__cancelEditReminder()">Cancel</button>' : '') +
+      '</div>' +
+      '<input id="ma-rem-title" type="text" value="' + esc(state.remTitle) + '" placeholder="e.g. Drink amla juice" style="width:100%;margin-bottom:8px;' + inpStyle + '">' +
+      '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+        '<input id="ma-rem-time" type="time" value="' + esc(state.remTime || '08:30') + '" style="flex:1;' + inpStyle + '">' +
+        '<select id="ma-rem-days" style="flex:1;' + inpStyle + '">' +
+          '<option value="daily"' + (state.remDays === 'daily' ? ' selected' : '') + '>Daily</option>' +
+          '<option value="weekdays"' + (state.remDays === 'weekdays' ? ' selected' : '') + '>Weekdays</option>' +
+          '<option value="weekends"' + (state.remDays === 'weekends' ? ' selected' : '') + '>Weekends</option>' +
+        '</select>' +
+      '</div>' +
+      '<input id="ma-rem-log" type="text" value="' + esc(state.remLog) + '" placeholder="Optional 1-tap quick-log (e.g. add amla juice)" style="width:100%;margin-bottom:10px;' + inpStyle + '">' +
+      '<button class="btn" type="button" style="width:100%" onclick="__saveReminderForm()">' +
+        (state.remEditId ? '💾 Save Changes' : '➕ Create Reminder') +
+      '</button>' +
+    '</div>';
+
+    html += '<div class="sec-title">⏰ Your Scheduled Reminders (' + (state.remItems ? state.remItems.length : 0) + ')</div>';
+    if (state.remLoading) {
+      html += '<div class="card"><span class="muted">Loading reminders…</span></div>';
+    } else if (!state.remItems || !state.remItems.length) {
+      html += '<div class="card"><span class="muted">No reminders scheduled yet. Create one above or tell Vantage in chat!</span></div>';
+    } else {
+      html += '<div class="grid">';
+      for (const r of state.remItems) {
+        const rid = JSON.stringify(r.id).replace(/"/g, '&quot;');
+        html += '<div class="card" style="' + (!r.enabled ? 'opacity:0.65;' : '') + '">' +
+          '<div class="row-between">' +
+            '<span class="card-title" style="font-size:14px">' + esc(fmt12h(r.timeOfDay)) + ' · ' + esc(r.title) + '</span>' +
+            '<span class="badge ' + (r.enabled ? '' : 'badge-blue') + '">' + (r.enabled ? esc(daysBadgeFor(r)) : 'Paused') + '</span>' +
+          '</div>' +
+          (r.logPrompt ? ('<div class="muted" style="font-size:11.5px;margin-top:4px">1-tap log: ' + esc(r.logPrompt) + '</div>') : '') +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
+            '<button class="btn-ghost" type="button" onclick="__editReminder(' + rid + ')">✏️ Edit</button>' +
+            '<button class="btn-ghost" type="button" onclick="__toggleReminderEnabled(' + rid + ',' + (!r.enabled) + ')">' + (r.enabled ? '⏸ Pause' : '▶ Resume') + '</button>' +
+            '<button class="btn-ghost" type="button" onclick="__testReminderNow(' + rid + ')">🔔 Test</button>' +
+            '<button class="btn-ghost" type="button" style="color:#fca5a5;border-color:rgba(248,113,113,0.35)" onclick="__deleteReminderItem(' + rid + ')">🗑 Delete</button>' +
+          '</div>' +
+        '</div>';
+      }
+      html += '</div>';
+    }
+
+    appEl.innerHTML = html;
+  }
+
+  function render() {
+    if (!state.home) return;
+    formEl.hidden = state.viewMode === 'align' || state.viewMode === 'reminders';
+    if (state.viewMode === 'align') renderAlignView();
+    else if (state.viewMode === 'reminders') renderRemindersView();
+    else if (state.viewMode === 'tracker') renderTrackerView();
+    else if (state.viewMode === 'dashboard' || state.viewMode === 'dashboard_loading') renderDashboardView();
+    else renderPicker();
+    prependPendingBannerIfAny();
+    prependScanOverlayIfAny();
+  }
+
+  async function handleTurnResponse(r) {
+    const cleanText = (r && (r.displayReply || r.reply)) ? String(r.displayReply || r.reply) : '';
+    if (r && r.pending) {
+      state.pendingBanner = cleanText || r.pending.summary || 'Confirm proposed change?';
+    } else {
+      state.pendingBanner = null;
+    }
+    if (r && r.previewId) {
+      state.home = await api('/api/home');
+      await window.__openPreview(r.previewId);
+      return;
+    }
+    if (tg && tg.showPopup && cleanText && !r.pending) {
+      tg.showPopup({ title: 'Vantage', message: cleanText.slice(0, 240) });
+    }
+    await refreshHome();
+  }
+
+  async function refreshHome() {
+    try {
+      state.home = await api('/api/home');
+      if (!state.selectedDay && state.home.localDate) {
+        state.selectedDay = state.home.localDate;
+      }
+      dayInputEl.value = state.selectedDay || state.home.localDate || '';
+
+      if (!state.initialRouted) {
+        state.initialRouted = true;
+        const qs = new URLSearchParams(window.location.search || '');
+        const vMode = qs.get('view');
+        const pId = qs.get('preview');
+        const dName = qs.get('dashboard');
+        const tName = qs.get('tracker');
+        if (vMode === 'align') {
+          await window.__openAlignView();
+          return;
+        }
+        if (vMode === 'reminders') {
+          await window.__openRemindersView();
+          return;
+        }
+        if (vMode === 'scan') {
+          state.scanOverlay = { mode: 'chooser' };
+        }
+        if (pId) {
+          await window.__openPreview(pId);
+          return;
+        }
+        if (dName) {
+          const mv = (state.home.views || []).find(v => v.name.toLowerCase() === dName.toLowerCase());
+          await window.__openDashboard(dName, mv ? mv.revision : 0, state.selectedDay);
+          return;
+        }
+        if (tName) {
+          await window.__openTracker(tName, 'charts');
+          return;
+        }
+      }
+
+      if (state.activeTracker) {
+        state.activeTracker = (state.home.tables || []).find(x => x.name === state.activeTracker.name) || state.activeTracker;
+        if (state.viewMode === 'tracker' && state.trackerTab === 'charts') {
+          await window.__openTracker(state.activeTracker.name, 'charts');
+          return;
+        }
+      }
+      if (state.viewMode === 'dashboard' && state.activeDashboard && state.activeDashboard.source !== 'preview') {
+        await window.__openDashboard(state.activeDashboard.name, state.activeDashboard.revision, state.selectedDay);
+        return;
+      }
+      render();
+    } catch (e) {
+      appEl.innerHTML = '<div class="center"><b>Account not linked yet</b><p class="muted">' + esc(e.message) + '</p></div>';
+    }
+  }
+
+  formEl.addEventListener('submit', async function(ev) {
+    ev.preventDefault();
+    const txt = inputEl.value.trim();
+    if (!txt) return;
+    sendBtn.disabled = true;
+    sendBtn.textContent = '…';
+    try {
+      const isDesignOrSystem = /\b(create|design|build|compose|dashboard|chart|tracker|reminder|reminders|remind|undo|yes|no)\b/i.test(txt);
+      const prefix = (state.viewMode === 'tracker' && state.activeTracker && !isDesignOrSystem && !txt.toLowerCase().includes(state.activeTracker.name.toLowerCase()))
+        ? ('In ' + state.activeTracker.name + ': ' + txt)
+        : txt;
+      const r = await api('/api/turn', { method: 'POST', body: JSON.stringify({ text: prefix }) });
+      inputEl.value = '';
+      await handleTurnResponse(r);
+    } catch (e) {
+      alert(e.message || 'Failed to log');
+    } finally {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Log';
+    }
+  });
+
+  refreshHome();
+})();
+</script>
+</body>
+</html>`;
+
+export function startTelegramMiniAppServer({
+  port = 4181,
+  botToken,
+  vantageLocalUrl,
+  vantagePublicUrl,
+  getLinkedUser,
+  defaultTz = 'Asia/Kolkata',
+  analyzePhotoFn = null,
+  analyzeCodeFn = null
+}) {
+  async function readJsonBody(req, maxBytes = 32_768) {
+    const chunks = [];
+    let len = 0;
+    for await (const c of req) {
+      len += c.length;
+      if (len > maxBytes) throw new Error('Payload too large');
+      chunks.push(c);
+    }
+    const raw = Buffer.concat(chunks).toString('utf8');
+    return raw ? JSON.parse(raw) : {};
+  }
+
+  const server = createServer(async (req, res) => {
+    const sendJson = (code, obj) => {
+      res.writeHead(code, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store'
+      });
+      res.end(JSON.stringify(obj));
+    };
+
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '' || url.pathname === '/index.html')) {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store'
+      });
+      res.end(req.method === 'HEAD' ? undefined : MINI_APP_HTML);
+      return;
+    }
+
+    // Verify Telegram WebApp initData HMAC-SHA256 on every API request
+    const rawInitData = String(req.headers['x-tg-init-data'] || '');
+    const tgUser = verifyTelegramWebAppInitData(rawInitData, botToken);
+    if (!tgUser) {
+      return sendJson(401, { error: 'Open this Mini App from inside Telegram (@Vantage360bot) for automatic zero-login sign-in.' });
+    }
+    const linked = getLinkedUser(tgUser.id);
+    if (!linked || !linked.token) {
+      return sendJson(403, { error: 'Pair your Telegram account first by sending /pair <6-digit-code> in the bot chat.' });
+    }
+
+    const tz = linked.timeZone || defaultTz;
+
+    if (req.method === 'GET' && url.pathname === '/api/home') {
+      const [snapRes, viewsRes, statusRes] = await Promise.all([
+        fetch(`${vantageLocalUrl}/api/v1/devices/snapshot?zone=${encodeURIComponent(tz)}`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(15_000)
+        }),
+        fetch(`${vantageLocalUrl}/api/adaptive/views`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(15_000)
+        }).catch(() => null),
+        fetch(`${vantageLocalUrl}/api/v1/targets/status?zone=${encodeURIComponent(tz)}`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(10_000)
+        }).catch(() => null)
+      ]);
+      const snap = snapRes.ok ? await snapRes.json().catch(() => ({})) : {};
+      const viewsData = viewsRes && viewsRes.ok ? await viewsRes.json().catch(() => ({})) : {};
+      const statusData = statusRes && statusRes.ok ? await statusRes.json().catch(() => ({})) : {};
+      return sendJson(200, {
+        username: linked.username,
+        workspace: linked.workspace,
+        localDate: snap.localDate || localDateInZone(tz),
+        tables: snap.tables || [],
+        views: viewsData.views || [],
+        driftSignals: statusData.driftSignals || []
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/targets/status') {
+      const r = await fetch(`${vantageLocalUrl}/api/v1/targets/status?zone=${encodeURIComponent(tz)}`, {
+        headers: { authorization: `Bearer ${linked.token}` },
+        signal: AbortSignal.timeout(15_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/targets/evaluate') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/targets/evaluate`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({
+          ...(body.objective ? { objective: String(body.objective).slice(0, 380) } : {}),
+          ...(body.scopeTable ? { scopeTable: String(body.scopeTable).slice(0, 80) } : {}),
+          zone: tz
+        }),
+        signal: AbortSignal.timeout(95_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/targets/apply') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/targets/apply`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({
+          proposalId: body.proposalId,
+          ...(Array.isArray(body.selectedIds) ? { selectedIds: body.selectedIds } : {}),
+          ...(typeof body.applyProfileChanges === 'boolean' ? { applyProfileChanges: body.applyProfileChanges } : {})
+        }),
+        signal: AbortSignal.timeout(30_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (url.pathname === '/api/reminders') {
+      if (req.method === 'GET') {
+        const r = await fetch(`${vantageLocalUrl}/api/v1/notifications/settings`, {
+          headers: { authorization: `Bearer ${linked.token}`, origin: vantageLocalUrl },
+          signal: AbortSignal.timeout(12_000)
+        });
+        const data = await r.json().catch(() => ({}));
+        return sendJson(r.status, data);
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = await fetch(`${vantageLocalUrl}/api/v1/notifications/reminders`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: vantageLocalUrl
+          },
+          body: JSON.stringify({ ...body, timeZone: body.timeZone || tz }),
+          signal: AbortSignal.timeout(12_000)
+        });
+        const data = await r.json().catch(() => ({}));
+        return sendJson(r.status, data);
+      }
+      if (req.method === 'DELETE') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = await fetch(`${vantageLocalUrl}/api/v1/notifications/reminders`, {
+          method: 'DELETE',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: vantageLocalUrl
+          },
+          body: JSON.stringify({ id: body.id }),
+          signal: AbortSignal.timeout(12_000)
+        });
+        const data = await r.json().catch(() => ({}));
+        return sendJson(r.status, data);
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/reminders/preferences') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/notifications/preferences`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ ...body, timeZone: body.timeZone || tz }),
+        signal: AbortSignal.timeout(12_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/reminders/test') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/notifications/reminders/test`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ id: body.id }),
+        signal: AbortSignal.timeout(12_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/scan-code') {
+      if (!analyzeCodeFn) return sendJson(503, { error: 'Scanner unavailable' });
+      const body = await readJsonBody(req).catch(() => ({}));
+      const code = String(body.code || '').trim();
+      if (!code) return sendJson(400, { error: 'Missing code' });
+      const snapRes = await fetch(`${vantageLocalUrl}/api/v1/devices/snapshot?zone=${encodeURIComponent(tz)}`, {
+        headers: { authorization: `Bearer ${linked.token}` },
+        signal: AbortSignal.timeout(12_000)
+      }).catch(() => null);
+      const snap = snapRes && snapRes.ok ? await snapRes.json().catch(() => null) : null;
+      const analyzed = await analyzeCodeFn(code, snap);
+      return sendJson(200, { analyzed });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/scan-image') {
+      if (!analyzePhotoFn) return sendJson(503, { error: 'Vision scanner unavailable' });
+      const body = await readJsonBody(req, 8 * 1024 * 1024).catch(() => ({}));
+      const b64 = String(body.dataBase64 || '').trim();
+      if (!b64) return sendJson(400, { error: 'Missing image data' });
+      const buf = Buffer.from(b64, 'base64');
+      if (!buf.length || buf.length > 6 * 1024 * 1024) {
+        return sendJson(400, { error: 'Image too large (max 6 MB)' });
+      }
+      const snapRes = await fetch(`${vantageLocalUrl}/api/v1/devices/snapshot?zone=${encodeURIComponent(tz)}`, {
+        headers: { authorization: `Bearer ${linked.token}` },
+        signal: AbortSignal.timeout(12_000)
+      }).catch(() => null);
+      const snap = snapRes && snapRes.ok ? await snapRes.json().catch(() => null) : null;
+      const analyzed = await analyzePhotoFn(buf, String(body.caption || ''), snap, String(body.mimeType || 'image/jpeg'));
+      return sendJson(200, { analyzed });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/dashboard') {
+      const name = (url.searchParams.get('name') || '').trim();
+      const forceTable = url.searchParams.get('source') === 'table';
+      if (!name) return sendJson(400, { error: 'Missing dashboard name' });
+      const requestedDate = (url.searchParams.get('date') || '').trim();
+      const localDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : localDateInZone(tz);
+
+      let targetSpec = null;
+      let resolvedName = name;
+      let revision = 0;
+      let status = 'auto';
+      let source = 'auto-table';
+
+      if (!forceTable) {
+        const viewsRes = await fetch(
+          `${vantageLocalUrl}/api/adaptive/views?detail=pageSpec`,
+          {
+            headers: { authorization: `Bearer ${linked.token}` },
+            signal: AbortSignal.timeout(15_000)
+          }
+        );
+        const vd = viewsRes.ok ? await viewsRes.json().catch(() => ({})) : {};
+        const found = (vd.views || []).find(v => String(v.name || '').toLowerCase() === name.toLowerCase());
+        if (found && found.pageSpec) {
+          targetSpec = found.pageSpec;
+          resolvedName = found.name;
+          revision = found.revision;
+          status = found.status;
+          source = 'saved-view';
+        }
+      }
+
+      if (!targetSpec) {
+        const tblRes = await fetch(
+          `${vantageLocalUrl}/api/v1/devices/table-page?name=${encodeURIComponent(name)}&date=${encodeURIComponent(localDate)}&zone=${encodeURIComponent(tz)}`,
+          {
+            headers: { authorization: `Bearer ${linked.token}` },
+            signal: AbortSignal.timeout(15_000)
+          }
+        );
+        const tblData = tblRes.ok ? await tblRes.json().catch(() => ({})) : {};
+        if (tblRes.ok && tblData.pageSpec) {
+          targetSpec = tblData.pageSpec;
+          resolvedName = tblData.name || name;
+          source = 'auto-table';
+        }
+      }
+
+      if (!targetSpec) {
+        return sendJson(404, { error: `Dashboard or tracker "${name}" not found` });
+      }
+
+      const dataRes = await fetch(`${vantageLocalUrl}/api/adaptive/data`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({
+          pageSpec: targetSpec,
+          day: { localDate, timeZone: tz }
+        }),
+        signal: AbortSignal.timeout(25_000)
+      });
+      const adaptiveData = await dataRes.json().catch(() => ({}));
+      if (!dataRes.ok) {
+        return sendJson(dataRes.status, { error: adaptiveData.error || 'Unable to execute dashboard queries' });
+      }
+
+      return sendJson(200, {
+        name: resolvedName,
+        revision,
+        status,
+        source,
+        localDate,
+        pageSpec: targetSpec,
+        adaptiveData
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/preview') {
+      const pid = (url.searchParams.get('id') || '').trim();
+      pruneEphemeralPreviews();
+      const rec = ephemeralPreviews.get(pid);
+      if (!rec || rec.tgUserId !== String(tgUser.id)) {
+        return sendJson(404, { error: 'Preview expired — ask Vantage in chat to draw it again.' });
+      }
+      const requestedDate = (url.searchParams.get('date') || '').trim();
+      const localDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : localDateInZone(tz);
+      const dataRes = await fetch(`${vantageLocalUrl}/api/adaptive/data`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({
+          pageSpec: rec.pageSpec,
+          day: { localDate, timeZone: tz }
+        }),
+        signal: AbortSignal.timeout(25_000)
+      });
+      const adaptiveData = await dataRes.json().catch(() => ({}));
+      if (!dataRes.ok) {
+        return sendJson(dataRes.status, { error: adaptiveData.error || 'Unable to execute preview queries' });
+      }
+      return sendJson(200, {
+        name: rec.title,
+        revision: 0,
+        status: 'preview',
+        source: 'preview',
+        localDate,
+        pageSpec: rec.pageSpec,
+        adaptiveData
+      });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/save-page') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      if (!body.pageSpec) return sendJson(400, { error: 'Missing pageSpec' });
+      try {
+        const saved = await savePageSpecForUser(vantageLocalUrl, linked.token, body.name, body.pageSpec);
+        return sendJson(200, saved);
+      } catch (err) {
+        return sendJson(400, { error: err instanceof Error ? err.message : 'Save failed' });
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/launch') {
+      const revRaw = url.searchParams.get('revision');
+      const rev = revRaw != null && revRaw !== '' ? Number(revRaw) : undefined;
+      const r = await fetch(`${vantageLocalUrl}/api/v1/devices/launch-ticket`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify(Number.isInteger(rev) && rev >= 0 ? { revision: rev } : {}),
+        signal: AbortSignal.timeout(10_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.ticket) return sendJson(400, { error: data.error || 'Could not create launch ticket' });
+      return sendJson(200, {
+        launchUrl: `${vantagePublicUrl}/api/v1/devices/launch?ticket=${encodeURIComponent(data.ticket)}`
+      });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/turn') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const text = String(body.text || '').trim();
+      if (!text) return sendJson(400, { error: 'Empty message' });
+      const r = await fetch(`${vantageLocalUrl}/api/chat`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ message: text.slice(0, 3900), zone: tz, voice: false }),
+        signal: AbortSignal.timeout(90_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return sendJson(r.status, { error: data.error || 'Turn failed' });
+      const rawText = String(data.reply || data.spoken || '');
+      let snap = null;
+      if (/\|/.test(rawText)) {
+        const snapRes = await fetch(`${vantageLocalUrl}/api/v1/devices/snapshot?zone=${encodeURIComponent(tz)}`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(8_000)
+        }).catch(() => null);
+        if (snapRes?.ok) snap = await snapRes.json().catch(() => null);
+      }
+      const formatted = formatTelegramTurnOutput(rawText, snap, { includeGoalFooter: false });
+      let previewId = '';
+      if (data?.ui?.kind === 'page' && data?.ui?.pageSpec) {
+        previewId = registerEphemeralPagePreview(tgUser.id, data.ui.title || data.ui.pageSpec.title, data.ui.pageSpec);
+      }
+      return sendJson(200, Object.assign({}, data, { displayReply: formatted.plain }, previewId ? { previewId } : {}));
+    }
+
+    sendJson(404, { error: 'Not found' });
+  });
+
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`[vantage-telegram] Lightweight Zero-Login Mini App listening on http://127.0.0.1:${port}`);
+  });
+  return server;
+}

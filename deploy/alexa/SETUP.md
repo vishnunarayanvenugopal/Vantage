@@ -36,7 +36,7 @@ You only do this **once** for the entire Vantage platform:
    - **Default Region URL:** `https://vantage.example.com/api/v1/alexa/webhook`
    - **SSL Certificate Type:** Select *"My development endpoint has a certificate from a trusted certificate authority"* (Caddy provides trusted Let's Encrypt TLS!).
    - Click **Save Endpoints**.
-5. *(Optional Security Lock)* Copy your **Skill ID** (`amzn1.ask.skill....`) from the console and add `VANTAGE_ALEXA_SKILL_ID=amzn1.ask.skill....` to `/etc/vantage/vantage.env` on `vantage-prod`.
+5. *(Optional Security Lock)* Copy your **Skill ID** (`amzn1.ask.skill....`) from the console and add `VANTAGE_ALEXA_SKILL_ID=amzn1.ask.skill....` to `/etc/vantage/vantage.env` on your Vantage VM.
 6. **Share with Family in 1 Click (No Store Review Needed):**
    - Go to the **Distribution → Availability → Beta Test** tab in the Alexa console.
    - Add household member Amazon emails (e.g., `member1@example.com`, `member2@example.com`) and copy the **Beta Test Invite URL**.

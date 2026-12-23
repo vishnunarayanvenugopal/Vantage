@@ -108,6 +108,8 @@ export type SettingsPageInput = {
   calculationView?: CalculationView;
   /** Number of trailing days to include in series lines (default 90). */
   seriesDays?: number;
+  /** Additional stored calculation names to evaluate into series lines beyond the default first eight. */
+  seriesNames?: string[];
 };
 
 export type SettingsPage = {
@@ -273,9 +275,11 @@ function mixedUnits(field: TrackerField, unit: TrackerField, rows: TableRow[]): 
  * several values. Otherwise its latest value is shown. A number whose rows use more than one unit is left out:
  * those rows stay in the table, and no single total is drawn.
  */
-function plainAggregate(field: TrackerField, contract: TrackerContract, rows: TableRow[]): 'sum' | 'latest' | 'omit' {
+function plainAggregate(field: TrackerField, contract: TrackerContract, rows: TableRow[], settings?: TableSettings): 'sum' | 'latest' | 'omit' {
   const unit = unitBeside(contract, field);
   if (unit && mixedUnits(field, unit, rows)) return 'omit';
+  const mapped = settings?.connectors?.find(item => item.enabled && item.field === field.name);
+  if (mapped?.aggregate === 'latest' || mapped?.aggregate === 'sum') return mapped.aggregate;
   if (addedTypes.has(field.type)) return 'sum';
   if (readingTypes.has(field.type)) return 'latest';
   const days = new Set<string>();
@@ -290,8 +294,8 @@ function plainAggregate(field: TrackerField, contract: TrackerContract, rows: Ta
 }
 
 /** One point per day for a number field, over the trailing window. Sum when the field is added up, otherwise the latest that day. */
-function fieldPoints(field: TrackerField, contract: TrackerContract, rows: TableRow[], day: string, windowDays = 90): Array<{ day: string; value: number }> {
-  const aggregate = plainAggregate(field, contract, rows);
+function fieldPoints(field: TrackerField, contract: TrackerContract, rows: TableRow[], day: string, windowDays = 90, settings?: TableSettings): Array<{ day: string; value: number }> {
+  const aggregate = plainAggregate(field, contract, rows, settings);
   if (aggregate === 'omit') return [];
   const window = new Set(daysEnding(day, windowDays));
   const byDay = new Map<string, number[]>();
@@ -417,7 +421,8 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
   const fromRecord = settings.blocks.length > 0 || settings.calculations.length > 0;
   const fields = new Map(contract.fields.map(field => [field.name, field]));
   const ownName = contract.name.toLowerCase();
-  const ownSource: SourceRow[] = rows.map(row => ({ day: rowDay(contract, row), values: row.values }));
+  const chronologicalRows = [...rows].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
+  const ownSource: SourceRow[] = chronologicalRows.map(row => ({ day: rowDay(contract, row), values: row.values }));
   const sources = {
     rows: (table: string) => table.toLowerCase() === ownName ? ownSource : input.otherRows?.[table.toLowerCase()] ?? [],
     profile: input.profile ?? {},
@@ -604,7 +609,7 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
   } else {
     for (const field of contract.fields) {
       if (!numericTypes.has(field.type)) continue;
-      const aggregate = plainAggregate(field, contract, rows);
+      const aggregate = plainAggregate(field, contract, rows, settings);
       if (aggregate === 'omit') continue;
       fieldPlan(field.name, aggregate, period, undefined, aggregate === 'sum' ? 'ui.total@1' : 'ui.latest@1');
     }
@@ -616,10 +621,16 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
   const numbers = kept.map(plan => plan.number);
   const lines: BoardLine[] = [];
   const trendKinds = new Map<string, 'amount' | 'reading'>();
-  for (const stored of settings.calculations.slice(0, 8)) {
+  const requestedSeries = new Set((input.seriesNames ?? []).map(name => name.toLowerCase()));
+  const lineCalculations = [
+    ...settings.calculations.slice(0, 8),
+    ...settings.calculations.slice(8).filter(item => requestedSeries.has(item.name.toLowerCase()))
+  ];
+  for (const stored of lineCalculations) {
     const points = calculationSeries(asCalculation(stored), sources, daysEnding(effectiveDay, seriesDays))
       .map(point => ({ day: point.day, value: tidy(point.value) }));
-    if (points.length < 2) continue;
+    const explicitlyRequested = requestedSeries.has(stored.name.toLowerCase());
+    if (points.length < (explicitlyRequested ? 1 : 2)) continue;
     const goal = goals.find(item => item.formula?.toLowerCase() === stored.name.toLowerCase());
     lines.push({
       name: stored.name, unit: stored.unit, points,
@@ -629,12 +640,14 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
     trendKinds.set(stored.name, 'reading');
   }
   for (const field of contract.fields) {
-    if (lines.length >= 12 || !numericTypes.has(field.type)) continue;
+    if (!numericTypes.has(field.type)) continue;
+    const explicitlyRequested = requestedSeries.has(field.label.toLowerCase()) || requestedSeries.has(field.name.toLowerCase());
+    if (lines.length >= 12 && !explicitlyRequested) continue;
     if (lines.some(line => line.name === field.label)) continue;
-    const points = fieldPoints(field, contract, rows, effectiveDay, seriesDays).map(point => ({ day: point.day, value: tidy(point.value) }));
-    if (points.length < 2) continue;
+    const points = fieldPoints(field, contract, rows, effectiveDay, seriesDays, settings).map(point => ({ day: point.day, value: tidy(point.value) }));
+    if (points.length < (explicitlyRequested ? 1 : 2)) continue;
     lines.push({ name: field.label, unit: field.unit ?? '', points });
-    trendKinds.set(field.label, plainAggregate(field, contract, rows) === 'sum' ? 'amount' : 'reading');
+    trendKinds.set(field.label, plainAggregate(field, contract, rows, settings) === 'sum' ? 'amount' : 'reading');
   }
   const window = new Set(daysEnding(effectiveDay, seriesDays));
   const named = new Map<string, Set<string>>();
@@ -647,10 +660,10 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
     }
   }
   for (const [table, listed] of Object.entries(input.otherRows ?? {})) {
-    if (lines.length >= 12) break;
+    if (lines.length >= 12 && requestedSeries.size === 0) break;
     const fields = named.get(table) ?? new Set<string>();
     for (const name of fields) {
-      if (lines.length >= 12 || lines.some(line => line.name === name)) continue;
+      if ((lines.length >= 12 && !requestedSeries.has(name.toLowerCase())) || lines.some(line => line.name === name)) continue;
       const byDay = new Map<string, number>();
       for (const row of listed) {
         const value = row.values[name];
@@ -806,7 +819,7 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
       const named = settings.labelField ? labels.find(field => field.name === settings.labelField) : undefined;
       const label = named && spanFor(named.name) ? named : labels.find(field => spanFor(field.name));
       const span = label ? spanFor(label.name) : undefined;
-      const number = contract.fields.find(field => numericTypes.has(field.type) && plainAggregate(field, contract, rows) === 'sum');
+      const number = contract.fields.find(field => numericTypes.has(field.type) && plainAggregate(field, contract, rows, settings) === 'sum');
       if (!label || !span || !number || queries.length >= maxQueries) return undefined;
       const window = effectiveWindow(span);
       const request = tableQueryRequest.safeParse({
@@ -961,7 +974,7 @@ export type LoadedSettingsPage = SettingsPage & { trackerId: string; contract: T
  */
 export async function loadSettingsPage(
   pool: Pool, workspace: string, owner: string, trackerId: string,
-  options: { day: string; period?: SettingsPagePeriod; notes?: string[]; calculationView?: CalculationView; seriesDays?: number }
+  options: { day: string; period?: SettingsPagePeriod; notes?: string[]; calculationView?: CalculationView; seriesDays?: number; seriesNames?: string[] }
 ): Promise<LoadedSettingsPage> {
   const asked = await selectTrackerContract(pool, workspace, owner, trackerId);
   if (!asked) throw new Error('no table with that id');
@@ -1004,7 +1017,7 @@ export async function loadSettingsPage(
       const other = trackers.find(tracker => tracker.name.toLowerCase() === name);
       if (!other) continue;
       const otherContract = trackerContract.parse({ name: other.name, timeField: other.timeField, fields: other.fields });
-      otherRows[name] = toRows(await listEntries(pool, workspace, owner, other.name, since, 500))
+      otherRows[name] = toRows([...await listEntries(pool, workspace, owner, other.name, since, 500)].reverse())
         .map(row => ({ day: rowDay(otherContract, row), values: row.values }));
     }
   }
@@ -1014,7 +1027,8 @@ export async function loadSettingsPage(
     ...(options.period ? { period: options.period } : {}),
     ...(options.notes ? { notes: options.notes } : {}),
     ...(options.calculationView ? { calculationView: options.calculationView } : {}),
-    ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {})
+    ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),
+    ...(options.seriesNames?.length ? { seriesNames: options.seriesNames } : {})
   });
   const sources = [
     previewOf(contract.name, contract.fields, rows.map(row => ({ day: rowDay(contract, row), values: row.values }))),
@@ -1028,12 +1042,14 @@ export async function loadSettingsPage(
 }
 
 /** The points for one named line, plus the rows in that window so a chart can list them. */
+type SeriesRequestItem = { name: string; key: string; table?: string };
+
 export async function readSeriesBundle(
   pool: Pool, workspace: string, owner: string,
   asked: { name?: string | undefined; request?: string | undefined; days?: number | undefined; from?: string | undefined; to?: string | undefined },
   day: string
 ): Promise<{
-  points: Array<{ localDate: string; value: number }>;
+  points: Array<Record<string, string | number>>;
   entries: Array<Record<string, string | number>>;
   labels: Record<string, string>;
   from: string;
@@ -1041,15 +1057,27 @@ export async function readSeriesBundle(
 } | undefined> {
   if (!asked.name) return undefined;
   let lineName = '';
+  let seriesSpec: SeriesRequestItem[] = [];
   let reqFrom: unknown;
   let reqTo: unknown;
   try {
-    const body = JSON.parse(asked.request ?? '') as { name?: unknown; from?: unknown; to?: unknown };
-    lineName = typeof body.name === 'string' ? body.name : '';
+    const body = JSON.parse(asked.request ?? '') as { name?: unknown; series?: unknown; from?: unknown; to?: unknown };
+    lineName = typeof body.name === 'string' ? body.name.trim() : '';
+    if (Array.isArray(body.series)) {
+      seriesSpec = body.series
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map(item => ({
+          name: typeof item.name === 'string' ? item.name.trim() : '',
+          key: typeof item.key === 'string' && item.key.trim() ? item.key.trim() : (typeof item.name === 'string' ? item.name.trim() : ''),
+          ...(typeof item.table === 'string' && item.table.trim() ? { table: item.table.trim() } : {})
+        }))
+        .filter(item => item.name.length > 0 && item.key.length > 0)
+        .slice(0, 8);
+    }
     reqFrom = body.from;
     reqTo = body.to;
   } catch { return undefined; }
-  if (!lineName) return undefined;
+  if (!lineName && !seriesSpec.length) return undefined;
   const trackers = await listTrackers(pool, workspace, owner);
   const tracker = trackers.find(item => item.name.toLowerCase() === asked.name!.toLowerCase());
   if (!tracker) return undefined;
@@ -1057,13 +1085,50 @@ export async function readSeriesBundle(
   const to = normalizeCalendarDay(asked.to ?? reqTo);
   const anchorDay = (from && to && from <= to ? to : normalizeCalendarDay(day)) ?? day;
   const span = from && to && from <= to ? daysBetween(from, to) : daysEnding(anchorDay, asked.days ?? 31);
-  const loaded = await loadSettingsPage(pool, workspace, owner, tracker.id, {
-    day: anchorDay,
-    seriesDays: Math.max(90, span.length)
-  });
-  const line = loaded.lines.find(item => item.name === lineName);
+  const seriesDays = Math.max(90, span.length);
+  const requestedNames = seriesSpec.length ? seriesSpec.map(item => item.name) : [lineName];
+  const loadedByTable = new Map<string, Awaited<ReturnType<typeof loadSettingsPage>>>();
+  const primaryLoaded = await loadSettingsPage(pool, workspace, owner, tracker.id, { day: anchorDay, seriesDays, seriesNames: requestedNames });
+  loadedByTable.set(tracker.name.toLowerCase(), primaryLoaded);
   const window = new Set(span);
-  const points = (line?.points ?? []).filter(point => window.has(point.day)).map(point => ({ localDate: point.day, value: point.value }));
+  let points: Array<Record<string, string | number>> = [];
+  const seriesLabels: Record<string, string> = {};
+  if (seriesSpec.length) {
+    const rowsByDay = new Map<string, Record<string, string | number>>();
+    for (const item of seriesSpec) {
+      seriesLabels[item.key] = item.name;
+      const targetTable = item.table ?? tracker.name;
+      const tableKey = targetTable.toLowerCase();
+      let tableLoaded = loadedByTable.get(tableKey);
+      if (!tableLoaded) {
+        const found = trackers.find(candidate => candidate.name.toLowerCase() === tableKey);
+        if (found) {
+          tableLoaded = await loadSettingsPage(pool, workspace, owner, found.id, { day: anchorDay, seriesDays, seriesNames: requestedNames });
+          loadedByTable.set(tableKey, tableLoaded);
+        }
+      }
+      const fieldMeta = tableLoaded?.contract.fields.find(f => f.name.toLowerCase() === item.name.toLowerCase() || f.label.toLowerCase() === item.name.toLowerCase());
+      const line = tableLoaded?.lines.find(candidate =>
+        candidate.name === item.name
+        || candidate.name.toLowerCase() === item.name.toLowerCase()
+        || (fieldMeta && candidate.name.toLowerCase() === fieldMeta.label.toLowerCase())
+      );
+      if (fieldMeta?.label && !seriesLabels[item.key]?.includes(' ')) seriesLabels[item.key] = fieldMeta.label;
+      for (const point of line?.points ?? []) {
+        if (!window.has(point.day)) continue;
+        const row = rowsByDay.get(point.day) ?? { localDate: point.day };
+        row[item.key] = point.value;
+        rowsByDay.set(point.day, row);
+      }
+    }
+    points = span.flatMap(dayKey => {
+      const row = rowsByDay.get(dayKey);
+      return row ? [row] : [];
+    });
+  } else {
+    const line = primaryLoaded.lines.find(item => item.name === lineName || item.name.toLowerCase() === lineName.toLowerCase());
+    points = (line?.points ?? []).filter(point => window.has(point.day)).map(point => ({ localDate: point.day, value: point.value }));
+  }
   const startDay = span[0] ?? anchorDay;
   // Pad the UTC timestamp lower bound by 1 day so early-morning entries in UTC+ zones are not dropped before local-day filtering.
   const stored = await listEntries(pool, workspace, owner, tracker.name, `${shiftDay(startDay, -1)}T00:00:00.000Z`, 500);
@@ -1073,10 +1138,10 @@ export async function readSeriesBundle(
     ...(entry.timeZone ? { timeZone: entry.timeZone } : {}),
     values: entry.values ?? {}
   }));
-  const detail = flattenRows(tableRows, loaded.contract.fields, loaded.contract.timeField, row => rowDay(loaded.contract, row as TableRow), {
+  const detail = flattenRows(tableRows, primaryLoaded.contract.fields, primaryLoaded.contract.timeField, row => rowDay(primaryLoaded.contract, row as TableRow), {
     from: span[0], to: span.at(-1)
   });
-  return { points, entries: detail.entries, labels: detail.labels, from: span[0] ?? anchorDay, to: span.at(-1) ?? anchorDay };
+  return { points, entries: detail.entries, labels: { ...detail.labels, ...seriesLabels }, from: span[0] ?? anchorDay, to: span.at(-1) ?? anchorDay };
 }
 
 /** The points for one named line on a table: a stored calculation, or a number field. The page and the card both read this. */
@@ -1085,7 +1150,10 @@ export async function readTableSeries(
   asked: { name?: string | undefined; request?: string | undefined; days?: number | undefined },
   day: string
 ): Promise<Array<{ localDate: string; value: number }>> {
-  return (await readSeriesBundle(pool, workspace, owner, asked, day))?.points ?? [];
+  const points = (await readSeriesBundle(pool, workspace, owner, asked, day))?.points ?? [];
+  return points.filter((point): point is { localDate: string; value: number } =>
+    typeof point.localDate === 'string' && typeof point.value === 'number'
+  );
 }
 
 const previewColumns = 4;

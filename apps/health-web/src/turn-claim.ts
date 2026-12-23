@@ -93,7 +93,7 @@ export function replyClaimsNewSave(reply: string): boolean {
     || /\bundo removes (it|this|them|that)\b/i.test(trimmed)
     || /\ball changes have been saved\b/i.test(trimmed)
     || /^(saved on|added\s+\d)/i.test(trimmed)
-    || /^(saved|logged|recorded)\b(?![^.!?\n]*\?)/i.test(trimmed);
+    || /^(saved|logged|recorded|added)\b(?![^.!?\n]*\?)/i.test(trimmed);
 }
 
 /** What to tell the model when a change was staged (waiting for yes) yet the reply claimed it was already saved. */

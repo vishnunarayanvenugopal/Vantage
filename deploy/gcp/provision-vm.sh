@@ -4,9 +4,9 @@ set -euo pipefail
 # Provisions a cost-capped Vantage VM + static IP + firewall + private GCS backup bucket on GCP.
 # Estimated cost: ~$16.70/mo (~₹1,400/mo) in asia-south1 (Mumbai) — well inside ₹13,000 developer credit.
 : "${GCP_PROJECT:?Set GCP_PROJECT to your Google Cloud project ID}"
-REGION="${GCP_REGION:-asia-south1}"
-ZONE="${GCP_ZONE:-asia-south1-a}"
-VM_NAME="${VANTAGE_VM:-vantage-prod}"
+REGION="${GCP_REGION:-us-central1}"
+ZONE="${GCP_ZONE:-us-central1-a}"
+VM_NAME="${VANTAGE_VM:-vantage-vm}"
 BUCKET_NAME="${VANTAGE_BACKUP_BUCKET:-vantage-backups-${GCP_PROJECT}}"
 
 gcloud config set project "$GCP_PROJECT"

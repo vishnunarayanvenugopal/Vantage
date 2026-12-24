@@ -145,7 +145,7 @@ export class CommandBuilder implements BuilderAdapter {
   static fromEnvironmentAudit(): CommandBuilder | null {
     const raw = process.env.LIFE_OS_COMPOSER_COMMAND_JSON;
     if (!raw) return null;
-    const model = process.env.LIFE_OS_AUDIT_MODEL?.trim() || 'gemini-3.1-pro-preview';
+    const model = process.env.LIFE_OS_AUDIT_MODEL?.trim() || 'gemini-3-flash-preview';
     return new CommandBuilder(commandSchema.parse(JSON.parse(raw)), model,
       Number(process.env.LIFE_OS_AUDIT_TIMEOUT_MS ?? 45_000));
   }

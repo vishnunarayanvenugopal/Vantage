@@ -5,7 +5,7 @@ import { dateInZone, reference, round, snapshot } from '@life-os/health-contract
 import { syntheticCatalog } from '@life-os/lego-food';
 import type { Message } from '../../builder/src/contracts.js';
 import { lookupNutrition, publicMeasure, publishedFoodBasis } from './web-lookup.js';
-import { isBaseUnit, measureById, measureId, toBaseAmount, type BaseUnit } from './measures.js';
+import { isBaseUnit, measureById, measureId, saveMeasureLink, toBaseAmount, type BaseUnit } from './measures.js';
 import { registerFillSource, type FillSourceEntry } from './field-fill.js';
 
 const preparation = z.enum(['raw', 'cooked', 'not-applicable']);
@@ -364,13 +364,22 @@ export async function portionFor(
   if (!converted) {
     const looked = await lookupNutrition(`how many grams or millilitres is 1 ${spoken} of ${name}`);
     const found = publicMeasure(looked.summary);
-    if (found && plausibleHouseholdWeight(spoken, found)) converted = { amount: item.amount * found.amount, unit: found.unit };
+    if (found && plausibleHouseholdWeight(spoken, found)) {
+      converted = { amount: item.amount * found.amount, unit: found.unit };
+      await saveMeasureLink(pool, workspace, { item: name, measure: spoken, toAmount: found.amount, toMeasure: found.unit }).catch(() => undefined);
+    }
   }
   if (!converted) {
     if (generate) {
       const estimated = await estimateUnknownFood(name, item.amount, spoken, itemPreparation, generate);
       if (estimated) {
         await saveValues(pool, workspace, name, estimated.basisAmount, estimated.unit, estimated.basisNutrients, itemPreparation).catch(() => undefined);
+        if (spoken && spoken !== estimated.unit && item.amount > 0 && estimated.amount > 0) {
+          const perSpoken = round(estimated.amount / item.amount);
+          if (perSpoken > 0) {
+            await saveMeasureLink(pool, workspace, { item: name, measure: spoken, toAmount: perSpoken, toMeasure: estimated.unit }).catch(() => undefined);
+          }
+        }
         return { portion: estimated };
       }
     }

@@ -15,8 +15,16 @@
  *      4. Bounded output tokens (`<= 3072`) and `thinkingLevel: 'LOW'`
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+
+const CACHE_BOUNDARY_MARKER = '\n<!--DYNAMIC_TURN_CONTEXT-->';
+const CONTEXT_CACHE_TTL_SECONDS = 3600;
+const MIN_CACHEABLE_PREFIX_CHARS = 10_000;
+// key: `${project}|${location}|${model}|${sha256}` -> { name: string, expiresAt: number }
+const contextCacheRegistry = new Map();
+const contextCacheInFlight = new Map();
 
 const USAGE_PATH = (process.env.VANTAGE_USAGE_FILE ?? '').trim() || '/var/tmp/vantage-vertex-usage.json';
 const TOKEN_CACHE_PATH = '/tmp/vantage-vertex-token.cache';
@@ -110,6 +118,14 @@ function isAdvisoryConversation(input) {
   return sysText.includes('[ADVISORY_CONVERSATION_MODE]');
 }
 
+function isMultiLineDataLoggingList(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length < 2 || text.includes('?')) return false;
+  if (COMPLEX_TURN_RE.test(text)) return false;
+  const numericLines = lines.filter(l => /\d/.test(l)).length;
+  return numericLines >= Math.ceil(lines.length * 0.5);
+}
+
 function shouldEscalateToPro(input) {
   const requested = typeof input?.model === 'string' ? input.model.trim() : '';
   if (/pro/i.test(requested)) return true;
@@ -122,15 +138,14 @@ function shouldEscalateToPro(input) {
   if (REPAIR_TURN_RE.test(lastText)) return true;
   const actualUserText = extractActualUserTurnText(msgs);
   if (
-    ROUTINE_ACTION_TURN_RE.test(actualUserText) &&
+    (ROUTINE_ACTION_TURN_RE.test(actualUserText) || isMultiLineDataLoggingList(actualUserText)) &&
     !actualUserText.includes('?') &&
-    actualUserText.length <= 360 &&
     !COMPLEX_TURN_RE.test(actualUserText)
   ) {
     return false;
   }
-  if (actualUserText.length > 360) return true;
   if (COMPLEX_TURN_RE.test(actualUserText)) return true;
+  if (actualUserText.length > 900 && actualUserText.includes('?')) return true;
   return false;
 }
 
@@ -235,6 +250,59 @@ async function acquireAccessToken(forceRefresh = false) {
   return fresh;
 }
 
+async function getOrCreateVertexCachedPrefix(apiHost, project, location, model, staticPrefixText, accessToken) {
+  if (!staticPrefixText || staticPrefixText.length < MIN_CACHEABLE_PREFIX_CHARS) return null;
+  if (process.env.VERTEX_DISABLE_CONTEXT_CACHE === '1') return null;
+  const hash = createHash('sha256').update(staticPrefixText).digest('hex').slice(0, 20);
+  const cacheKey = `${project}|${location}|${model}|${hash}`;
+  const now = Date.now();
+  const existing = contextCacheRegistry.get(cacheKey);
+  if (existing && existing.expiresAt > now + 90_000) {
+    return existing.name;
+  }
+  const active = contextCacheInFlight.get(cacheKey);
+  if (active) return active;
+
+  const createPromise = (async () => {
+    try {
+      const url = `${apiHost}/v1/projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(location)}/cachedContents`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`
+        },
+        body: JSON.stringify({
+          model: `projects/${project}/locations/${location}/publishers/google/models/${model}`,
+          systemInstruction: { parts: [{ text: staticPrefixText }] },
+          ttl: `${CONTEXT_CACHE_TTL_SECONDS}s`
+        }),
+        signal: AbortSignal.timeout(4_500)
+      });
+      if (!res.ok) return null;
+      const body = await res.json();
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+      if (!name) return null;
+      if (contextCacheRegistry.size >= 24) {
+        const oldest = contextCacheRegistry.keys().next().value;
+        if (oldest) contextCacheRegistry.delete(oldest);
+      }
+      contextCacheRegistry.set(cacheKey, {
+        name,
+        expiresAt: Date.now() + CONTEXT_CACHE_TTL_SECONDS * 1000
+      });
+      return name;
+    } catch {
+      return null;
+    } finally {
+      contextCacheInFlight.delete(cacheKey);
+    }
+  })();
+
+  contextCacheInFlight.set(cacheKey, createPromise);
+  return createPromise;
+}
+
 async function handleSingleRequest(input) {
   const usageBefore = readUsageState();
   if (usageBefore.count >= DAILY_CAP) {
@@ -257,10 +325,17 @@ async function handleSingleRequest(input) {
   const models = buildModelChain(input, allowPro);
 
   const messages = Array.isArray(input.messages) ? input.messages : [];
-  const systemParts = messages
+  const rawSystemTexts = messages
     .filter(m => m && m.role === 'system')
-    .map(m => ({ text: String(m.content ?? '') }));
-  const contents = messages
+    .map(m => String(m.content ?? ''));
+  const combinedSystem = rawSystemTexts.join('\n');
+  const markerIdx = combinedSystem.indexOf(CACHE_BOUNDARY_MARKER);
+  const cacheableSystemPrefix = markerIdx >= MIN_CACHEABLE_PREFIX_CHARS ? combinedSystem.slice(0, markerIdx) : '';
+  const dynamicSystemTail = cacheableSystemPrefix
+    ? combinedSystem.slice(markerIdx + CACHE_BOUNDARY_MARKER.length).trim()
+    : '';
+  const systemParts = rawSystemTexts.map(txt => ({ text: txt }));
+  const baseContents = messages
     .filter(m => m && m.role !== 'system')
     .map(m => {
       const parts = [];
@@ -280,6 +355,7 @@ async function handleSingleRequest(input) {
         parts
       };
     });
+  const contents = baseContents.length ? baseContents : [{ role: 'user', parts: [{ text: String(input.prompt ?? '') }] }];
 
   const wantsJson = input.response_format?.type === 'json_object';
   const advisoryMode = isAdvisoryConversation(input);
@@ -315,9 +391,11 @@ async function handleSingleRequest(input) {
       const remainingBeforeModel = totalBudgetMs - (Date.now() - startedAt);
       if (remainingBeforeModel < 2_500) break;
 
-      const apiHost = VERTEX_LOCATION === 'global'
-        ? 'https://aiplatform.googleapis.com'
-        : `https://${encodeURIComponent(VERTEX_LOCATION)}-aiplatform.googleapis.com`;
+      const apiHost = (process.env.VERTEX_API_HOST_OVERRIDE ?? '').trim() || (
+        VERTEX_LOCATION === 'global'
+          ? 'https://aiplatform.googleapis.com'
+          : `https://${encodeURIComponent(VERTEX_LOCATION)}-aiplatform.googleapis.com`
+      );
       const endpoint =
         `${apiHost}/v1` +
         `/projects/${encodeURIComponent(project)}` +
@@ -328,25 +406,51 @@ async function handleSingleRequest(input) {
       const isProModel = /pro/i.test(model);
       const deepTask = isProModel && isHighReasoningTask(input);
       const thinkingLevel = deepTask ? 'MEDIUM' : 'LOW';
-      const reqPayload = isGemini3
-        ? {
-            ...payload,
+      let cachedContentName = cacheableSystemPrefix
+        ? await getOrCreateVertexCachedPrefix(apiHost, project, VERTEX_LOCATION, model, cacheableSystemPrefix, accessToken)
+        : null;
+
+      const buildRequestBody = (activeCacheName) => {
+        if (activeCacheName) {
+          const cachedContents = contents.map((c, idx) => {
+            if (idx === 0 && c.role === 'user' && dynamicSystemTail) {
+              return {
+                ...c,
+                parts: [{ text: `[LIVE_TURN_CONTEXT]\n${dynamicSystemTail}\n[/LIVE_TURN_CONTEXT]` }, ...c.parts]
+              };
+            }
+            return c;
+          });
+          return {
+            cachedContent: activeCacheName,
+            contents: cachedContents,
             generationConfig: {
               ...payload.generationConfig,
-              thinkingConfig: { thinkingLevel }
+              ...(isGemini3 ? { thinkingConfig: { thinkingLevel } } : {})
             }
-          }
-        : payload;
+          };
+        }
+        return isGemini3
+          ? {
+              ...payload,
+              generationConfig: {
+                ...payload.generationConfig,
+                thinkingConfig: { thinkingLevel }
+              }
+            }
+          : payload;
+      };
 
       let res;
       const hasNextFallback = modelIdx + 1 < models.length;
-      const maxAttempts = isProModel ? 1 : 2;
+      const maxAttempts = isProModel ? 2 : 2;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const remaining = totalBudgetMs - (Date.now() - startedAt);
         if (remaining < 2_000) break;
         const reserveForFallback = hasNextFallback ? 4_000 : 0;
         const perCallCap = deepTask ? 30_000 : (isProModel ? 26_000 : 22_000);
         const timeoutMs = Math.max(2_500, Math.min(perCallCap, remaining - reserveForFallback));
+        const reqPayload = buildRequestBody(cachedContentName);
         try {
           res = await fetch(endpoint, {
             method: 'POST',
@@ -360,18 +464,25 @@ async function handleSingleRequest(input) {
         } catch (fetchErr) {
           const isTimeout = fetchErr?.name === 'TimeoutError' || fetchErr?.name === 'AbortError';
           if (isTimeout && hasNextFallback) break;
-          if (attempt + 1 < maxAttempts) continue;
+          if (!isProModel && attempt + 1 < maxAttempts) continue;
           if (isProModel || hasNextFallback) break;
           throw fetchErr;
         }
         lastStatus = res.status;
+        if ((res.status === 400 || res.status === 404) && cachedContentName && attempt === 0) {
+          for (const [k, v] of contextCacheRegistry.entries()) {
+            if (v.name === cachedContentName) contextCacheRegistry.delete(k);
+          }
+          cachedContentName = null;
+          continue;
+        }
         if (res.status === 401 && attempt === 0) {
           try {
             accessToken = await acquireAccessToken(true);
             continue;
           } catch { /* fall through */ }
         }
-        if ((res.status === 429 || res.status === 503) && attempt + 1 < maxAttempts && (totalBudgetMs - (Date.now() - startedAt)) > 9_000) {
+        if (!isProModel && (res.status === 429 || res.status === 503) && attempt + 1 < maxAttempts && (totalBudgetMs - (Date.now() - startedAt)) > 9_000) {
           await new Promise(resolve => setTimeout(resolve, 1_000));
           continue;
         }

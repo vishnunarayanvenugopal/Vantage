@@ -5,6 +5,6 @@
   { "id": "l", "family": "volume", "toBase": 1000, "names": ["l", "litre", "litres", "liter", "liters"] },
   { "id": "tsp", "family": "volume", "toBase": 5, "household": true, "names": ["tsp", "tsps", "tap", "teaspoon", "teaspoons", "spoon", "spoons"] },
   { "id": "tbsp", "family": "volume", "toBase": 15, "household": true, "names": ["tbsp", "tbsps", "tablespoon", "tablespoons"] },
-  { "id": "cup", "family": "volume", "toBase": 240, "household": true, "names": ["cup", "cups"] },
-  { "id": "count", "family": "count", "toBase": 1, "names": ["count", "piece", "pieces", "pc", "pcs", "nos", "each", "item", "items", "slice", "slices", "egg", "eggs"] }
+  { "id": "cup", "family": "volume", "toBase": 240, "household": true, "names": ["cup", "cups", "glass", "glasses", "bowl", "bowls", "katori", "katoris"] },
+  { "id": "count", "family": "count", "toBase": 1, "names": ["count", "piece", "pieces", "pc", "pcs", "nos", "each", "item", "items", "slice", "slices", "egg", "eggs", "serving", "servings", "scoop", "scoops", "tablet", "tablets", "capsule", "capsules", "softgel", "softgels", "pill", "pills"] }
 ]

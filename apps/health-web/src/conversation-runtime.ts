@@ -2622,7 +2622,7 @@ async function modelLoop(
   } catch { /* knowledge is optional when the tables are missing */ }
   const activeView = turnCurrent.get(input) ?? input.current;
   const system = [
-    staticSystemPrefix(config, extraTools),
+    `${staticSystemPrefix(config, extraTools)}\n<!--DYNAMIC_TURN_CONTEXT-->`,
     advisoryTurn ? advisoryModeDirective : '',
     hypotheticalOnlyTurn
       ? 'IMPORTANT: The user is asking a hypothetical "how about / can I / should I" evaluation question and did NOT ask to log or save yet. Evaluate the numbers against their live totals and targets, and ask if they want to log it — do NOT call tracker.propose, entry.propose, or tracker.correct in this turn.'

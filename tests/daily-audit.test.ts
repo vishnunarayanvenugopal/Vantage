@@ -996,4 +996,58 @@ describe('generic daily AI audit engine (Reading tracker)', () => {
     expect(afterRowDeleted.pendingCount).toBe(0);
     expect(afterRowDeleted.items).toHaveLength(0);
   });
+
+  it('suppresses pure keyField rename findings when the stored row already uses an established canonical baseline name', async () => {
+    const pool = createAuditMemoryPool();
+    const owner = 'reader-canonical-key';
+    const table = await saveTracker(pool, workspace, owner, readingContract);
+
+    // Historical canonical series title "Foundation"
+    await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-15', book: 'Foundation', pages: 20, unit: 'pages', minutes: 30, shelf: 'Fiction' },
+      '2026-12-15T10:00:00.000Z', 'UTC', 'found-hist-1'
+    );
+    const todayRow = await saveEntry(
+      pool, workspace, owner, owner, table.id,
+      { on_date: '2026-12-20', book: 'Foundation', pages: 20, unit: 'pages', minutes: 30, shelf: 'Fiction' },
+      '2026-12-20T10:00:00.000Z', 'UTC', 'found-today-canon'
+    );
+    pool.exchanges.push({
+      id: randomUUID(),
+      workspace,
+      owner,
+      startedAt: new Date('2026-12-20T10:00:00.000Z'),
+      localDate: '2026-12-20',
+      timeZone: 'UTC',
+      channel: 'typed',
+      question: 'Read Asimov foundation bk 20 pages',
+      reply: 'Saved Foundation.',
+      outcome: 'answered',
+      tools: [{ name: 'tracker.propose' }]
+    });
+
+    const run = await runDailyAuditForUser(pool, workspace, owner, {
+      localDate: '2026-12-20',
+      generate: async () => ({
+        text: JSON.stringify({
+          findings: [
+            {
+              kind: 'update_entry',
+              confidence: 'high',
+              table: 'Reading',
+              entryId: todayRow.id,
+              reason: 'User typed Asimov foundation bk',
+              evidenceQuote: 'Asimov foundation bk',
+              proposedValues: { book: 'Asimov foundation bk' }
+            }
+          ]
+        }),
+        model: 'test-pro'
+      })
+    });
+
+    expect(run.newFindings).toBe(0);
+    expect(run.audit.pendingCount).toBe(0);
+  });
 });

@@ -869,6 +869,7 @@ const AUDIT_SYSTEM_PROMPT = [
   'Never flag normal questions, chart/view requests, pending proposals the user declined, or accurate rows.',
   'CRITICAL FOR delete_entry: NEVER propose delete_entry unless either (a) an identical duplicate row exists on targetDate with matching values, OR (b) the user explicitly asked to undo/delete/remove THAT EXACT item and never re-confirmed or re-logged it afterward. When a user says "Yes" or "Log them" to confirm a proposed item, that item IS supposed to be saved — NEVER confuse an earlier undo on different items with a later confirmed item! When an item was accidentally duplicated and the user said "undo" to remove the duplicate (leaving only the one original entry), that undo ALREADY succeeded — NEVER propose delete_entry on the remaining original entry! And when the user declined a proposed deletion ("No..."), NEVER re-propose deleting those rows! When an item IS present in todayEntries with the wrong quantity or unit, ALWAYS propose update_entry (never delete_entry).',
   'When a table has no keyField (a keyless daily reading/summary table) and already has a saved row on targetDate, an earlier number mentioned in todayExchanges that differs from the saved row was superseded by a later update — never propose create_entry for an earlier superseded reading.',
+  'NEVER propose update_entry that merely renames a row’s keyField away from an existing canonical name in keyBaselines back to raw or uncanonical phrasing when the row’s numbers are already accurate.',
   'Never flag legitimately zero-valued items whose primary derived numeric field has a 0 baseline.',
   'Keep values strictly aligned to the table field names and types. Return JSON only: {"findings":[{"kind":"update_entry|create_entry|delete_entry","confidence":"high|medium","table":"TableName","entryId":"uuid-or-null","reason":"concise explanation","evidenceQuote":"short user quote","proposedValues":{...}}]}'
 ].join('\n');
@@ -1628,6 +1629,24 @@ export async function runDailyAuditForUser(
 
       const diffs = buildDiffs(meta.contract, 'update_entry', existingEntry.values, parsedValues);
       if (diffs.length === 0) continue;
+
+      // Never flag a pure keyField rename when the stored row ALREADY uses an established canonical label from historical keyBaselines
+      // and the proposed label is NOT an established baseline (e.g., reverting a unified series label back to casual chat wording).
+      if (
+        meta.keyField &&
+        diffs.length === 1 &&
+        diffs[0]?.field === meta.keyField &&
+        baselines &&
+        baselines.size > 0
+      ) {
+        const beforeKeyNorm = normalizeKeyText(existingEntry.values[meta.keyField]);
+        const afterKeyNorm = normalizeKeyText(parsedValues[meta.keyField]);
+        const beforeIsEstablished = [...baselines.values()].some(b => normalizeKeyText(b.keyLabel) === beforeKeyNorm);
+        const afterIsEstablished = [...baselines.values()].some(b => normalizeKeyText(b.keyLabel) === afterKeyNorm);
+        if (beforeIsEstablished && !afterIsEstablished) {
+          continue;
+        }
+      }
 
       validatedItems.push({
         id: randomUUID(),

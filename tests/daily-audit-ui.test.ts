@@ -120,24 +120,24 @@ describe('daily audit notification banner & dedicated review panel', () => {
       await page.goto(`${origin}/personal-dashboard#compose`, { waitUntil: 'domcontentloaded' });
       await expect.poll(async () => page.locator('#journal').isVisible()).toBe(true);
 
-      // 1. Silent when clean
-      expect(await page.locator('#daily-audit-banner').isVisible()).toBe(false);
+      // 1. Silent when clean (no intrusive top banner exists, and header pill is hidden)
+      expect(await page.locator('#daily-audit-banner').count()).toBe(0);
       expect(await page.locator('#daily-audit-header-btn').isVisible()).toBe(false);
 
-      // 2. Flagged state surfaces notification banner & header pill, leaving chat untouched
+      // 2. Flagged state surfaces ONLY the compact header pill ("Review · N"), with no intrusive top banner and leaving chat untouched
       mode = 'flagged';
       await page.evaluate(`(async () => {
-        const mod = await import('/daily-audit-panel.js?v=m32');
+        const mod = await import('/daily-audit-panel.js?v=m33');
         await mod.refreshDailyAudit(true);
       })()`);
 
-      expect(await page.locator('#daily-audit-banner').isVisible()).toBe(true);
-      expect(await page.locator('#daily-audit-banner').textContent()).toContain('inaccurate data');
+      expect(await page.locator('#daily-audit-banner').count()).toBe(0);
       expect(await page.locator('#daily-audit-header-btn').isVisible()).toBe(true);
+      expect(await page.locator('#daily-audit-header-label').textContent()).toBe('Review · 1');
       expect((await page.locator('#compose-history').count()) > 0 ? (await page.locator('#compose-history').textContent() ?? '') : '').not.toContain('Dune');
 
-      // 3. Open dedicated review panel, tweak prepared value inline, and approve
-      await page.locator('#daily-audit-banner').getByRole('button', { name: /Review & approve/i }).click();
+      // 3. Click compact top header pill to open dedicated review panel, tweak prepared value inline, and approve
+      await page.locator('#daily-audit-header-btn').click();
       const dialog = page.locator('#daily-audit-dialog');
       expect(await dialog.isVisible()).toBe(true);
       expect(await dialog.textContent()).toContain('Reading');
@@ -155,9 +155,8 @@ describe('daily audit notification banner & dedicated review panel', () => {
         overrideValues: { minutes: 45 }
       });
 
-      // Banner & header badge go silent again once resolved
-      await expect.poll(async () => page.locator('#daily-audit-banner').isVisible()).toBe(false);
-      expect(await page.locator('#daily-audit-header-btn').isVisible()).toBe(false);
+      // Header badge goes silent again once resolved
+      await expect.poll(async () => page.locator('#daily-audit-header-btn').isVisible()).toBe(false);
     } finally {
       await browser?.close();
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));

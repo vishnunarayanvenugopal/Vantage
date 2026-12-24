@@ -13,10 +13,10 @@
   <link rel="stylesheet" href="/personal-compose.css?v=m35">
   <link rel="stylesheet" href="/personal-chat-chart.css?v=m30">
   <link rel="stylesheet" href="/quick-features.css?v=m35">
-  <link rel="stylesheet" href="/daily-audit-panel.css?v=m31">
+  <link rel="stylesheet" href="/daily-audit-panel.css?v=m33">
   <link rel="stylesheet" href="/voice-live.css?v=m15">
   <link rel="modulepreload" href="/personal-compose.js?v=m35">
-  <link rel="modulepreload" href="/daily-audit-panel.js?v=m32">
+  <link rel="modulepreload" href="/daily-audit-panel.js?v=m33">
   <link rel="modulepreload" href="/mobile-offline-queue.js">
   <link rel="modulepreload" href="/personal-chat-chart.js">
   <link rel="modulepreload" href="/legos/draw.js">
@@ -34,7 +34,7 @@
   <script type="module" src="/personal-dashboard.js?v=m36"></script>
   <script type="module" src="/onboarding-walkthrough.js?v=m30"></script>
   <script type="module" src="/quick-features.js?v=m31"></script>
-  <script type="module" src="/daily-audit-panel.js?v=m32"></script>
+  <script type="module" src="/daily-audit-panel.js?v=m33"></script>
   <script type="module" src="/voice-live.js?v=m31"></script>
   <script type="module" src="/document-import.js?v=m33"></script>
 </head>
@@ -83,21 +83,6 @@
     </div>
   </header>
   <main id="journal" hidden>
-    <div id="daily-audit-banner" class="da-banner" role="region" aria-label="Data check notification" hidden>
-      <div class="da-banner-body">
-        <span class="da-banner-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" focusable="false">
-            <path d="M12 3l7 3v5c0 4.8-3 8.9-7 10-4-1.1-7-5.2-7-10V6l7-3Z"/>
-            <path d="M12 8v4.5M12 15.8h.01"/>
-          </svg>
-        </span>
-        <p id="daily-audit-banner-message" class="da-banner-message">We analysed your recent entries and found inaccurate data — we have prepared corrections for you. Approve these changes?</p>
-      </div>
-      <div class="da-banner-actions">
-        <button id="daily-audit-banner-review" type="button" class="da-btn-primary">Review &amp; approve (0)</button>
-        <button id="daily-audit-banner-later" type="button" class="quiet da-btn-quiet">Later</button>
-      </div>
-    </div>
     <div class="journal-bar">
       <nav aria-label="Vantage pages">
         <a href="#boards" data-page="boards">Dashboards</a>

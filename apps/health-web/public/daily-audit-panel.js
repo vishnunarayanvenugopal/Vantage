@@ -269,13 +269,13 @@ function syncBannerAndHeader(audit) {
   const headerBtn = byId('daily-audit-header-btn');
   const headerLabel = byId('daily-audit-header-label');
   const banner = byId('daily-audit-banner');
-  const bannerMsg = byId('daily-audit-banner-message');
-  const bannerReviewBtn = byId('daily-audit-banner-review');
+
+  // Always keep any legacy big top banner hidden — only the compact header "Review · N" pill is shown.
+  if (banner) banner.hidden = true;
 
   const count = audit ? audit.pendingCount : 0;
   if (count <= 0) {
     if (headerBtn) headerBtn.hidden = true;
-    if (banner) banner.hidden = true;
     return;
   }
 
@@ -288,23 +288,6 @@ function syncBannerAndHeader(audit) {
   }
   if (headerLabel) {
     headerLabel.textContent = `Review · ${count}`;
-  }
-
-  if (bannerMsg) {
-    const message =
-      typeof audit?.notification?.message === 'string' && audit.notification.message.trim()
-        ? audit.notification.message.trim()
-        : DEFAULT_BANNER_MESSAGE;
-    bannerMsg.textContent = message;
-  }
-  if (bannerReviewBtn) {
-    bannerReviewBtn.textContent = `Review & approve (${count})`;
-  }
-
-  if (banner) {
-    const dismissedId = readSession(DISMISSED_SESSION_KEY);
-    const activeId = currentBatchSessionKey(audit);
-    banner.hidden = dismissedId === activeId;
   }
 }
 

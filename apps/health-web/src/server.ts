@@ -70,6 +70,7 @@ import {
   normalizeChannelList,
   normalizeDaysOfWeek,
   notificationPreferencesPatchSchema,
+  notifySyncedTableEntry,
   pullPendingOutbox,
   readNotificationPreferences,
   saveNotificationPreferences,
@@ -1728,11 +1729,12 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       return json(200, res);
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/reminders') {
-      const [preferences, reminders] = await Promise.all([
+      const [preferences, reminders, trackers] = await Promise.all([
         readNotificationPreferences(pool, session.workspace, session.username),
-        listReminders(pool, session.workspace, session.username)
+        listReminders(pool, session.workspace, session.username),
+        listTrackers(pool, session.workspace, session.username)
       ]);
-      return json(200, { preferences, reminders });
+      return json(200, { preferences, reminders, availableTables: trackers.map(t => t.name) });
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/devices/reminders/toggle') {
       const parsed = z.strictObject({
@@ -1756,12 +1758,13 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       return json(400, { error: 'Pass enabled or test' });
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/notifications/settings') {
-      const [preferences, reminders, pendingWebOutbox] = await Promise.all([
+      const [preferences, reminders, pendingWebOutbox, trackers] = await Promise.all([
         readNotificationPreferences(pool, session.workspace, session.username),
         listReminders(pool, session.workspace, session.username),
-        pullPendingOutbox(pool, session.workspace, session.username, 'web', 10)
+        pullPendingOutbox(pool, session.workspace, session.username, 'web', 10),
+        listTrackers(pool, session.workspace, session.username)
       ]);
-      return json(200, { preferences, reminders, pendingWebOutbox });
+      return json(200, { preferences, reminders, pendingWebOutbox, availableTables: trackers.map(t => t.name) });
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/preferences') {
       const parsed = notificationPreferencesPatchSchema.safeParse(await body(req, 8_192).catch(() => null));
@@ -1771,9 +1774,25 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         ...(parsed.data.checkinEnabled !== undefined ? { checkinEnabled: parsed.data.checkinEnabled } : {}),
         ...(parsed.data.morningTime !== undefined ? { morningTime: parsed.data.morningTime } : {}),
         ...(parsed.data.eveningTime !== undefined ? { eveningTime: parsed.data.eveningTime } : {}),
-        ...(parsed.data.timeZone !== undefined ? { timeZone: parsed.data.timeZone } : {})
+        ...(parsed.data.timeZone !== undefined ? { timeZone: parsed.data.timeZone } : {}),
+        ...(parsed.data.notifyEvents !== undefined ? { notifyEvents: parsed.data.notifyEvents } : {}),
+        ...(parsed.data.syncTables !== undefined ? { syncTables: parsed.data.syncTables } : {})
       });
       return json(200, { ok: true, preferences: saved });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/sync-preview') {
+      const parsed = z.strictObject({ table: z.string().trim().max(80).optional() }).safeParse(
+        await body(req, 4_096).catch(() => ({}))
+      );
+      const tableName = parsed.success ? parsed.data.table : undefined;
+      const sent = await notifySyncedTableEntry(pool, session.workspace, session.username, {
+        tableName,
+        sourceKind: 'system_sync',
+        sourceLabel: 'Auto-Synced',
+        forcePreview: true
+      });
+      if (!sent.sent) return json(404, { error: 'No recorded rows found to preview for that table.' });
+      return json(200, { ok: true, ...sent });
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/notifications/reminders') {
       const parsed = z.strictObject({
@@ -2569,10 +2588,19 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         }
         const now = new Date().toISOString();
         const keyForEntry = input.retryKey ?? input.idempotencyKey ?? `sheet-${now}-${Math.random().toString(16).slice(2)}`;
-        return json(200, await saveEntry(
+        const saved = await saveEntry(
           pool, session.workspace, session.username, session.username,
           input.trackerId, input.values ?? {}, now, 'UTC', keyForEntry
-        ));
+        );
+        const isManualSheet = keyForEntry.startsWith('sheet-') && !bearerToken;
+        void notifySyncedTableEntry(pool, session.workspace, session.username, {
+          trackerId: input.trackerId,
+          entryId: saved.id,
+          values: saved.values,
+          sourceKind: isManualSheet ? 'web_entry' : 'system_sync',
+          sourceLabel: isManualSheet ? 'Web Sheet' : 'Auto-Synced'
+        }).catch(() => null);
+        return json(200, saved);
       } catch (error) {
         if (error instanceof Error && error.message === 'idempotency conflict') throw error;
         return json(400, { error: error instanceof Error ? error.message : 'The row was not saved.' });
@@ -2589,10 +2617,19 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       }).parse(await body(req));
       const keyForEntry = input.idempotencyKey ?? input.retryKey;
       if (!keyForEntry) return json(400, { error: 'idempotencyKey or retryKey is required.' });
-      return json(200, await saveEntry(
+      const saved = await saveEntry(
         pool, session.workspace, session.username, session.username,
         trackerEntry[1]!, input.values, input.occurredAt, input.timeZone, keyForEntry
-      ));
+      );
+      const isManualSheet = keyForEntry.startsWith('sheet-') && !bearerToken;
+      void notifySyncedTableEntry(pool, session.workspace, session.username, {
+        trackerId: trackerEntry[1]!,
+        entryId: saved.id,
+        values: saved.values,
+        sourceKind: isManualSheet ? 'web_entry' : 'system_sync',
+        sourceLabel: isManualSheet ? 'Web Sheet' : 'Auto-Synced'
+      }).catch(() => null);
+      return json(200, saved);
     }
     if (mode === 'personal' && url.pathname === '/api/trackers/extract' && req.method === 'POST') {
       const input = z.strictObject({ trackerId: z.string().uuid(), text: z.string().trim().min(1).max(500), today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(await body(req));

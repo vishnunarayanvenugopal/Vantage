@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { dateInZone, shiftDate } from '@life-os/health-contracts';
 import { announceAlexaLimitIfEnabled } from './alexa-bridge.js';
+import { dispatchNotificationToChannels, readNotificationPreferences } from './reminder-notifications.js';
 import { addNote } from './user-notes.js';
 import {
   limitComparisons,
@@ -128,19 +129,36 @@ async function noticeForField(
   if (await sameNoticeRecently(pool, workspace, owner, comparison.label, comparison.relation)) return false;
   await addNote(pool, workspace, owner, `${comparison.label} ${comparison.total}, ${comparison.relation}`);
   try {
-    await announceAlexaLimitIfEnabled(
-      pool,
-      workspace,
-      owner,
-      {
-        table: contract.name,
-        label: comparison.label,
-        total: comparison.total,
-        limit: limit.value,
-        relation: comparison.relation
-      },
-      fetchImpl
-    );
+    const prefs = await readNotificationPreferences(pool, workspace, owner).catch(() => null);
+    if (!prefs || prefs.notifyEvents.goalAlerts !== false) {
+      await announceAlexaLimitIfEnabled(
+        pool,
+        workspace,
+        owner,
+        {
+          table: contract.name,
+          label: comparison.label,
+          total: comparison.total,
+          limit: limit.value,
+          relation: comparison.relation
+        },
+        fetchImpl
+      );
+      if (prefs && prefs.preferredChannels.some(c => c !== 'voice')) {
+        await dispatchNotificationToChannels(
+          pool,
+          workspace,
+          owner,
+          {
+            kind: 'notice',
+            title: `Goal Limit Notice — ${contract.name}`,
+            body: `${comparison.label} is at ${comparison.total} (${comparison.relation} target ${limit.value}).`
+          },
+          prefs.preferredChannels.filter(c => c !== 'voice'),
+          fetchImpl
+        );
+      }
+    }
   } catch {
     // Non-fatal: outbound speaker failures must never disrupt limit-notice recording.
   }

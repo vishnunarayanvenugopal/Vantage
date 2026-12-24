@@ -594,7 +594,9 @@ const toolInputSchema = z.object({
   person: z.string().trim().min(1).max(120).optional(),
   contact: z.string().trim().min(1).max(160).optional(),
   relation: z.string().trim().min(1).max(80).optional(),
-  alias: z.string().trim().min(1).max(80).optional()
+  alias: z.string().trim().min(1).max(80).optional(),
+  notifyEvents: z.record(z.string(), z.boolean()).optional(),
+  syncTables: z.array(z.string().trim().min(1).max(80)).max(60).nullable().optional()
 }).strip();
 type ToolInput = z.infer<typeof toolInputSchema>;
 type ToolOutcome = { summary: string; data?: unknown; ui?: ConversationUi; a2ui?: A2uiSurface[]; clarify?: ConversationClarify; download?: { days: number }; clearVisual?: boolean; saved?: boolean; table?: string; preview?: string };
@@ -1955,6 +1957,27 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       if (!et) return { summary: `Could not understand eveningTime “${args.eveningTime}”. Use HH:MM (e.g. "21:00").` };
       preferencesPatch.eveningTime = et;
       previewLines.push(`Set evening check-in time to ${formatTime12h(et)}.`);
+    }
+    if (args.notifyEvents && typeof args.notifyEvents === 'object') {
+      const ne: Partial<{ reminders: boolean; systemSync: boolean; goalAlerts: boolean; webEntries: boolean }> = {};
+      if (typeof args.notifyEvents.reminders === 'boolean') ne.reminders = args.notifyEvents.reminders;
+      if (typeof args.notifyEvents.systemSync === 'boolean') ne.systemSync = args.notifyEvents.systemSync;
+      if (typeof args.notifyEvents.goalAlerts === 'boolean') ne.goalAlerts = args.notifyEvents.goalAlerts;
+      if (typeof args.notifyEvents.webEntries === 'boolean') ne.webEntries = args.notifyEvents.webEntries;
+      if (Object.keys(ne).length) {
+        preferencesPatch.notifyEvents = ne;
+        previewLines.push(`Update notification event triggers (${Object.entries(ne).map(([k, v]) => `${k}=${v ? 'on' : 'off'}`).join(', ')}).`);
+      }
+    }
+    if (args.syncTables !== undefined) {
+      preferencesPatch.syncTables = args.syncTables === null ? null : args.syncTables;
+      previewLines.push(
+        args.syncTables === null
+          ? 'Notify on system syncs for all tables.'
+          : args.syncTables.length
+            ? `Notify on system syncs for: ${args.syncTables.join(', ')}.`
+            : 'Turn off per-table system sync notifications.'
+      );
     }
 
     const effectiveMorning = preferencesPatch.morningTime ?? prefs.morningTime;

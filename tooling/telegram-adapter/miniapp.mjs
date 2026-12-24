@@ -742,6 +742,7 @@ import { formatValue } from '/legos/format.js';
     remLoading: false,
     remPrefs: null,
     remItems: [],
+    remTables: [],
     remEditId: '',
     remTitle: '',
     remTime: '08:30',
@@ -1719,6 +1720,9 @@ import { formatValue } from '/legos/format.js';
       const d = await api('/api/reminders');
       state.remPrefs = d.preferences || { preferredChannels: ['messaging'] };
       state.remItems = Array.isArray(d.reminders) ? d.reminders : [];
+      state.remTables = Array.isArray(d.availableTables) && d.availableTables.length
+        ? d.availableTables
+        : ((state.home && Array.isArray(state.home.tables)) ? state.home.tables.map(t => t.name) : []);
     } catch (e) {
       state.remNotice = e.message || 'Unable to load reminders';
     } finally {
@@ -1743,6 +1747,92 @@ import { formatValue } from '/legos/format.js';
       state.remNotice = 'Saved preferred notification mode.';
     } catch (e) {
       state.remNotice = e.message || 'Failed to save mode';
+    }
+    render();
+  };
+
+  window.__toggleNotifyEvent = async function(evKey, checked) {
+    const prefs = state.remPrefs || {};
+    if (evKey === 'checkinEnabled') {
+      state.remPrefs = Object.assign({}, prefs, { checkinEnabled: Boolean(checked) });
+      try {
+        const r = await api('/api/reminders/preferences', {
+          method: 'POST',
+          body: JSON.stringify({ checkinEnabled: Boolean(checked) })
+        });
+        if (r.preferences) state.remPrefs = r.preferences;
+        state.remNotice = 'Updated daily check-in notifications.';
+      } catch (e) {
+        state.remNotice = e.message || 'Failed to update check-ins';
+      }
+      render();
+      return;
+    }
+    const prevEv = Object.assign(
+      { reminders: true, systemSync: true, goalAlerts: true, webEntries: false },
+      prefs.notifyEvents || {}
+    );
+    prevEv[evKey] = Boolean(checked);
+    state.remPrefs = Object.assign({}, prefs, { notifyEvents: prevEv });
+    try {
+      const r = await api('/api/reminders/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ notifyEvents: prevEv })
+      });
+      if (r.preferences) state.remPrefs = r.preferences;
+      state.remNotice = 'Saved notification event selection.';
+    } catch (e) {
+      state.remNotice = e.message || 'Failed to save event selection';
+    }
+    render();
+  };
+
+  window.__toggleSyncTableFilter = async function(tableName) {
+    const prefs = state.remPrefs || {};
+    const allTables = (state.remTables && state.remTables.length)
+      ? state.remTables
+      : ((state.home && Array.isArray(state.home.tables)) ? state.home.tables.map(t => t.name) : []);
+    let nextSyncTables = null;
+    if (tableName === '__all__') {
+      nextSyncTables = null;
+    } else {
+      const cur = Array.isArray(prefs.syncTables) ? prefs.syncTables.slice() : allTables.slice();
+      const idx = cur.findIndex(n => String(n).toLowerCase() === String(tableName).toLowerCase());
+      if (idx >= 0) cur.splice(idx, 1);
+      else cur.push(tableName);
+      nextSyncTables = (allTables.length > 0 && cur.length >= allTables.length) ? null : cur;
+    }
+    state.remPrefs = Object.assign({}, prefs, { syncTables: nextSyncTables });
+    try {
+      const r = await api('/api/reminders/preferences', {
+        method: 'POST',
+        body: JSON.stringify({ syncTables: nextSyncTables })
+      });
+      if (r.preferences) state.remPrefs = r.preferences;
+      state.remNotice = nextSyncTables === null
+        ? 'Auto-sync notifications enabled for all tables.'
+        : (nextSyncTables.length ? ('Auto-sync notifications active for ' + nextSyncTables.length + ' table(s).') : 'Auto-sync notifications muted across tables.');
+    } catch (e) {
+      state.remNotice = e.message || 'Failed to save table filter';
+    }
+    render();
+  };
+
+  window.__sendSyncPreviewCard = async function() {
+    const sel = document.getElementById('ma-sync-preview-table');
+    const tbl = sel && sel.value ? sel.value : '';
+    state.remNotice = 'Sending visual summary card to your preferred channel…';
+    render();
+    try {
+      const r = await api('/api/reminders/sync-preview', {
+        method: 'POST',
+        body: JSON.stringify(tbl ? { table: tbl } : {})
+      });
+      state.remNotice = r && r.sent
+        ? ('✅ Visual summary card for "' + (r.tableName || tbl || 'latest entry') + '" sent!')
+        : 'No stored rows found on that table yet.';
+    } catch (e) {
+      state.remNotice = e.message || 'Could not send preview card';
     }
     render();
   };
@@ -1848,11 +1938,20 @@ import { formatValue } from '/legos/format.js';
   };
 
   function renderRemindersView() {
-    const chs = (state.remPrefs && Array.isArray(state.remPrefs.preferredChannels))
-      ? state.remPrefs.preferredChannels
-      : ['messaging'];
+    const prefs = state.remPrefs || {};
+    const chs = Array.isArray(prefs.preferredChannels) ? prefs.preferredChannels : ['messaging'];
+    const ev = Object.assign(
+      { reminders: true, systemSync: true, goalAlerts: true, webEntries: false },
+      prefs.notifyEvents || {}
+    );
+    const allTables = (state.remTables && state.remTables.length)
+      ? state.remTables
+      : ((state.home && Array.isArray(state.home.tables)) ? state.home.tables.map(t => t.name) : []);
+    const syncTables = Array.isArray(prefs.syncTables) ? prefs.syncTables : null;
+    const inpStyle = 'background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 10px;font-size:13px;';
+
     let html = '<div class="top">' +
-      '<div><div class="brand">🔔 Reminders & Alerts</div><div class="sub">Add, modify, pause, test or delete reminders</div></div>' +
+      '<div><div class="brand">🔔 Reminders & Alerts</div><div class="sub">Choose what notifies you & manage scheduled reminders</div></div>' +
       '<button class="btn-ghost" type="button" onclick="__backToPicker()">← Back</button>' +
     '</div>';
 
@@ -1869,7 +1968,40 @@ import { formatValue } from '/legos/format.js';
       '</div>' +
     '</div>';
 
-    const inpStyle = 'background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 10px;font-size:13px;';
+    html += '<div class="card" style="margin-bottom:10px">' +
+      '<div class="card-title" style="font-size:13.5px;margin-bottom:4px">What to Notify Me About</div>' +
+      '<div class="muted" style="font-size:11.5px;margin-bottom:8px">Pick which events send proactive messages or visual summary cards:</div>' +
+      '<div style="display:flex;flex-direction:column;gap:7px;font-size:12.5px">' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ' + (ev.reminders ? 'checked' : '') + ' onchange="__toggleNotifyEvent(\\'reminders\\', this.checked)"> <span><b>Scheduled reminders</b> (with 1-tap Done & Log / Snooze)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ' + (ev.systemSync ? 'checked' : '') + ' onchange="__toggleNotifyEvent(\\'systemSync\\', this.checked)"> <span><b>System & device sync cards</b> (visual summary card whenever external sensors/connectors record a row)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ' + (ev.goalAlerts ? 'checked' : '') + ' onchange="__toggleNotifyEvent(\\'goalAlerts\\', this.checked)"> <span><b>Goal & limit alerts</b> (when an entry crosses a table ceiling or hits a milestone)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ' + (ev.webEntries ? 'checked' : '') + ' onchange="__toggleNotifyEvent(\\'webEntries\\', this.checked)"> <span><b>Manual web sheet entries</b> (also send card when added via browser form)</span></label>' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ' + (prefs.checkinEnabled ? 'checked' : '') + ' onchange="__toggleNotifyEvent(\\'checkinEnabled\\', this.checked)"> <span><b>Morning & evening check-ins</b></span></label>' +
+      '</div>';
+
+    if (allTables.length > 0 && (ev.systemSync || ev.webEntries)) {
+      const allActive = syncTables === null;
+      html += '<div style="margin-top:10px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.08)">' +
+        '<div style="font-size:12px;font-weight:700;margin-bottom:6px">Tables Sending Auto-Sync Visual Cards:</div>' +
+        '<div class="chips">' +
+          '<button type="button" class="' + (allActive ? 'pill' : 'chip') + '" onclick="__toggleSyncTableFilter(\\'__all__\\')">' + (allActive ? '✓ All Tables' : 'All Tables') + '</button>';
+      for (const tbl of allTables) {
+        const on = allActive || syncTables.some(n => String(n).toLowerCase() === String(tbl).toLowerCase());
+        const tJson = JSON.stringify(tbl).replace(/"/g, '&quot;');
+        html += '<button type="button" class="' + (on ? 'pill' : 'chip') + '" onclick="__toggleSyncTableFilter(' + tJson + ')">' + (on ? '✓ ' : '') + esc(tbl) + '</button>';
+      }
+      html += '</div>' +
+        '<div style="display:flex;gap:8px;margin-top:10px;align-items:center">' +
+          '<select id="ma-sync-preview-table" style="flex:1;' + inpStyle + '">';
+      for (const tbl of allTables) {
+        html += '<option value="' + esc(tbl) + '">' + esc(tbl) + '</option>';
+      }
+      html += '</select>' +
+          '<button class="btn-ghost" type="button" onclick="__sendSyncPreviewCard()">⚡ Preview Card</button>' +
+        '</div>' +
+      '</div>';
+    }
+    html += '</div>';
     html += '<div class="card" style="margin-bottom:12px;border-color:' + (state.remEditId ? 'var(--accent)' : 'var(--border)') + '">' +
       '<div class="row-between" style="margin-bottom:8px"><span class="card-title" style="font-size:13.5px">' +
         (state.remEditId ? '✏️ Modify Reminder' : '➕ Add New Reminder') +
@@ -2548,6 +2680,22 @@ export function startTelegramMiniAppServer({
         },
         body: JSON.stringify({ id: body.id }),
         signal: AbortSignal.timeout(12_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/reminders/sync-preview') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/notifications/sync-preview`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify(body.table ? { table: String(body.table) } : {}),
+        signal: AbortSignal.timeout(15_000)
       });
       const data = await r.json().catch(() => ({}));
       return sendJson(r.status, data);

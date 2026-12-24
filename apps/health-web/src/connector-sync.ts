@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { readTableSettings, saveTableSettings, settingsConnector, type SettingsConnector } from './table-settings.js';
+import { notifySyncedTableEntry } from './reminder-notifications.js';
 import { listTrackers, saveEntry } from './trackers.js';
 
 /**
@@ -384,6 +385,7 @@ export async function syncConnectorSamples(
   let synced = 0;
   let updated = 0;
   let skipped = 0;
+  const affectedTrackers = new Map<string, { entryId: string; source: string }>();
 
   for (const sample of samples) {
     const targets = byKey.get(`${sample.source}:${sample.metricKey}`);
@@ -409,8 +411,9 @@ export async function syncConnectorSamples(
           [JSON.stringify(values), existing.rows[0].id]
         );
         updated += 1;
+        affectedTrackers.set(tracker.id, { entryId: existing.rows[0].id, source: sample.source });
       } else {
-        await saveEntry(
+        const saved = await saveEntry(
           pool,
           workspace,
           owner,
@@ -422,8 +425,18 @@ export async function syncConnectorSamples(
           sample.retryKey
         );
         synced += 1;
+        affectedTrackers.set(tracker.id, { entryId: saved.id, source: sample.source });
       }
     }
+  }
+
+  for (const [trackerId, info] of affectedTrackers.entries()) {
+    void notifySyncedTableEntry(pool, workspace, owner, {
+      trackerId,
+      entryId: info.entryId,
+      sourceKind: 'system_sync',
+      sourceLabel: `Synced (${info.source})`
+    }).catch(() => undefined);
   }
 
   return { synced, updated, skipped };

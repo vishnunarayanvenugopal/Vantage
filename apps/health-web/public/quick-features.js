@@ -2177,6 +2177,10 @@
         void saveNotificationPrefsUi();
         return;
       }
+      if (target.closest('#notif-preview-sync-btn')) {
+        void sendSyncPreviewFromUi();
+        return;
+      }
       if (target.closest('#notif-browser-perm-btn')) {
         void requestBrowserNotifPermission();
         return;
@@ -2421,6 +2425,34 @@
     }
   }
 
+  let availableNotifTables = [];
+
+  function renderNotifSyncTablesList(tables, syncTables) {
+    const wrap = document.getElementById('notif-sync-tables-wrap');
+    const list = document.getElementById('notif-sync-tables-list');
+    availableNotifTables = Array.isArray(tables) ? tables : [];
+    if (!wrap || !list) return;
+    if (!availableNotifTables.length) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    list.textContent = '';
+    const allActive = !Array.isArray(syncTables);
+    for (const tbl of availableNotifTables) {
+      const checked = allActive || syncTables.some((n) => String(n).toLowerCase() === String(tbl).toLowerCase());
+      const lbl = document.createElement('label');
+      lbl.className = 'memory-learn';
+      const inp = document.createElement('input');
+      inp.type = 'checkbox';
+      inp.checked = checked;
+      inp.setAttribute('data-notif-sync-table', tbl);
+      lbl.appendChild(inp);
+      lbl.appendChild(document.createTextNode(` ${tbl}`));
+      list.appendChild(lbl);
+    }
+  }
+
   async function loadNotificationSettings() {
     try {
       const res = await fetch('/api/v1/notifications/settings', { credentials: 'same-origin' });
@@ -2428,12 +2460,22 @@
       const data = await res.json();
       const prefs = data.preferences || {};
       const chs = Array.isArray(prefs.preferredChannels) ? prefs.preferredChannels : [];
+      const ev = prefs.notifyEvents || {};
       const msgEl = document.getElementById('notif-ch-messaging');
       const voiceEl = document.getElementById('notif-ch-voice');
       const webEl = document.getElementById('notif-ch-web');
+      const evRemEl = document.getElementById('notif-ev-reminders');
+      const evSyncEl = document.getElementById('notif-ev-sync');
+      const evGoalsEl = document.getElementById('notif-ev-goals');
+      const evWebEl = document.getElementById('notif-ev-web');
       if (msgEl) msgEl.checked = chs.includes('messaging');
       if (voiceEl) voiceEl.checked = chs.includes('voice');
       if (webEl) webEl.checked = chs.includes('web');
+      if (evRemEl) evRemEl.checked = ev.reminders !== false;
+      if (evSyncEl) evSyncEl.checked = ev.systemSync !== false;
+      if (evGoalsEl) evGoalsEl.checked = ev.goalAlerts !== false;
+      if (evWebEl) evWebEl.checked = Boolean(ev.webEntries);
+      renderNotifSyncTablesList(data.availableTables || [], prefs.syncTables ?? null);
       renderRemindersList(data.reminders || []);
       renderWebOutboxBanner(data.pendingWebOutbox || []);
     } catch {
@@ -2450,18 +2492,64 @@
       setRemindersStatus('Select at least one notification mode.');
       return;
     }
+    const notifyEvents = {
+      reminders: Boolean(document.getElementById('notif-ev-reminders')?.checked),
+      systemSync: Boolean(document.getElementById('notif-ev-sync')?.checked),
+      goalAlerts: Boolean(document.getElementById('notif-ev-goals')?.checked),
+      webEntries: Boolean(document.getElementById('notif-ev-web')?.checked)
+    };
+    let syncTables = null;
+    if (availableNotifTables.length > 0) {
+      const boxes = [...document.querySelectorAll('input[data-notif-sync-table]')];
+      const ticked = boxes
+        .filter((b) => b instanceof HTMLInputElement && b.checked)
+        .map((b) => b.getAttribute('data-notif-sync-table') || '')
+        .filter(Boolean);
+      syncTables = ticked.length >= availableNotifTables.length ? null : ticked;
+    }
     const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
     try {
       const res = await fetch('/api/v1/notifications/preferences', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ preferredChannels: channels, timeZone: localZone })
+        body: JSON.stringify({
+          preferredChannels: channels,
+          notifyEvents,
+          syncTables,
+          timeZone: localZone
+        })
       });
-      if (!res.ok) throw new Error('Unable to save preferred notification mode.');
-      setRemindersStatus('Preferred notification mode saved.');
+      if (!res.ok) throw new Error('Unable to save notification preferences.');
+      setRemindersStatus('Notification channels, events & table selection saved.');
     } catch (err) {
       setRemindersStatus(err instanceof Error ? err.message : 'Unable to save.');
+    }
+  }
+
+  async function sendSyncPreviewFromUi() {
+    const ticked = [...document.querySelectorAll('input[data-notif-sync-table]')]
+      .filter((b) => b instanceof HTMLInputElement && b.checked)
+      .map((b) => b.getAttribute('data-notif-sync-table') || '')
+      .filter(Boolean);
+    const chosenTable = ticked[0] || availableNotifTables[0] || '';
+    setRemindersStatus('Sending visual sync summary card to your preferred channel…');
+    try {
+      const res = await fetch('/api/v1/notifications/sync-preview', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(chosenTable ? { table: chosenTable } : {})
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not send preview card.');
+      setRemindersStatus(
+        data.sent
+          ? `Sent visual summary card for "${data.tableName || chosenTable || 'latest entry'}"!`
+          : 'No stored rows found yet to preview.'
+      );
+    } catch (err) {
+      setRemindersStatus(err instanceof Error ? err.message : 'Preview failed.');
     }
   }
 

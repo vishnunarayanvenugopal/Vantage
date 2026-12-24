@@ -570,6 +570,87 @@ async function deliverPendingOutboxOnce() {
         let plain = '';
         let replyMarkup = undefined;
 
+        if (item.kind === 'entry_sync') {
+          const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
+          const tblName = String(vp.tableName || item.title || 'Table').replace(/\s+Recorded$/i, '').trim() || 'Table';
+          const recDate = String(vp.recordedDate || '').trim();
+          const recTime = String(vp.recordedTime || '').trim();
+          const srcLbl = String(vp.sourceLabel || 'Auto-Synced').trim();
+          const metrics = Array.isArray(vp.metrics) ? vp.metrics : [];
+          const labels = Array.isArray(vp.labels) ? vp.labels : [];
+
+          const hLines = [
+            `⚡ <b>${escapeTgHtml(tblName)} Recorded</b> · <i>${escapeTgHtml(srcLbl)}</i>`,
+            recDate ? `<code>${escapeTgHtml(recDate)}${recTime ? ' ' + escapeTgHtml(recTime) : ''}</code>` : ''
+          ].filter(Boolean);
+          const pLines = [
+            `⚡ ${tblName} Recorded (${srcLbl})`,
+            recDate ? `${recDate}${recTime ? ' ' + recTime : ''}` : ''
+          ].filter(Boolean);
+
+          for (const lb of labels.slice(0, 3)) {
+            hLines.push(`• ${escapeTgHtml(lb.label)}: <b>${escapeTgHtml(lb.value)}</b>`);
+            pLines.push(`• ${lb.label}: ${lb.value}`);
+          }
+          if (metrics.length > 0) {
+            hLines.push('');
+            pLines.push('');
+            for (const m of metrics.slice(0, 10)) {
+              const dTxt = m.deltaDisplay ? ` <code>${escapeTgHtml(m.deltaDisplay)}</code>` : '';
+              const avgTxt = m.avg7Display ? ` <i>(7d: ${escapeTgHtml(m.avg7Display)})</i>` : '';
+              hLines.push(`• ${escapeTgHtml(m.label)}: <b>${escapeTgHtml(m.valueDisplay)}</b>${dTxt}${avgTxt}`);
+              pLines.push(`• ${m.label}: ${m.valueDisplay}${m.deltaDisplay ? ' (' + m.deltaDisplay + ')' : ''}${m.avg7Display ? ' [7d: ' + m.avg7Display + ']' : ''}`);
+            }
+            if (metrics.length > 10) {
+              hLines.push(`<i>+${metrics.length - 10} more metrics on visual card</i>`);
+            }
+          } else if (item.body) {
+            hLines.push('', escapeTgHtml(item.body));
+            pLines.push('', item.body);
+          }
+
+          html = hLines.join('\n').slice(0, 960);
+          plain = pLines.join('\n').slice(0, 960);
+          replyMarkup = {
+            inline_keyboard: [
+              [
+                {
+                  text: `📊 Open ${tblName.slice(0, 18)}`,
+                  web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?tracker=${encodeURIComponent(tblName)}` }
+                },
+                {
+                  text: '🔔 Alert Settings',
+                  web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=reminders` }
+                }
+              ]
+            ]
+          };
+
+          if (metrics.length > 0) {
+            let pngPath = '';
+            try {
+              pngPath = await renderEntrySyncPng(vp, linked.username);
+              const photoSent = await tgSendPhoto(chatId, pngPath, html, plain, replyMarkup).catch(() => null);
+              if (photoSent?.ok) {
+                deliveredIds.push(item.id);
+                continue;
+              }
+            } catch (err) {
+              console.error('[vantage-telegram] entry_sync card fallback:', err instanceof Error ? err.message : String(err));
+            } finally {
+              if (pngPath) {
+                try { unlinkSync(pngPath); } catch { /* ignore */ }
+              }
+            }
+          }
+
+          const sentFallback = await tgSendRichMessage(chatId, html, plain, replyMarkup).catch(() => null);
+          if (sentFallback?.ok) {
+            deliveredIds.push(item.id);
+          }
+          continue;
+        }
+
         if (item.kind === 'location_ping') {
           html = `📍 <b>${escapeTgHtml(item.title)}</b>\n\n${escapeTgHtml(item.body || 'Tap below to refresh and send your plain-text location.')}`;
           plain = `📍 ${item.title}\n\n${item.body || ''}`;
@@ -1009,6 +1090,19 @@ async function renderSnapshotPng(snapshot, headline) {
       resolve(null);
     });
     child.stdin?.write(JSON.stringify({ ...snapshot, headline }));
+    child.stdin?.end();
+  });
+  return outPng;
+}
+
+async function renderEntrySyncPng(visualPayload, username = '') {
+  const outPng = join(tmpdir(), `vantage-sync-card-${randomUUID()}.png`);
+  await new Promise((resolve, reject) => {
+    const child = execFile('python3', [CARD_RENDERER_PATH, outPng], { timeout: 10_000 }, err => {
+      if (err) return reject(err);
+      resolve(null);
+    });
+    child.stdin?.write(JSON.stringify({ mode: 'entry_sync', username, ...visualPayload }));
     child.stdin?.end();
   });
   return outPng;
@@ -1926,36 +2020,48 @@ async function handleCallbackQuery(cb) {
     const parts = data.split(':');
     const code = parts[1];
     const outboxId = parts[2];
-    const msgId = cq.message?.message_id;
+    const msgId = cb.message?.message_id;
+    const origPlain = String(cb.message?.text || cb.message?.caption || '').split('\n').filter(Boolean);
+    const fallbackTitle = origPlain.length > 1 ? origPlain[1] : 'Reminder';
     if (!outboxId) return;
 
     if (code === 's') {
       const mins = Number.parseInt(parts[3] || '30', 10) || 30;
       const acted = await vantageActOutbox(linked.token, outboxId, 'snooze', mins);
-      const label = acted?.title ? `<b>${escapeTgHtml(acted.title)}</b>` : 'Reminder';
+      const cleanTitle = acted?.title || fallbackTitle;
+      const label = `<b>${escapeTgHtml(cleanTitle)}</b>`;
       await tgEditRichMessage(
         chatId,
         msgId,
         `⏰ Snoozed ${label} for <b>${mins} min</b>.`,
-        `Snoozed for ${mins} min.`
+        `Snoozed ${cleanTitle} for ${mins} min.`,
+        { inline_keyboard: [] }
       );
       return;
     }
 
     const acted = await vantageActOutbox(linked.token, outboxId, 'done', 30);
-    const label = acted?.title ? `<b>${escapeTgHtml(acted.title)}</b>` : 'Reminder';
+    const cleanTitle = acted?.title || fallbackTitle;
+    const label = `<b>${escapeTgHtml(cleanTitle)}</b>`;
     if (code === 'l' && acted?.logPrompt) {
       await tgEditRichMessage(
         chatId,
         msgId,
         `✅ Marked ${label} done &amp; logging to Vantage…`,
-        `Marked done & logging to Vantage…`
+        `Marked ${cleanTitle} done & logging to Vantage…`,
+        { inline_keyboard: [] }
       );
       enqueueCoalescedTurn(chatId, tgUser.id, acted.logPrompt, { immediate: true });
       return;
     }
 
-    await tgEditRichMessage(chatId, msgId, `✅ Completed: ${label}`, 'Completed!');
+    await tgEditRichMessage(
+      chatId,
+      msgId,
+      `✅ Completed: ${label}`,
+      `Completed: ${cleanTitle}`,
+      { inline_keyboard: [] }
+    );
     return;
   }
 
@@ -1963,7 +2069,7 @@ async function handleCallbackQuery(cb) {
     const parts = data.split(':');
     const code = parts[1];
     const remId = parts[2];
-    const msgId = cq.message?.message_id;
+    const msgId = cb.message?.message_id;
     if (!remId) return;
     if (code === 't') {
       await vantageToggleReminder(linked.token, { id: remId, test: true });

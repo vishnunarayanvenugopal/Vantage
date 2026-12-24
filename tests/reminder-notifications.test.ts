@@ -12,7 +12,9 @@ import {
   normalizeChannelList,
   normalizeDaysOfWeek,
   normalizeTimeOfDay,
+  notifySyncedTableEntry,
   pullPendingOutbox,
+  readNotificationPreferences,
   runScheduledReminders,
   saveNotificationPreferences
 } from '../apps/health-web/src/reminder-notifications.js';
@@ -37,6 +39,16 @@ function createFakeNotificationPool(): Pool {
     }
     if (sql.startsWith('INSERT INTO notification_preferences')) {
       const key = `${params[0]}:${params[1]}`;
+      let parsedEvents: unknown = { reminders: true, systemSync: true, goalAlerts: true, webEntries: false };
+      if (typeof params[7] === 'string') {
+        try {
+          parsedEvents = JSON.parse(params[7]);
+        } catch {
+          // keep default
+        }
+      } else if (params[7]) {
+        parsedEvents = params[7];
+      }
       const row = {
         workspace: params[0],
         owner: params[1],
@@ -45,6 +57,8 @@ function createFakeNotificationPool(): Pool {
         morning_time: params[4],
         evening_time: params[5],
         time_zone: params[6],
+        notify_events: parsedEvents,
+        sync_tables: params[8] ?? null,
         updated_at: new Date()
       };
       prefs.set(key, row);
@@ -103,24 +117,87 @@ function createFakeNotificationPool(): Pool {
       return { rows: [], rowCount: 1 };
     }
     if (sql.startsWith('INSERT INTO notification_outbox')) {
+      const isVoice = sql.includes("VALUES ($1, $2, $3, 'voice'");
+      let parsedPayload: Record<string, unknown> = {};
+      const rawJson = isVoice ? params[9] : params[10];
+      if (typeof rawJson === 'string') {
+        try {
+          parsedPayload = JSON.parse(rawJson);
+        } catch {
+          parsedPayload = {};
+        }
+      }
       const row: Record<string, unknown> = {
         id: params[0],
         workspace: params[1],
         owner: params[2],
-        channel: params[3],
-        kind: params[4],
-        reminder_id: params[5],
-        title: params[6],
-        body: params[7],
-        scheduled_for: params[8],
-        log_prompt: params[9],
-        status: params[10] ?? 'pending',
+        channel: isVoice ? 'voice' : params[3],
+        kind: isVoice ? params[3] : params[4],
+        reminder_id: isVoice ? params[4] : params[5],
+        title: isVoice ? params[5] : params[6],
+        body: isVoice ? params[6] : params[7],
+        scheduled_for: isVoice ? params[7] : params[8],
+        log_prompt: isVoice ? params[8] : params[9],
+        payload: parsedPayload,
+        status: isVoice ? 'delivered' : (params[11] ?? 'pending'),
         created_at: new Date(),
-        delivered_at: null,
+        delivered_at: isVoice ? new Date() : null,
         acted_at: null
       };
       outbox.set(String(row.id), row);
       return { rows: [row], rowCount: 1 };
+    }
+    if (sql.startsWith('SELECT 1 FROM notification_outbox')) {
+      const hit = [...outbox.values()].find(
+        o =>
+          o.workspace === params[0] &&
+          o.owner === params[1] &&
+          o.kind === 'entry_sync' &&
+          (o.payload as Record<string, unknown> | undefined)?.entryId === params[2]
+      );
+      return { rows: hit ? [{ '?column?': 1 }] : [], rowCount: hit ? 1 : 0 };
+    }
+    if (sql.includes('FROM tracker_contracts WHERE workspace=$1 AND owner=$2')) {
+      const list = [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          version: 1,
+          name: 'Reading',
+          timeField: 'on_date',
+          fields: [
+            { name: 'on_date', label: 'Date', type: 'date', required: true },
+            { name: 'at_time', label: 'Time', type: 'time', required: false },
+            { name: 'shelf', label: 'Shelf', type: 'text', required: false },
+            {
+              name: 'pages',
+              label: 'Pages',
+              type: 'number',
+              unit: 'p',
+              required: false,
+              limit: { value: 40, direction: 'at-least', period: 'day' }
+            },
+            { name: 'chapters', label: 'Chapters', type: 'count', required: false }
+          ]
+        }
+      ];
+      return { rows: list, rowCount: list.length };
+    }
+    if (sql.includes('FROM tracker_entries e JOIN tracker_contracts c ON c.id = e.tracker_id')) {
+      const entries = [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          values: { on_date: '2026-12-24', at_time: '06:45', shelf: 'Top', pages: 48, chapters: 3 },
+          occurredAt: new Date('2026-12-24T01:15:00.000Z'),
+          timeZone: 'Asia/Kolkata'
+        },
+        {
+          id: '33333333-3333-4333-8333-333333333333',
+          values: { on_date: '2026-12-23', at_time: '07:00', shelf: 'Top', pages: 36, chapters: 2 },
+          occurredAt: new Date('2026-12-23T01:30:00.000Z'),
+          timeZone: 'Asia/Kolkata'
+        }
+      ];
+      return { rows: entries, rowCount: entries.length };
     }
     if (sql.startsWith('SELECT * FROM notification_outbox')) {
       const list = [...outbox.values()].filter(
@@ -269,5 +346,69 @@ describe('generic multi-channel reminders and notification outbox', () => {
     const reQueued = await pullPendingOutbox(pool, ws, owner, 'messaging');
     expect(reQueued).toHaveLength(1);
     expect(reQueued[0]!.title).toBe('Read 25 pages');
+  });
+
+  it('builds generic entry_sync visual summary payloads with delta and 7-day rolling averages and obeys user event & table filters', async () => {
+    const pool = createFakeNotificationPool();
+    const ws = 'personal-0000000000000100';
+    const owner = 'reader';
+
+    await saveNotificationPreferences(pool, ws, owner, {
+      preferredChannels: ['messaging'],
+      notifyEvents: { reminders: true, systemSync: true, goalAlerts: true, webEntries: false },
+      syncTables: ['Reading']
+    });
+    const savedPrefs = await readNotificationPreferences(pool, ws, owner);
+    expect(savedPrefs.notifyEvents.systemSync).toBe(true);
+    expect(savedPrefs.syncTables).toEqual(['Reading']);
+
+    // Web entries are muted by default when webEntries === false
+    const mutedWeb = await notifySyncedTableEntry(pool, ws, owner, {
+      tableName: 'Reading',
+      entryId: '22222222-2222-4222-8222-222222222222',
+      sourceKind: 'web_entry'
+    });
+    expect(mutedWeb.sent).toBe(false);
+
+    // System sync on an enabled table emits an entry_sync outbox payload with delta & 7d average
+    const synced = await notifySyncedTableEntry(pool, ws, owner, {
+      tableName: 'Reading',
+      entryId: '22222222-2222-4222-8222-222222222222',
+      sourceKind: 'system_sync',
+      sourceLabel: 'Auto-Synced'
+    });
+    expect(synced.sent).toBe(true);
+    expect(synced.tableName).toBe('Reading');
+
+    const pending = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.kind).toBe('entry_sync');
+    const vp = pending[0]!.payload as {
+      tableName: string;
+      metrics: Array<{ field: string; valueDisplay: string; deltaDisplay: string; avg7Display: string; deltaTone: string }>;
+    };
+    expect(vp.tableName).toBe('Reading');
+    const pagesMetric = vp.metrics.find(m => m.field === 'pages');
+    expect(pagesMetric?.valueDisplay).toBe('48 p');
+    expect(pagesMetric?.deltaDisplay).toBe('↑ +12 p');
+    expect(pagesMetric?.avg7Display).toBe('42 p');
+    expect(pagesMetric?.deltaTone).toBe('good');
+
+    // Duplicate sync of same entryId within 90s is suppressed
+    const dup = await notifySyncedTableEntry(pool, ws, owner, {
+      tableName: 'Reading',
+      entryId: '22222222-2222-4222-8222-222222222222',
+      sourceKind: 'system_sync'
+    });
+    expect(dup.sent).toBe(false);
+
+    // Muting Reading via syncTables filter suppresses non-preview sync notifications
+    await saveNotificationPreferences(pool, ws, owner, { syncTables: ['Archive'] });
+    const filteredOut = await notifySyncedTableEntry(pool, ws, owner, {
+      tableName: 'Reading',
+      entryId: '33333333-3333-4333-8333-333333333333',
+      sourceKind: 'system_sync'
+    });
+    expect(filteredOut.sent).toBe(false);
   });
 });

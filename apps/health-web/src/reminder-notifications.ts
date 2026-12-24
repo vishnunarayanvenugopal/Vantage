@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { dateInZone } from '@life-os/health-contracts';
+import { dateInZone, shiftDate } from '@life-os/health-contracts';
 import { cleanSpeechText, sendAlexaOutboundSpeech } from './alexa-bridge.js';
+import { selectTrackerEntries } from './store-adapter.js';
+import { limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
+import { listTrackers, trackerContract } from './trackers.js';
 
 /**
  * Generic multi-channel notification preferences, scheduled reminders, and outbox delivery engine.
@@ -13,13 +16,46 @@ import { cleanSpeechText, sendAlexaOutboundSpeech } from './alexa-bridge.js';
 export const notificationChannels = ['messaging', 'voice', 'web'] as const;
 export type NotificationChannel = (typeof notificationChannels)[number];
 
+export type NotifyEventFlags = {
+  reminders: boolean;
+  systemSync: boolean;
+  goalAlerts: boolean;
+  webEntries: boolean;
+};
+
 export type NotificationPreferences = {
   preferredChannels: NotificationChannel[];
   checkinEnabled: boolean;
   morningTime: string;
   eveningTime: string;
   timeZone: string;
+  notifyEvents: NotifyEventFlags;
+  syncTables: string[] | null;
   updatedAt: string;
+};
+
+export type EntrySyncMetricView = {
+  field: string;
+  label: string;
+  unit: string;
+  value: number;
+  valueDisplay: string;
+  delta: number | null;
+  deltaDisplay: string;
+  deltaTone: 'good' | 'warn' | 'neutral';
+  avg7Display: string;
+  targetDisplay: string;
+  progressRatio: number | null;
+};
+
+export type EntrySyncVisualPayload = {
+  tableName: string;
+  entryId: string;
+  recordedDate: string;
+  recordedTime: string;
+  sourceLabel: string;
+  labels: Array<{ label: string; value: string }>;
+  metrics: EntrySyncMetricView[];
 };
 
 export type ReminderSchedule = {
@@ -41,12 +77,13 @@ export type ReminderSchedule = {
 export type OutboxNotification = {
   id: string;
   channel: NotificationChannel;
-  kind: 'reminder' | 'checkin' | 'notice' | 'location_ping';
+  kind: 'reminder' | 'checkin' | 'notice' | 'location_ping' | 'entry_sync';
   reminderId: string | null;
   title: string;
   body: string;
   scheduledFor: string;
   logPrompt: string | null;
+  payload: Record<string, unknown>;
   status: 'pending' | 'delivered' | 'acted' | 'dismissed';
   createdAt: string;
 };
@@ -86,6 +123,13 @@ export type NotificationPreferencesPatch = {
   morningTime?: string | undefined;
   eveningTime?: string | undefined;
   timeZone?: string | undefined;
+  notifyEvents?: {
+    reminders?: boolean | undefined;
+    systemSync?: boolean | undefined;
+    goalAlerts?: boolean | undefined;
+    webEntries?: boolean | undefined;
+  } | undefined;
+  syncTables?: string[] | null | undefined;
 };
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -111,6 +155,8 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
         morning_time text NOT NULL DEFAULT '08:30',
         evening_time text NOT NULL DEFAULT '21:00',
         time_zone text NOT NULL DEFAULT 'Asia/Kolkata',
+        notify_events jsonb NOT NULL DEFAULT '{"reminders":true,"systemSync":true,"goalAlerts":true,"webEntries":false}'::jsonb,
+        sync_tables text[],
         updated_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (workspace, owner)
       );
@@ -136,12 +182,13 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
         workspace text NOT NULL,
         owner text NOT NULL,
         channel text NOT NULL CHECK (channel IN ('messaging', 'voice', 'web')),
-        kind text NOT NULL CHECK (kind IN ('reminder', 'checkin', 'notice', 'location_ping')),
+        kind text NOT NULL CHECK (kind IN ('reminder', 'checkin', 'notice', 'location_ping', 'entry_sync')),
         reminder_id uuid REFERENCES reminder_schedules(id) ON DELETE SET NULL,
         title text NOT NULL,
         body text NOT NULL DEFAULT '',
         scheduled_for text NOT NULL DEFAULT '',
         log_prompt text,
+        payload jsonb NOT NULL DEFAULT '{}'::jsonb,
         status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'acted', 'dismissed')),
         created_at timestamptz NOT NULL DEFAULT now(),
         delivered_at timestamptz,
@@ -365,12 +412,28 @@ function mapReminderRow(row: Record<string, unknown>): ReminderSchedule {
   };
 }
 
+function parseNotifyEvents(raw: unknown): NotifyEventFlags {
+  const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    reminders: rec.reminders !== undefined ? Boolean(rec.reminders) : true,
+    systemSync: rec.systemSync !== undefined ? Boolean(rec.systemSync) : rec.system_sync !== undefined ? Boolean(rec.system_sync) : true,
+    goalAlerts: rec.goalAlerts !== undefined ? Boolean(rec.goalAlerts) : rec.goal_alerts !== undefined ? Boolean(rec.goal_alerts) : true,
+    webEntries: rec.webEntries !== undefined ? Boolean(rec.webEntries) : rec.web_entries !== undefined ? Boolean(rec.web_entries) : false
+  };
+}
+
 function mapOutboxRow(row: Record<string, unknown>): OutboxNotification {
   const ch = normalizeChannelInput(row.channel) ?? 'messaging';
   const kind =
-    row.kind === 'checkin' || row.kind === 'notice' || row.kind === 'location_ping' ? row.kind : 'reminder';
+    row.kind === 'checkin' || row.kind === 'notice' || row.kind === 'location_ping' || row.kind === 'entry_sync'
+      ? row.kind
+      : 'reminder';
   const status =
     row.status === 'delivered' || row.status === 'acted' || row.status === 'dismissed' ? row.status : 'pending';
+  const payloadObj =
+    row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)
+      ? (row.payload as Record<string, unknown>)
+      : {};
   return {
     id: String(row.id),
     channel: ch,
@@ -380,6 +443,7 @@ function mapOutboxRow(row: Record<string, unknown>): OutboxNotification {
     body: String(row.body ?? ''),
     scheduledFor: String(row.scheduled_for ?? ''),
     logPrompt: typeof row.log_prompt === 'string' && row.log_prompt.trim() ? row.log_prompt.trim() : null,
+    payload: payloadObj,
     status,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? '')
   };
@@ -419,17 +483,24 @@ export async function readNotificationPreferences(
       morningTime: '08:30',
       eveningTime: '21:00',
       timeZone: 'Asia/Kolkata',
+      notifyEvents: parseNotifyEvents(undefined),
+      syncTables: null,
       updatedAt: new Date(0).toISOString()
     };
   }
 
   const parsedChannels = normalizeChannelList(row.preferred_channels);
+  const rawSyncTables = Array.isArray(row.sync_tables)
+    ? (row.sync_tables as unknown[]).map(x => String(x ?? '').trim()).filter(Boolean)
+    : null;
   return {
     preferredChannels: parsedChannels.length ? parsedChannels : ['messaging'],
     checkinEnabled: Boolean(row.checkin_enabled),
     morningTime: normalizeTimeOfDay(row.morning_time) ?? '08:30',
     eveningTime: normalizeTimeOfDay(row.evening_time) ?? '21:00',
     timeZone: typeof row.time_zone === 'string' && row.time_zone.trim() ? row.time_zone.trim() : 'Asia/Kolkata',
+    notifyEvents: parseNotifyEvents(row.notify_events),
+    syncTables: rawSyncTables,
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at ?? '')
   };
 }
@@ -439,7 +510,16 @@ export const notificationPreferencesPatchSchema = z.strictObject({
   checkinEnabled: z.boolean().optional(),
   morningTime: z.string().trim().min(1).max(20).optional(),
   eveningTime: z.string().trim().min(1).max(20).optional(),
-  timeZone: z.string().trim().min(1).max(64).optional()
+  timeZone: z.string().trim().min(1).max(64).optional(),
+  notifyEvents: z
+    .strictObject({
+      reminders: z.boolean().optional(),
+      systemSync: z.boolean().optional(),
+      goalAlerts: z.boolean().optional(),
+      webEntries: z.boolean().optional()
+    })
+    .optional(),
+  syncTables: z.array(z.string().trim().min(1).max(80)).max(60).nullable().optional()
 });
 
 export async function saveNotificationPreferences(
@@ -464,17 +544,36 @@ export async function saveNotificationPreferences(
       : prev.eveningTime;
   const nextTz = patch.timeZone?.trim() || prev.timeZone;
   const nextCheckin = patch.checkinEnabled !== undefined ? patch.checkinEnabled : prev.checkinEnabled;
+  const nextEvents: NotifyEventFlags = {
+    ...prev.notifyEvents,
+    ...(patch.notifyEvents
+      ? {
+          ...(patch.notifyEvents.reminders !== undefined ? { reminders: patch.notifyEvents.reminders } : {}),
+          ...(patch.notifyEvents.systemSync !== undefined ? { systemSync: patch.notifyEvents.systemSync } : {}),
+          ...(patch.notifyEvents.goalAlerts !== undefined ? { goalAlerts: patch.notifyEvents.goalAlerts } : {}),
+          ...(patch.notifyEvents.webEntries !== undefined ? { webEntries: patch.notifyEvents.webEntries } : {})
+        }
+      : {})
+  };
+  const nextSyncTables =
+    patch.syncTables !== undefined
+      ? patch.syncTables === null
+        ? null
+        : patch.syncTables.map(t => t.trim()).filter(Boolean)
+      : prev.syncTables;
 
   await pool.query(
     `INSERT INTO notification_preferences
-       (workspace, owner, preferred_channels, checkin_enabled, morning_time, evening_time, time_zone, updated_at)
-     VALUES ($1, $2, $3::text[], $4, $5, $6, $7, now())
+       (workspace, owner, preferred_channels, checkin_enabled, morning_time, evening_time, time_zone, notify_events, sync_tables, updated_at)
+     VALUES ($1, $2, $3::text[], $4, $5, $6, $7, $8::jsonb, $9::text[], now())
      ON CONFLICT (workspace, owner) DO UPDATE SET
        preferred_channels = EXCLUDED.preferred_channels,
        checkin_enabled = EXCLUDED.checkin_enabled,
        morning_time = EXCLUDED.morning_time,
        evening_time = EXCLUDED.evening_time,
        time_zone = EXCLUDED.time_zone,
+       notify_events = EXCLUDED.notify_events,
+       sync_tables = EXCLUDED.sync_tables,
        updated_at = now()`,
     [
       workspace,
@@ -483,7 +582,9 @@ export async function saveNotificationPreferences(
       nextCheckin,
       nextMorning,
       nextEvening,
-      nextTz
+      nextTz,
+      JSON.stringify(nextEvents),
+      nextSyncTables
     ]
   );
 
@@ -677,12 +778,13 @@ export async function dispatchNotificationToChannels(
   workspace: string,
   owner: string,
   payload: {
-    kind: 'reminder' | 'checkin' | 'notice' | 'location_ping';
+    kind: 'reminder' | 'checkin' | 'notice' | 'location_ping' | 'entry_sync';
     reminderId?: string | null | undefined;
     title: string;
     body?: string | undefined;
     scheduledFor?: string | undefined;
     logPrompt?: string | null | undefined;
+    visualPayload?: Record<string, unknown> | undefined;
   },
   explicitChannels?: NotificationChannel[] | null,
   fetchImpl: typeof fetch = fetch
@@ -692,6 +794,7 @@ export async function dispatchNotificationToChannels(
   const channels =
     explicitChannels && explicitChannels.length ? explicitChannels : prefs.preferredChannels;
   const effective: NotificationChannel[] = channels.length ? [...new Set(channels)] : ['messaging'];
+  const visualJson = JSON.stringify(payload.visualPayload ?? {});
 
   let deliveredVoice = false;
   const queuedChannels: NotificationChannel[] = [];
@@ -710,8 +813,8 @@ export async function dispatchNotificationToChannels(
         deliveredVoice = true;
         await pool.query(
           `INSERT INTO notification_outbox
-             (id, workspace, owner, channel, kind, reminder_id, title, body, scheduled_for, log_prompt, status, created_at, delivered_at)
-           VALUES ($1, $2, $3, 'voice', $4, $5, $6, $7, $8, $9, 'delivered', now(), now())`,
+             (id, workspace, owner, channel, kind, reminder_id, title, body, scheduled_for, log_prompt, payload, status, created_at, delivered_at)
+           VALUES ($1, $2, $3, 'voice', $4, $5, $6, $7, $8, $9, $10::jsonb, 'delivered', now(), now())`,
           [
             outboxId,
             workspace,
@@ -721,7 +824,8 @@ export async function dispatchNotificationToChannels(
             payload.title,
             payload.body ?? '',
             payload.scheduledFor ?? '',
-            payload.logPrompt ?? null
+            payload.logPrompt ?? null,
+            visualJson
           ]
         );
       } catch {
@@ -732,8 +836,8 @@ export async function dispatchNotificationToChannels(
 
     await pool.query(
       `INSERT INTO notification_outbox
-         (id, workspace, owner, channel, kind, reminder_id, title, body, scheduled_for, log_prompt, status, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())`,
+         (id, workspace, owner, channel, kind, reminder_id, title, body, scheduled_for, log_prompt, payload, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, now())`,
       [
         outboxId,
         workspace,
@@ -745,6 +849,7 @@ export async function dispatchNotificationToChannels(
         payload.body ?? '',
         payload.scheduledFor ?? '',
         payload.logPrompt ?? null,
+        visualJson,
         initialStatus
       ]
     );
@@ -752,6 +857,249 @@ export async function dispatchNotificationToChannels(
   }
 
   return { deliveredVoice, queuedChannels };
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function formatMetricNumber(n: number, unit: string): string {
+  const txt = Math.abs(n - Math.round(n)) < 0.005 ? String(Math.round(n)) : String(round2(n));
+  return unit ? `${txt} ${unit}` : txt;
+}
+
+const numericTypes = new Set(['number', 'count', 'money', 'percent', 'duration']);
+
+export async function notifySyncedTableEntry(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  input: {
+    trackerId?: string | undefined;
+    tableName?: string | undefined;
+    entryId?: string | undefined;
+    values?: Record<string, unknown> | undefined;
+    sourceKind: 'system_sync' | 'web_entry';
+    sourceLabel?: string | undefined;
+    forcePreview?: boolean | undefined;
+  },
+  fetchImpl: typeof fetch = fetch
+): Promise<{ sent: boolean; tableName?: string; metricsCount?: number }> {
+  await ensureNotificationTables(pool);
+  const prefs = await readNotificationPreferences(pool, workspace, owner);
+  if (!input.forcePreview) {
+    if (input.sourceKind === 'system_sync' && !prefs.notifyEvents.systemSync) return { sent: false };
+    if (input.sourceKind === 'web_entry' && !prefs.notifyEvents.webEntries) return { sent: false };
+  }
+
+  const trackers = await listTrackers(pool, workspace, owner);
+  const tracker = input.trackerId
+    ? trackers.find(t => t.id === input.trackerId)
+    : input.tableName
+      ? trackers.find(t => t.name.toLowerCase() === input.tableName!.trim().toLowerCase())
+      : trackers[0];
+  if (!tracker) return { sent: false };
+
+  if (
+    !input.forcePreview &&
+    prefs.syncTables !== null &&
+    !prefs.syncTables.some(name => name.toLowerCase() === tracker.name.toLowerCase())
+  ) {
+    return { sent: false };
+  }
+
+  const contract = trackerContract.parse({
+    name: tracker.name,
+    timeField: tracker.timeField,
+    fields: tracker.fields
+  });
+  const stored = await selectTrackerEntries(pool, workspace, owner, tracker.name, '1970-01-01T00:00:00.000Z', 60).catch(
+    () => []
+  );
+  const targetStored = input.entryId ? stored.find(e => e.id === input.entryId) ?? stored[0] : stored[0];
+  const entryValues = input.values && Object.keys(input.values).length ? input.values : targetStored?.values;
+  if (!entryValues) return { sent: false };
+
+  const entryId = input.entryId ?? targetStored?.id ?? '';
+  if (!input.forcePreview && entryId) {
+    const dupCheck = await pool
+      .query(
+        `SELECT 1 FROM notification_outbox
+          WHERE workspace = $1
+            AND owner = $2
+            AND kind = 'entry_sync'
+            AND payload->>'entryId' = $3
+            AND created_at > now() - interval '90 seconds'
+          LIMIT 1`,
+        [workspace, owner, entryId]
+      )
+      .catch(() => ({ rowCount: 0 }));
+    if ((dupCheck.rowCount ?? 0) > 0) return { sent: false };
+  }
+
+  const recordedDate = String(entryValues[contract.timeField] ?? '').slice(0, 10) || dateInZone(new Date().toISOString(), prefs.timeZone);
+  const timeFieldObj = contract.fields.find(f => f.type === 'time');
+  const recordedTime = timeFieldObj && typeof entryValues[timeFieldObj.name] === 'string'
+    ? String(entryValues[timeFieldObj.name])
+    : '';
+
+  // Find the most recent previous row (different entryId, preferring an earlier date or earlier timestamp)
+  const previousRow = stored.find(e => e.id !== entryId && String(e.values?.[contract.timeField] ?? '').slice(0, 10) <= recordedDate);
+  const windowStart7 = shiftDate(recordedDate, -6);
+  const window7Rows = stored.filter(e => {
+    const d = String(e.values?.[contract.timeField] ?? '').slice(0, 10);
+    return d >= windowStart7 && d <= recordedDate;
+  });
+
+  const storedGoals = await listGoals(pool, workspace, owner, tracker.id).catch(() => [] as TableGoal[]);
+  const allGoals = [...storedGoals, ...limitsAsGoals(contract)];
+  const goalByField = new Map<string, Partial<TableGoal> & Pick<TableGoal, 'comparator' | 'value' | 'period'>>();
+  for (const g of allGoals) {
+    if (g.field && !goalByField.has(g.field)) {
+      goalByField.set(g.field, g);
+    }
+  }
+
+  const labels: Array<{ label: string; value: string }> = [];
+  const metrics: EntrySyncMetricView[] = [];
+
+  for (const f of contract.fields) {
+    if (f.name === contract.timeField || f.type === 'time' || f.type === 'date') continue;
+    const rawVal = entryValues[f.name];
+    if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+
+    if (!numericTypes.has(f.type)) {
+      labels.push({ label: f.label, value: String(rawVal) });
+      continue;
+    }
+
+    const num = Number(rawVal);
+    if (!Number.isFinite(num)) continue;
+    const unit = f.unit ?? '';
+    const valueDisplay = formatMetricNumber(num, unit);
+
+    let delta: number | null = null;
+    let deltaDisplay = '';
+    if (previousRow && previousRow.values?.[f.name] != null && previousRow.values[f.name] !== '') {
+      const prevNum = Number(previousRow.values[f.name]);
+      if (Number.isFinite(prevNum)) {
+        delta = round2(num - prevNum);
+        if (Math.abs(delta) < 0.005) {
+          delta = 0;
+          deltaDisplay = '→ 0';
+        } else if (delta > 0) {
+          deltaDisplay = `↑ +${formatMetricNumber(delta, unit)}`;
+        } else {
+          deltaDisplay = `↓ ${formatMetricNumber(delta, unit)}`;
+        }
+      }
+    }
+
+    // 7-day rolling mean across distinct days in window
+    const byDay = new Map<string, number>();
+    for (const r of window7Rows) {
+      const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
+      const v = Number(r.values?.[f.name]);
+      if (d && Number.isFinite(v) && !byDay.has(d)) {
+        byDay.set(d, v);
+      }
+    }
+    byDay.set(recordedDate, num);
+    let avg7Display = '';
+    if (byDay.size >= 2) {
+      const mean = round2([...byDay.values()].reduce((acc, v) => acc + v, 0) / byDay.size);
+      avg7Display = formatMetricNumber(mean, unit);
+    }
+
+    const g = goalByField.get(f.name);
+    let targetDisplay = '';
+    let deltaTone: 'good' | 'warn' | 'neutral' = 'neutral';
+    let progressRatio: number | null = null;
+
+    if (g && typeof g.value === 'number' && Number.isFinite(g.value)) {
+      if (g.comparator === 'between' && typeof g.valueHigh === 'number') {
+        targetDisplay = `${round2(g.value)}–${round2(g.valueHigh)}${unit ? ' ' + unit : ''}`;
+        const inBand = num >= g.value && num <= g.valueHigh;
+        if (inBand) {
+          deltaTone = 'good';
+          progressRatio = 1;
+        } else if (delta !== null && ((num > g.valueHigh && delta < 0) || (num < g.value && delta > 0))) {
+          deltaTone = 'good';
+          progressRatio = num > g.valueHigh ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1))) : Math.max(0.2, num / Math.max(g.value, 1));
+        } else {
+          deltaTone = 'warn';
+          progressRatio = num > g.valueHigh ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1))) : Math.max(0.2, num / Math.max(g.value, 1));
+        }
+      } else if (g.comparator === 'at-most') {
+        targetDisplay = `≤ ${formatMetricNumber(g.value, unit)}`;
+        if (num <= g.value || (delta !== null && delta < 0)) {
+          deltaTone = 'good';
+        } else if (num > g.value && delta !== null && delta > 0) {
+          deltaTone = 'warn';
+        }
+        progressRatio = num <= g.value ? 1 : Math.max(0.25, Math.min(0.96, g.value / Math.max(num, 1)));
+      } else {
+        targetDisplay = `≥ ${formatMetricNumber(g.value, unit)}`;
+        if (num >= g.value) {
+          deltaTone = 'good';
+          progressRatio = 1;
+        } else {
+          deltaTone = delta !== null && delta < 0 ? 'warn' : 'neutral';
+          progressRatio = g.value > 0 ? Math.max(0.1, Math.min(0.98, num / g.value)) : 0.5;
+        }
+      }
+    }
+
+    metrics.push({
+      field: f.name,
+      label: f.label,
+      unit,
+      value: num,
+      valueDisplay,
+      delta,
+      deltaDisplay,
+      deltaTone,
+      avg7Display,
+      targetDisplay,
+      progressRatio
+    });
+  }
+
+  if (!metrics.length && !labels.length) return { sent: false };
+
+  const sourceLabel = input.sourceLabel || (input.sourceKind === 'system_sync' ? 'Auto-Synced' : 'Recorded');
+  const visualPayload: EntrySyncVisualPayload = {
+    tableName: tracker.name,
+    entryId,
+    recordedDate,
+    recordedTime,
+    sourceLabel,
+    labels,
+    metrics
+  };
+
+  const summaryParts = [
+    ...labels.slice(0, 2).map(l => `${l.label}: ${l.value}`),
+    ...metrics.slice(0, 6).map(m => `${m.label}: ${m.valueDisplay}${m.deltaDisplay ? ` (${m.deltaDisplay})` : ''}`)
+  ];
+  const body = `${tracker.name} recorded (${recordedDate}${recordedTime ? ' ' + recordedTime : ''}): ${summaryParts.join(' · ')}.`;
+
+  await dispatchNotificationToChannels(
+    pool,
+    workspace,
+    owner,
+    {
+      kind: 'entry_sync',
+      title: `${tracker.name} Recorded`,
+      body,
+      scheduledFor: recordedTime ? `${recordedDate} ${recordedTime}` : recordedDate,
+      visualPayload: visualPayload as unknown as Record<string, unknown>
+    },
+    null,
+    fetchImpl
+  );
+
+  return { sent: true, tableName: tracker.name, metricsCount: metrics.length };
 }
 
 export async function fireReminderNow(
@@ -897,6 +1245,8 @@ export async function runScheduledReminders(
     const workspace = String(raw.workspace ?? '');
     const owner = String(raw.owner ?? '');
     if (!workspace || !owner) continue;
+    const prefs = await readNotificationPreferences(pool, workspace, owner).catch(() => null);
+    if (prefs && prefs.notifyEvents.reminders === false) continue;
     const rem = mapReminderRow(raw);
     const clock = localClockInZone(now, rem.timeZone);
 

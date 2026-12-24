@@ -244,13 +244,209 @@ def render_card(payload: dict, out_path: str):
     img.save(out_path, format="PNG", optimize=True)
 
 
+def render_entry_sync_card(payload: dict, out_path: str):
+    W = 920
+    PAD = 34
+    BG = (11, 17, 32)
+    CARD_BG = (20, 29, 49)
+    HERO_BG = (24, 36, 62)
+    CARD_BORDER = (38, 52, 82)
+    HERO_BORDER = (56, 189, 248)
+    TRACK_BG = (33, 45, 72)
+    TEXT_MAIN = (241, 245, 249)
+    TEXT_MUTED = (148, 163, 184)
+    ACCENT = (56, 189, 248)
+    GREEN = (34, 197, 94)
+    AMBER = (245, 158, 11)
+
+    f_kicker = load_font(15, bold=True)
+    f_title = load_font(28, bold=True)
+    f_sub = load_font(16, bold=False)
+    f_hero_lbl = load_font(17, bold=True)
+    f_hero_val = load_font(44, bold=True)
+    f_delta = load_font(18, bold=True)
+    f_lbl = load_font(15, bold=True)
+    f_val = load_font(24, bold=True)
+    f_small = load_font(14, bold=False)
+
+    table_name = str(payload.get("tableName") or "Table").strip()
+    rec_date = str(payload.get("recordedDate") or "").strip()
+    rec_time = str(payload.get("recordedTime") or "").strip()
+    source_lbl = str(payload.get("sourceLabel") or "Auto-Synced").strip()
+    username = str(payload.get("username") or "").strip()
+    labels = payload.get("labels") or []
+    metrics = (payload.get("metrics") or [])[:15]
+
+    hero = metrics[0] if metrics else None
+    grid_metrics = metrics[1:] if len(metrics) > 1 else []
+    grid_rows = math.ceil(len(grid_metrics) / 2)
+
+    height = PAD + 72  # top header
+    if labels:
+        height += 38
+    if hero:
+        height += 136 + 16
+    if grid_rows > 0:
+        height += grid_rows * 102 + (grid_rows - 1) * 12 + 10
+    if not hero and not labels:
+        height += 96
+    height += PAD + 8
+
+    img = Image.new("RGB", (W, height), BG)
+    draw = ImageDraw.Draw(img)
+
+    # Header
+    kicker = f"VANTAGE{' · ' + username.upper() if username else ''}  •  {source_lbl.upper()}"
+    draw.text((PAD, PAD), kicker[:74], font=f_kicker, fill=ACCENT)
+    draw.text((PAD, PAD + 24), f"{table_name} Recorded"[:42], font=f_title, fill=TEXT_MAIN)
+
+    stamp = f"{rec_date}{' · ' + rec_time if rec_time else ''}"
+    if stamp:
+        bbox = draw.textbbox((0, 0), stamp, font=f_sub)
+        sw = bbox[2] - bbox[0]
+        draw.rounded_rectangle(
+            (W - PAD - sw - 26, PAD + 18, W - PAD, PAD + 52),
+            radius=12,
+            fill=CARD_BG,
+            outline=CARD_BORDER,
+            width=1,
+        )
+        draw.text((W - PAD - sw - 13, PAD + 26), stamp, font=f_sub, fill=TEXT_MUTED)
+
+    y = PAD + 72
+
+    if labels:
+        lbl_str = "   •   ".join(
+            f"{str(it.get('label') or '')}: {str(it.get('value') or '')}" for it in labels[:4]
+        )[:86]
+        draw.text((PAD, y), lbl_str, font=f_sub, fill=TEXT_MAIN)
+        y += 34
+
+    def tone_color(tone: str):
+        if tone == "good":
+            return GREEN
+        if tone == "warn":
+            return AMBER
+        return ACCENT
+
+    if hero:
+        hero_h = 136
+        draw.rounded_rectangle(
+            (PAD, y, W - PAD, y + hero_h),
+            radius=18,
+            fill=HERO_BG,
+            outline=HERO_BORDER,
+            width=2,
+        )
+        h_lbl = str(hero.get("label") or hero.get("field") or "").upper()
+        h_val = str(hero.get("valueDisplay") or fmt_num(hero.get("value")))
+        h_delta = str(hero.get("deltaDisplay") or "").strip()
+        h_tone = tone_color(str(hero.get("deltaTone") or "neutral"))
+        h_avg = str(hero.get("avg7Display") or "").strip()
+        h_tgt = str(hero.get("targetDisplay") or "").strip()
+        h_ratio = hero.get("progressRatio")
+
+        draw.text((PAD + 24, y + 16), h_lbl[:38], font=f_hero_lbl, fill=ACCENT)
+        draw.text((PAD + 24, y + 44), h_val[:24], font=f_hero_val, fill=TEXT_MAIN)
+
+        # Delta pill next to hero value
+        val_box = draw.textbbox((0, 0), h_val[:24], font=f_hero_val)
+        vx1 = PAD + 24 + (val_box[2] - val_box[0]) + 18
+        if h_delta:
+            d_box = draw.textbbox((0, 0), h_delta, font=f_delta)
+            dw = d_box[2] - d_box[0]
+            pill_bg = (
+                (17, 62, 43)
+                if hero.get("deltaTone") == "good"
+                else ((69, 45, 15) if hero.get("deltaTone") == "warn" else (19, 48, 74))
+            )
+            draw.rounded_rectangle(
+                (vx1, y + 54, vx1 + dw + 26, y + 90),
+                radius=11,
+                fill=pill_bg,
+                outline=h_tone,
+                width=1,
+            )
+            draw.text((vx1 + 13, y + 61), h_delta, font=f_delta, fill=h_tone)
+
+        # Right-side 7d avg & goal summary
+        meta_lines = []
+        if h_avg:
+            meta_lines.append(f"7-day avg: {h_avg}")
+        if h_tgt:
+            meta_lines.append(f"Target: {h_tgt}")
+        my = y + 24
+        for ml in meta_lines:
+            mb = draw.textbbox((0, 0), ml, font=f_sub)
+            mw = mb[2] - mb[0]
+            draw.text((W - PAD - 24 - mw, my), ml, font=f_sub, fill=TEXT_MUTED)
+            my += 26
+
+        # Optional progress track at bottom of hero card
+        bx0 = PAD + 24
+        bx1 = W - PAD - 24
+        by0 = y + 108
+        draw.rounded_rectangle((bx0, by0, bx1, by0 + 10), radius=5, fill=TRACK_BG)
+        fill_r = float(h_ratio) if isinstance(h_ratio, (int, float)) else 0.72
+        fill_r = max(0.08, min(1.0, fill_r))
+        fw = max(12, int((bx1 - bx0) * fill_r))
+        draw.rounded_rectangle((bx0, by0, bx0 + fw, by0 + 10), radius=5, fill=h_tone)
+
+        y += hero_h + 16
+
+    if grid_metrics:
+        col_gap = 14
+        col_w = (W - 2 * PAD - col_gap) // 2
+        card_h = 102
+        for idx, m in enumerate(grid_metrics):
+            r = idx // 2
+            c = idx % 2
+            cx0 = PAD + c * (col_w + col_gap)
+            cy0 = y + r * (card_h + 12)
+            draw.rounded_rectangle(
+                (cx0, cy0, cx0 + col_w, cy0 + card_h),
+                radius=14,
+                fill=CARD_BG,
+                outline=CARD_BORDER,
+                width=1,
+            )
+            m_lbl = str(m.get("label") or m.get("field") or "")[:26]
+            m_val = str(m.get("valueDisplay") or fmt_num(m.get("value")))[:20]
+            m_delta = str(m.get("deltaDisplay") or "").strip()
+            m_tone = tone_color(str(m.get("deltaTone") or "neutral"))
+            m_avg = str(m.get("avg7Display") or "").strip()
+            m_tgt = str(m.get("targetDisplay") or "").strip()
+
+            draw.text((cx0 + 16, cy0 + 12), m_lbl, font=f_lbl, fill=TEXT_MUTED)
+            draw.text((cx0 + 16, cy0 + 36), m_val, font=f_val, fill=TEXT_MAIN)
+
+            if m_delta:
+                db = draw.textbbox((0, 0), m_delta, font=f_lbl)
+                dw = db[2] - db[0]
+                draw.text((cx0 + col_w - 16 - dw, cy0 + 41), m_delta, font=f_lbl, fill=m_tone)
+
+            sub_parts = []
+            if m_avg:
+                sub_parts.append(f"7d avg {m_avg}")
+            if m_tgt:
+                sub_parts.append(f"Goal {m_tgt}")
+            if sub_parts:
+                sub_txt = "  ·  ".join(sub_parts)[:46]
+                draw.text((cx0 + 16, cy0 + 72), sub_txt, font=f_small, fill=TEXT_MUTED)
+
+    img.save(out_path, format="PNG", optimize=True)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.stderr.write("Usage: card-renderer.py <output.png>\n")
         sys.exit(2)
     out_path = sys.argv[1]
     data = json.loads(sys.stdin.read() or "{}")
-    render_card(data, out_path)
+    if data.get("mode") == "entry_sync":
+        render_entry_sync_card(data, out_path)
+    else:
+        render_card(data, out_path)
 
 
 if __name__ == "__main__":

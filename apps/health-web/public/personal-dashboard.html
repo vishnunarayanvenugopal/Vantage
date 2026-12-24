@@ -535,14 +535,26 @@
 
         <section id="reminders-settings" class="qf-integration-panel" aria-labelledby="reminders-title" hidden>
           <h2 id="reminders-title">Preferred notification mode &amp; reminders</h2>
-          <p class="hint">Choose where Vantage delivers scheduled reminders and daily check-ins. You can also create or change reminders directly in chat.</p>
+          <p class="hint">Choose where Vantage delivers notifications and pick which events notify you. You can also configure these in chat or your connected messaging Mini App.</p>
           <div class="setup-copy-actions" role="group" aria-label="Preferred delivery channels">
             <label class="memory-learn"><input id="notif-ch-messaging" type="checkbox" checked> Connected messaging app</label>
             <label class="memory-learn"><input id="notif-ch-voice" type="checkbox"> Voice speaker check-in</label>
             <label class="memory-learn"><input id="notif-ch-web" type="checkbox"> Web &amp; browser alerts</label>
           </div>
-          <div class="setup-copy-actions">
-            <button id="notif-save-prefs-btn" type="button" class="quiet">Save preferred mode</button>
+          <p class="hint" style="margin:8px 0 4px;"><strong>What to notify me about</strong></p>
+          <div class="setup-copy-actions" role="group" aria-label="Notification event types" style="flex-wrap:wrap;">
+            <label class="memory-learn"><input id="notif-ev-reminders" type="checkbox" checked> Scheduled reminders</label>
+            <label class="memory-learn"><input id="notif-ev-sync" type="checkbox" checked> System &amp; device sync visual cards</label>
+            <label class="memory-learn"><input id="notif-ev-goals" type="checkbox" checked> Goal &amp; limit alerts</label>
+            <label class="memory-learn"><input id="notif-ev-web" type="checkbox"> Manual web sheet entries</label>
+          </div>
+          <div id="notif-sync-tables-wrap" style="margin-top:6px;" hidden>
+            <p class="hint" style="margin:2px 0 4px;">Tables sending auto-sync summary cards (uncheck to mute specific tables):</p>
+            <div id="notif-sync-tables-list" class="setup-copy-actions" style="flex-wrap:wrap;"></div>
+          </div>
+          <div class="setup-copy-actions" style="margin-top:8px;">
+            <button id="notif-save-prefs-btn" type="button" class="quiet">Save notification preferences</button>
+            <button id="notif-preview-sync-btn" type="button" class="quiet">Send latest sync card preview</button>
             <button id="notif-browser-perm-btn" type="button" class="quiet">Enable browser notifications</button>
           </div>
           <hr style="border:none;border-top:1px solid var(--line,#e5e7eb);margin:10px 0;">

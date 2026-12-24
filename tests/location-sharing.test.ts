@@ -212,7 +212,8 @@ function createFakeLocationPool(): Pool {
         body: params[7],
         scheduled_for: params[8],
         log_prompt: params[9],
-        status: params[10] ?? 'pending',
+        payload: typeof params[10] === 'string' ? JSON.parse(params[10]) : {},
+        status: params[11] ?? 'pending',
         created_at: new Date()
       };
       outbox.set(String(row.id), row);

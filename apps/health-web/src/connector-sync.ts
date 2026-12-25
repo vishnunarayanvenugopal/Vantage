@@ -45,19 +45,51 @@ export const connectorMappingDeleteSchema = z.strictObject({
 
 export const connectorShortcutBatchSchema = z.object({
   source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).default('apple-health'),
-  onDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  atTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  onDate: z.string().trim().max(40).optional(),
+  atTime: z.string().trim().max(40).optional(),
   timeZone: z.string().trim().min(1).max(64).default('Asia/Kolkata'),
-  coordinates: z.string().trim().max(120).optional(),
-  latitude: z.union([z.number(), z.string()]).optional(),
-  longitude: z.union([z.number(), z.string()]).optional(),
-  accuracyMeters: z.union([z.number(), z.string()]).optional(),
+  coordinates: z.union([z.string(), z.number(), z.null()]).optional(),
+  latitude: z.union([z.number(), z.string(), z.null()]).optional(),
+  longitude: z.union([z.number(), z.string(), z.null()]).optional(),
+  accuracyMeters: z.union([z.number(), z.string(), z.null()]).optional(),
   triggerContext: z.string().trim().max(80).optional(),
   capturedText: z.string().trim().max(1000).optional(),
   notifyOnDevice: z.union([z.boolean(), z.number(), z.string()]).optional(),
   metrics: z.record(z.string(), z.unknown()).optional(),
   data: z.record(z.string(), z.unknown()).optional()
 });
+
+function normalizeShortcutDate(raw: string | undefined, timeZone: string): string {
+  if (raw) {
+    const m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(raw);
+    if (m) return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`;
+  }
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function normalizeShortcutTime(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const clean = raw.trim().toLowerCase();
+  const m = /(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?/.exec(clean);
+  if (!m) return undefined;
+  let hh = Number(m[1]);
+  const mm = Number(m[2]);
+  const mer = m[3];
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || mm > 59) return undefined;
+  if (mer === 'pm' && hh < 12) hh += 12;
+  if (mer === 'am' && hh === 12) hh = 0;
+  if (hh > 23) return undefined;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
 
 export function parseShortcutCoordinates(
   body: z.infer<typeof connectorShortcutBatchSchema>
@@ -121,8 +153,8 @@ export function parseShortcutMetricPayload(
 
   const catalog = readConnectorCatalog();
   const aliases = catalog.externalAliases ?? {};
-  const onDate = body.onDate ?? new Date().toISOString().slice(0, 10);
-  const atTime = body.atTime;
+  const onDate = normalizeShortcutDate(body.onDate, timeZone);
+  const atTime = normalizeShortcutTime(body.atTime);
   const rawMetrics = body.metrics ?? {};
 
   const parsedMap = new Map<string, number>();

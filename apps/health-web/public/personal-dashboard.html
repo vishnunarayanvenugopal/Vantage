@@ -543,16 +543,52 @@
             <button id="notif-browser-perm-btn" type="button" class="quiet">Enable browser notifications</button>
           </div>
           <hr style="border:none;border-top:1px solid var(--line,#e5e7eb);margin:10px 0;">
-          <div class="setup-copy-actions">
+          <div class="setup-copy-actions" style="flex-wrap:wrap;">
             <input id="rem-new-title" type="text" placeholder="Reminder label…" maxlength="160" aria-label="Reminder label" style="flex:2;min-width:160px;">
-            <input id="rem-new-time" type="time" value="08:30" aria-label="Reminder time" style="min-width:110px;">
-            <select id="rem-new-days" class="qf-alexa-select" aria-label="Repeat days">
-              <option value="daily">Daily</option>
-              <option value="weekdays">Weekdays</option>
-              <option value="weekends">Weekends</option>
+            <input id="rem-new-time" type="time" value="08:30" aria-label="Reminder start time" style="min-width:110px;">
+            <select id="rem-new-days" class="qf-alexa-select" aria-label="Repeat cadence">
+              <option value="daily">Every day (Daily)</option>
+              <option value="weekdays">Weekdays (Mon–Fri)</option>
+              <option value="weekends">Weekends (Sat–Sun)</option>
+              <option value="custom_days">Custom weekdays (e.g. Mon,Wed,Fri)</option>
+              <option value="intraday">Every X hours / mins (Intra-day)</option>
+              <option value="every_n_days">Every N days</option>
+              <option value="monthly">Monthly / Quarterly</option>
+              <option value="yearly">Yearly / Annual date</option>
+              <option value="once">One-time date</option>
             </select>
           </div>
-          <div class="setup-copy-actions">
+          <div id="rem-recurrence-extra" class="setup-copy-actions" style="flex-wrap:wrap;margin-top:6px;">
+            <input id="rem-new-custom-days" type="text" placeholder="Days (e.g. mon, wed, fri)" aria-label="Custom weekdays" hidden style="min-width:170px;">
+            <select id="rem-new-repeat-mins" class="qf-alexa-select" aria-label="Intra-day interval" hidden>
+              <option value="30">Every 30m</option>
+              <option value="60">Every 1h</option>
+              <option value="90">Every 90m</option>
+              <option value="120" selected>Every 2h</option>
+              <option value="180">Every 3h</option>
+              <option value="240">Every 4h</option>
+            </select>
+            <input id="rem-new-window-end" type="time" value="21:00" aria-label="Intra-day window end" hidden style="min-width:110px;">
+            <input id="rem-new-interval" type="number" min="1" max="365" value="2" placeholder="Every N" aria-label="Interval count" hidden style="width:90px;">
+            <input id="rem-new-monthdays" type="text" value="1" placeholder="Day(s) e.g. 1, 15 or last" aria-label="Month days" hidden style="min-width:165px;">
+            <input id="rem-new-yearly" type="text" value="12-25" placeholder="MM-DD (e.g. 12-25)" aria-label="Annual MM-DD" hidden style="min-width:145px;">
+            <input id="rem-new-once" type="date" aria-label="One-time date" hidden style="min-width:140px;">
+            <input id="rem-new-extra-times" type="text" placeholder="Extra times (optional, e.g. 14:00, 21:00)" aria-label="Extra daily times" style="flex:1;min-width:190px;">
+            <select id="rem-new-lead" class="qf-alexa-select" aria-label="Advance heads-up" hidden>
+              <option value="">On the day only</option>
+              <option value="1">+ 1 day early</option>
+              <option value="7,1">+ 7d &amp; 1d early</option>
+            </select>
+            <select id="rem-new-nag" class="qf-alexa-select" aria-label="Repeat until done">
+              <option value="0">Single alert</option>
+              <option value="10">Repeat 10m ×3 until done</option>
+              <option value="15">Repeat 15m ×3 until done</option>
+              <option value="30">Repeat 30m ×3 until done</option>
+              <option value="60">Repeat 1h ×2 until done</option>
+            </select>
+            <input id="rem-new-until" type="date" aria-label="Optional end date" title="Optional end date" style="min-width:135px;">
+          </div>
+          <div class="setup-copy-actions" style="margin-top:6px;">
             <input id="rem-new-log" type="text" placeholder="Optional 1-tap quick-log text (leave blank for simple check-off)" maxlength="200" aria-label="Optional quick-log command" style="flex:1;min-width:200px;">
             <button id="rem-add-btn" type="button">Add reminder</button>
           </div>

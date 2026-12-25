@@ -747,6 +747,18 @@ import { formatValue } from '/legos/format.js';
     remTitle: '',
     remTime: '08:30',
     remDays: 'daily',
+    remMode: 'daily',
+    remCustomDays: [1, 2, 3, 4, 5],
+    remInterval: 2,
+    remRepeatMins: 120,
+    remWindowEnd: '21:00',
+    remMonthDays: '1',
+    remYearlyMd: '12-25',
+    remOnceDate: '',
+    remExtraTimes: '',
+    remLead: '',
+    remNag: '0',
+    remUntil: '',
     remLog: '',
     remNotice: '',
     locLoading: false,
@@ -1741,12 +1753,70 @@ import { formatValue } from '/legos/format.js';
   }
 
   function daysBadgeFor(r) {
+    if (r && r.scheduleSummary) return r.scheduleSummary;
     if (r.onceDate) return 'Once ' + r.onceDate;
     const c = daysCodeFor(r.daysOfWeek);
     if (c === 'weekdays') return 'Weekdays';
     if (c === 'weekends') return 'Weekends';
     return 'Daily';
   }
+
+  function inferUiModeFromReminder(r) {
+    if (!r) return 'daily';
+    if (r.repeatEveryMinutes && Number(r.repeatEveryMinutes) >= 5) return 'intraday';
+    const k = String(r.recurrenceKind || '').toLowerCase();
+    if (k === 'once' || r.onceDate) return 'once';
+    if (k === 'yearly') return 'yearly';
+    if (k === 'monthly') return 'monthly';
+    if (k === 'daily') return Number(r.intervalCount || 1) > 1 ? 'every_n_days' : 'daily';
+    if (Number(r.intervalCount || 1) > 1) return 'every_n_weeks';
+    const d = Array.isArray(r.daysOfWeek) ? r.daysOfWeek.slice().sort().join(',') : '0,1,2,3,4,5,6';
+    if (d === '0,1,2,3,4,5,6') return 'daily';
+    if (d === '1,2,3,4,5') return 'weekdays';
+    if (d === '0,6') return 'weekends';
+    return 'custom_days';
+  }
+
+  function syncReminderDraftFromDom() {
+    const g = id => document.getElementById(id);
+    if (g('ma-rem-title')) state.remTitle = g('ma-rem-title').value;
+    if (g('ma-rem-time')) state.remTime = g('ma-rem-time').value;
+    if (g('ma-rem-mode')) state.remMode = g('ma-rem-mode').value;
+    if (g('ma-rem-interval')) state.remInterval = Math.max(1, parseInt(g('ma-rem-interval').value || '2', 10) || 2);
+    if (g('ma-rem-repeat-mins')) state.remRepeatMins = parseInt(g('ma-rem-repeat-mins').value || '120', 10) || 120;
+    if (g('ma-rem-window-end')) state.remWindowEnd = g('ma-rem-window-end').value || '21:00';
+    if (g('ma-rem-monthdays')) state.remMonthDays = g('ma-rem-monthdays').value || '1';
+    if (g('ma-rem-yearly')) state.remYearlyMd = g('ma-rem-yearly').value || '12-25';
+    if (g('ma-rem-once')) state.remOnceDate = g('ma-rem-once').value || '';
+    if (g('ma-rem-extra-times')) state.remExtraTimes = g('ma-rem-extra-times').value || '';
+    if (g('ma-rem-lead')) state.remLead = g('ma-rem-lead').value || '';
+    if (g('ma-rem-nag')) state.remNag = g('ma-rem-nag').value || '0';
+    if (g('ma-rem-until')) state.remUntil = g('ma-rem-until').value || '';
+    if (g('ma-rem-log')) state.remLog = g('ma-rem-log').value;
+  }
+
+  window.__changeRemMode = function(nextMode) {
+    syncReminderDraftFromDom();
+    state.remMode = nextMode;
+    if (nextMode === 'every_n_days' && (!state.remInterval || state.remInterval < 2)) state.remInterval = 2;
+    if (nextMode === 'every_n_weeks' && (!state.remInterval || state.remInterval < 2)) state.remInterval = 2;
+    if (nextMode === 'monthly' && (!state.remInterval || state.remInterval < 1)) state.remInterval = 1;
+    if (nextMode === 'once' && !state.remOnceDate) {
+      state.remOnceDate = (state.home && state.home.localDate) || new Date().toISOString().slice(0, 10);
+    }
+    render();
+  };
+
+  window.__toggleRemCustomDay = function(dayIdx) {
+    syncReminderDraftFromDom();
+    const cur = Array.isArray(state.remCustomDays) ? state.remCustomDays.slice() : [1, 2, 3, 4, 5];
+    const pos = cur.indexOf(dayIdx);
+    if (pos >= 0 && cur.length > 1) cur.splice(pos, 1);
+    else if (pos < 0) cur.push(dayIdx);
+    cur.sort((a, b) => a - b);
+    state.remCustomDays = cur;
+    render();
+  };
 
   window.__openRemindersView = async function() {
     state.viewMode = 'reminders';
@@ -1874,60 +1944,153 @@ import { formatValue } from '/legos/format.js';
     render();
   };
 
+  function resetReminderDraft() {
+    state.remEditId = '';
+    state.remTitle = '';
+    state.remTime = '08:30';
+    state.remMode = 'daily';
+    state.remCustomDays = [1, 2, 3, 4, 5];
+    state.remInterval = 2;
+    state.remRepeatMins = 120;
+    state.remWindowEnd = '21:00';
+    state.remMonthDays = '1';
+    state.remYearlyMd = '12-25';
+    state.remOnceDate = '';
+    state.remExtraTimes = '';
+    state.remLead = '';
+    state.remNag = '0';
+    state.remUntil = '';
+    state.remLog = '';
+  }
+
   window.__editReminder = function(id) {
     const found = (state.remItems || []).find(x => x.id === id);
     if (!found) return;
+    resetReminderDraft();
     state.remEditId = found.id;
     state.remTitle = found.title || '';
     state.remTime = found.timeOfDay || '08:30';
-    state.remDays = daysCodeFor(found.daysOfWeek);
+    state.remMode = inferUiModeFromReminder(found);
+    state.remCustomDays = Array.isArray(found.daysOfWeek) && found.daysOfWeek.length ? found.daysOfWeek.slice() : [1, 2, 3, 4, 5];
+    state.remInterval = Number(found.intervalCount || (state.remMode === 'monthly' ? 1 : 2));
+    state.remRepeatMins = Number(found.repeatEveryMinutes || 120);
+    state.remWindowEnd = found.windowEndTime || '21:00';
+    state.remMonthDays = Array.isArray(found.monthDays) && found.monthDays.length
+      ? found.monthDays.map(d => d === -1 ? 'last' : String(d)).join(', ')
+      : '1';
+    state.remYearlyMd = found.yearlyMonthDay || '12-25';
+    state.remOnceDate = found.onceDate || '';
+    const extraArr = Array.isArray(found.timesOfDay) ? found.timesOfDay.filter(t => t !== found.timeOfDay) : [];
+    state.remExtraTimes = extraArr.join(', ');
+    state.remLead = Array.isArray(found.leadDays) && found.leadDays.length ? found.leadDays.slice().sort((a, b) => b - a).join(',') : '';
+    state.remNag = found.nagEveryMinutes ? String(found.nagEveryMinutes) : '0';
+    state.remUntil = found.untilDate || '';
     state.remLog = found.logPrompt || '';
-    state.remNotice = 'Editing "' + found.title + '" — adjust below and tap Save Changes.';
+    state.remNotice = 'Editing "' + found.title + '" — adjust cadence below and tap Save Changes.';
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   window.__cancelEditReminder = function() {
-    state.remEditId = '';
-    state.remTitle = '';
-    state.remTime = '08:30';
-    state.remDays = 'daily';
-    state.remLog = '';
+    resetReminderDraft();
     state.remNotice = '';
     render();
   };
 
   window.__saveReminderForm = async function() {
-    const titleEl = document.getElementById('ma-rem-title');
-    const timeEl = document.getElementById('ma-rem-time');
-    const daysEl = document.getElementById('ma-rem-days');
-    const logEl = document.getElementById('ma-rem-log');
-    const title = titleEl ? titleEl.value.trim() : '';
-    const timeOfDay = timeEl ? timeEl.value.trim() : '';
-    const daysOfWeek = daysEl ? daysEl.value : 'daily';
-    const logPrompt = logEl && logEl.value.trim() ? logEl.value.trim() : null;
+    syncReminderDraftFromDom();
+    const title = (state.remTitle || '').trim();
+    const timeOfDay = (state.remTime || '').trim();
+    const mode = state.remMode || 'daily';
+    const logPrompt = state.remLog && state.remLog.trim() ? state.remLog.trim() : null;
     if (!title || !timeOfDay) {
-      state.remNotice = 'Enter both a reminder label and time.';
+      state.remNotice = 'Enter both a reminder label and start time.';
       render();
       return;
     }
+
+    const payload = {
+      title,
+      timeOfDay,
+      logPrompt,
+      repeatEveryMinutes: null,
+      windowEndTime: null,
+      onceDate: null,
+      yearlyMonthDay: null,
+      monthDays: [],
+      leadDays: state.remLead ? state.remLead.split(',').map(x => parseInt(x, 10)).filter(n => n > 0) : [],
+      untilDate: state.remUntil && state.remUntil.trim() ? state.remUntil.trim() : null,
+      nagEveryMinutes: Number(state.remNag) >= 5 ? Number(state.remNag) : null,
+      nagMaxRetries: Number(state.remNag) >= 60 ? 2 : (Number(state.remNag) >= 5 ? 3 : 0)
+    };
+
+    if (mode !== 'intraday' && state.remExtraTimes && state.remExtraTimes.trim()) {
+      payload.timesOfDay = [timeOfDay].concat(state.remExtraTimes.split(',').map(s => s.trim()).filter(Boolean));
+    } else {
+      payload.timesOfDay = [timeOfDay];
+    }
+
+    if (mode === 'daily') {
+      payload.recurrenceKind = 'daily';
+      payload.intervalCount = 1;
+      payload.daysOfWeek = [0, 1, 2, 3, 4, 5, 6];
+    } else if (mode === 'weekdays') {
+      payload.recurrenceKind = 'weekly';
+      payload.intervalCount = 1;
+      payload.daysOfWeek = [1, 2, 3, 4, 5];
+    } else if (mode === 'weekends') {
+      payload.recurrenceKind = 'weekly';
+      payload.intervalCount = 1;
+      payload.daysOfWeek = [0, 6];
+    } else if (mode === 'custom_days') {
+      payload.recurrenceKind = 'weekly';
+      payload.intervalCount = 1;
+      payload.daysOfWeek = Array.isArray(state.remCustomDays) && state.remCustomDays.length ? state.remCustomDays : [1, 2, 3, 4, 5];
+    } else if (mode === 'intraday') {
+      payload.recurrenceKind = 'weekly';
+      payload.intervalCount = 1;
+      payload.daysOfWeek = Array.isArray(state.remCustomDays) && state.remCustomDays.length ? state.remCustomDays : [0, 1, 2, 3, 4, 5, 6];
+      payload.repeatEveryMinutes = Math.max(5, Number(state.remRepeatMins) || 120);
+      payload.windowEndTime = (state.remWindowEnd || '21:00').trim();
+    } else if (mode === 'every_n_days') {
+      payload.recurrenceKind = 'daily';
+      payload.intervalCount = Math.max(2, Number(state.remInterval) || 2);
+      payload.daysOfWeek = [0, 1, 2, 3, 4, 5, 6];
+    } else if (mode === 'every_n_weeks') {
+      payload.recurrenceKind = 'weekly';
+      payload.intervalCount = Math.max(2, Number(state.remInterval) || 2);
+      payload.daysOfWeek = Array.isArray(state.remCustomDays) && state.remCustomDays.length ? state.remCustomDays : [0];
+    } else if (mode === 'monthly') {
+      payload.recurrenceKind = 'monthly';
+      payload.intervalCount = Math.max(1, Number(state.remInterval) || 1);
+      payload.monthDays = state.remMonthDays || '1';
+    } else if (mode === 'yearly') {
+      payload.recurrenceKind = 'yearly';
+      payload.intervalCount = 1;
+      payload.yearlyMonthDay = (state.remYearlyMd || '12-25').trim();
+    } else if (mode === 'once') {
+      if (!state.remOnceDate) {
+        state.remNotice = 'Choose a date for this one-time reminder.';
+        render();
+        return;
+      }
+      payload.recurrenceKind = 'once';
+      payload.onceDate = state.remOnceDate.trim();
+    }
+
+    if (state.remEditId) payload.id = state.remEditId;
+
     try {
-      await api('/api/reminders', {
+      const saved = await api('/api/reminders', {
         method: 'POST',
-        body: JSON.stringify(Object.assign(
-          { title, timeOfDay, daysOfWeek, logPrompt },
-          state.remEditId ? { id: state.remEditId } : {}
-        ))
+        body: JSON.stringify(payload)
       });
       const wasEdit = Boolean(state.remEditId);
-      state.remEditId = '';
-      state.remTitle = '';
-      state.remTime = '08:30';
-      state.remDays = 'daily';
-      state.remLog = '';
+      resetReminderDraft();
       const d = await api('/api/reminders');
       state.remItems = Array.isArray(d.reminders) ? d.reminders : [];
-      state.remNotice = (wasEdit ? 'Updated "' : 'Added "') + title + '" (' + fmt12h(timeOfDay) + ').';
+      const summaryTxt = (saved && saved.reminder && saved.reminder.scheduleSummary) || fmt12h(timeOfDay);
+      state.remNotice = (wasEdit ? 'Updated "' : 'Scheduled "') + title + '" (' + summaryTxt + ').';
     } catch (e) {
       state.remNotice = e.message || 'Could not save reminder';
     }
@@ -2039,28 +2202,135 @@ import { formatValue } from '/legos/format.js';
       '</div>';
     }
     html += '</div>';
+    const mode = state.remMode || 'daily';
+    const wkNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const customDays = Array.isArray(state.remCustomDays) ? state.remCustomDays : [1, 2, 3, 4, 5];
+    const showLead = mode === 'monthly' || mode === 'yearly' || mode === 'once';
+
     html += '<div class="card" style="margin-bottom:12px;border-color:' + (state.remEditId ? 'var(--accent)' : 'var(--border)') + '">' +
       '<div class="row-between" style="margin-bottom:8px"><span class="card-title" style="font-size:13.5px">' +
-        (state.remEditId ? '✏️ Modify Reminder' : '➕ Add New Reminder') +
+        (state.remEditId ? '✏️ Modify Repeating Reminder' : '➕ Add Repeating or Scheduled Reminder') +
       '</span>' +
       (state.remEditId ? '<button class="btn-ghost" type="button" onclick="__cancelEditReminder()">Cancel</button>' : '') +
       '</div>' +
-      '<input id="ma-rem-title" type="text" value="' + esc(state.remTitle) + '" placeholder="e.g. Drink amla juice" style="width:100%;margin-bottom:8px;' + inpStyle + '">' +
+      '<input id="ma-rem-title" type="text" value="' + esc(state.remTitle) + '" placeholder="Reminder title…" style="width:100%;margin-bottom:8px;' + inpStyle + '">' +
       '<div style="display:flex;gap:8px;margin-bottom:8px">' +
-        '<input id="ma-rem-time" type="time" value="' + esc(state.remTime || '08:30') + '" style="flex:1;' + inpStyle + '">' +
-        '<select id="ma-rem-days" style="flex:1;' + inpStyle + '">' +
-          '<option value="daily"' + (state.remDays === 'daily' ? ' selected' : '') + '>Daily</option>' +
-          '<option value="weekdays"' + (state.remDays === 'weekdays' ? ' selected' : '') + '>Weekdays</option>' +
-          '<option value="weekends"' + (state.remDays === 'weekends' ? ' selected' : '') + '>Weekends</option>' +
-        '</select>' +
-      '</div>' +
-      '<input id="ma-rem-log" type="text" value="' + esc(state.remLog) + '" placeholder="Optional 1-tap quick-log (e.g. add amla juice)" style="width:100%;margin-bottom:10px;' + inpStyle + '">' +
+        '<div style="flex:1"><div class="muted" style="font-size:11px;margin-bottom:3px">' + (mode === 'intraday' ? 'Window Start' : 'Time') + '</div>' +
+          '<input id="ma-rem-time" type="time" value="' + esc(state.remTime || '08:30') + '" style="width:100%;' + inpStyle + '"></div>' +
+        '<div style="flex:1.4"><div class="muted" style="font-size:11px;margin-bottom:3px">Repeat Cadence</div>' +
+          '<select id="ma-rem-mode" onchange="__changeRemMode(this.value)" style="width:100%;' + inpStyle + '">' +
+            '<option value="daily"' + (mode === 'daily' ? ' selected' : '') + '>Every Day (Daily)</option>' +
+            '<option value="weekdays"' + (mode === 'weekdays' ? ' selected' : '') + '>Weekdays (Mon–Fri)</option>' +
+            '<option value="weekends"' + (mode === 'weekends' ? ' selected' : '') + '>Weekends (Sat–Sun)</option>' +
+            '<option value="custom_days"' + (mode === 'custom_days' ? ' selected' : '') + '>Custom Days of Week</option>' +
+            '<option value="intraday"' + (mode === 'intraday' ? ' selected' : '') + '>Every X Hours / Mins (Intra-day)</option>' +
+            '<option value="every_n_days"' + (mode === 'every_n_days' ? ' selected' : '') + '>Every N Days (Alternate / Interval)</option>' +
+            '<option value="every_n_weeks"' + (mode === 'every_n_weeks' ? ' selected' : '') + '>Every N Weeks (Biweekly+)</option>' +
+            '<option value="monthly"' + (mode === 'monthly' ? ' selected' : '') + '>Monthly / Quarterly</option>' +
+            '<option value="yearly"' + (mode === 'yearly' ? ' selected' : '') + '>Yearly / Annual Date</option>' +
+            '<option value="once"' + (mode === 'once' ? ' selected' : '') + '>One-Time Date</option>' +
+          '</select></div>' +
+      '</div>';
+
+    if (mode === 'intraday') {
+      const rm = Number(state.remRepeatMins || 120);
+      html += '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+        '<div style="flex:1"><div class="muted" style="font-size:11px;margin-bottom:3px">Repeat Every</div>' +
+          '<select id="ma-rem-repeat-mins" style="width:100%;' + inpStyle + '">' +
+            '<option value="15"' + (rm === 15 ? ' selected' : '') + '>Every 15 mins</option>' +
+            '<option value="30"' + (rm === 30 ? ' selected' : '') + '>Every 30 mins</option>' +
+            '<option value="45"' + (rm === 45 ? ' selected' : '') + '>Every 45 mins</option>' +
+            '<option value="60"' + (rm === 60 ? ' selected' : '') + '>Every 1 hour</option>' +
+            '<option value="90"' + (rm === 90 ? ' selected' : '') + '>Every 90 mins</option>' +
+            '<option value="120"' + (rm === 120 ? ' selected' : '') + '>Every 2 hours</option>' +
+            '<option value="180"' + (rm === 180 ? ' selected' : '') + '>Every 3 hours</option>' +
+            '<option value="240"' + (rm === 240 ? ' selected' : '') + '>Every 4 hours</option>' +
+            '<option value="360"' + (rm === 360 ? ' selected' : '') + '>Every 6 hours</option>' +
+          '</select></div>' +
+        '<div style="flex:1"><div class="muted" style="font-size:11px;margin-bottom:3px">Window End</div>' +
+          '<input id="ma-rem-window-end" type="time" value="' + esc(state.remWindowEnd || '21:00') + '" style="width:100%;' + inpStyle + '"></div>' +
+      '</div>';
+    }
+
+    if (mode === 'custom_days' || mode === 'every_n_weeks' || mode === 'intraday') {
+      html += '<div style="margin-bottom:8px"><div class="muted" style="font-size:11px;margin-bottom:4px">Active Days:</div><div class="chips">';
+      for (let di = 0; di < 7; di++) {
+        const on = customDays.includes(di);
+        html += '<button type="button" class="' + (on ? 'pill' : 'chip') + '" onclick="__toggleRemCustomDay(' + di + ')">' + (on ? '✓ ' : '') + wkNames[di] + '</button>';
+      }
+      html += '</div></div>';
+    }
+
+    if (mode === 'every_n_days' || mode === 'every_n_weeks') {
+      const unitLbl = mode === 'every_n_days' ? 'days' : 'weeks';
+      html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+        '<span class="muted" style="font-size:12.5px">Repeat every</span>' +
+        '<input id="ma-rem-interval" type="number" min="2" max="365" value="' + esc(state.remInterval || 2) + '" style="width:76px;' + inpStyle + '">' +
+        '<span class="muted" style="font-size:12.5px">' + unitLbl + '</span>' +
+      '</div>';
+    }
+
+    if (mode === 'monthly') {
+      const iv = Number(state.remInterval || 1);
+      html += '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+        '<div style="flex:1"><div class="muted" style="font-size:11px;margin-bottom:3px">Day(s) of Month</div>' +
+          '<input id="ma-rem-monthdays" type="text" value="' + esc(state.remMonthDays || '1') + '" placeholder="e.g. 1, 15 or last" style="width:100%;' + inpStyle + '"></div>' +
+        '<div style="flex:1"><div class="muted" style="font-size:11px;margin-bottom:3px">Every</div>' +
+          '<select id="ma-rem-interval" style="width:100%;' + inpStyle + '">' +
+            '<option value="1"' + (iv === 1 ? ' selected' : '') + '>Every month</option>' +
+            '<option value="2"' + (iv === 2 ? ' selected' : '') + '>Every 2 months</option>' +
+            '<option value="3"' + (iv === 3 ? ' selected' : '') + '>Quarterly (3 mo)</option>' +
+            '<option value="6"' + (iv === 6 ? ' selected' : '') + '>Every 6 months</option>' +
+          '</select></div>' +
+      '</div>';
+    }
+
+    if (mode === 'yearly') {
+      html += '<div style="margin-bottom:8px"><div class="muted" style="font-size:11px;margin-bottom:3px">Annual Month &amp; Day (MM-DD or Month Day, e.g. 12-25 or Dec 17)</div>' +
+        '<input id="ma-rem-yearly" type="text" value="' + esc(state.remYearlyMd || '12-25') + '" placeholder="MM-DD (e.g. 12-25)" style="width:100%;' + inpStyle + '"></div>';
+    }
+
+    if (mode === 'once') {
+      html += '<div style="margin-bottom:8px"><div class="muted" style="font-size:11px;margin-bottom:3px">Date</div>' +
+        '<input id="ma-rem-once" type="date" value="' + esc(state.remOnceDate || '') + '" style="width:100%;' + inpStyle + '"></div>';
+    }
+
+    if (mode !== 'intraday') {
+      html += '<div style="margin-bottom:8px"><div class="muted" style="font-size:11px;margin-bottom:3px">Extra Daily Times (optional, comma-separated e.g. 14:00, 21:00)</div>' +
+        '<input id="ma-rem-extra-times" type="text" value="' + esc(state.remExtraTimes || '') + '" placeholder="Leave blank for single time" style="width:100%;' + inpStyle + '"></div>';
+    }
+
+    if (showLead) {
+      const ld = state.remLead || '';
+      html += '<div style="margin-bottom:8px"><div class="muted" style="font-size:11px;margin-bottom:3px">Advance Heads-Up</div>' +
+        '<select id="ma-rem-lead" style="width:100%;' + inpStyle + '">' +
+          '<option value=""' + (ld === '' ? ' selected' : '') + '>On the day only</option>' +
+          '<option value="1"' + (ld === '1' ? ' selected' : '') + '>+ 1 day before &amp; on the day</option>' +
+          '<option value="7,1"' + (ld === '7,1' ? ' selected' : '') + '>+ 7 days, 1 day before &amp; on the day</option>' +
+          '<option value="30,7,1"' + (ld === '30,7,1' ? ' selected' : '') + '>+ 30d, 7d, 1d before &amp; on the day</option>' +
+        '</select></div>';
+    }
+
+    const ng = String(state.remNag || '0');
+    html += '<div style="display:flex;gap:8px;margin-bottom:8px">' +
+      '<div style="flex:1.2"><div class="muted" style="font-size:11px;margin-bottom:3px">Repeat Until Done</div>' +
+        '<select id="ma-rem-nag" style="width:100%;' + inpStyle + '">' +
+          '<option value="0"' + (ng === '0' ? ' selected' : '') + '>Off (single alert)</option>' +
+          '<option value="10"' + (ng === '10' ? ' selected' : '') + '>Every 10m (×3)</option>' +
+          '<option value="15"' + (ng === '15' ? ' selected' : '') + '>Every 15m (×3)</option>' +
+          '<option value="30"' + (ng === '30' ? ' selected' : '') + '>Every 30m (×3)</option>' +
+          '<option value="60"' + (ng === '60' ? ' selected' : '') + '>Every 1h (×2)</option>' +
+        '</select></div>' +
+      '<div style="flex:1"><div class="muted" style="font-size:11px;margin-bottom:3px">End Date (optional)</div>' +
+        '<input id="ma-rem-until" type="date" value="' + esc(state.remUntil || '') + '" style="width:100%;' + inpStyle + '"></div>' +
+    '</div>' +
+      '<input id="ma-rem-log" type="text" value="' + esc(state.remLog) + '" placeholder="Optional 1-tap quick-log command (leave blank for check-off)" style="width:100%;margin-bottom:10px;' + inpStyle + '">' +
       '<button class="btn" type="button" style="width:100%" onclick="__saveReminderForm()">' +
         (state.remEditId ? '💾 Save Changes' : '➕ Create Reminder') +
       '</button>' +
     '</div>';
 
-    html += '<div class="sec-title">⏰ Your Scheduled Reminders (' + (state.remItems ? state.remItems.length : 0) + ')</div>';
+    html += '<div class="sec-title">⏰ Your Scheduled &amp; Repeating Reminders (' + (state.remItems ? state.remItems.length : 0) + ')</div>';
     if (state.remLoading) {
       html += '<div class="card"><span class="muted">Loading reminders…</span></div>';
     } else if (!state.remItems || !state.remItems.length) {
@@ -2071,10 +2341,12 @@ import { formatValue } from '/legos/format.js';
         const rid = JSON.stringify(r.id).replace(/"/g, '&quot;');
         html += '<div class="card" style="' + (!r.enabled ? 'opacity:0.65;' : '') + '">' +
           '<div class="row-between">' +
-            '<span class="card-title" style="font-size:14px">' + esc(fmt12h(r.timeOfDay)) + ' · ' + esc(r.title) + '</span>' +
-            '<span class="badge ' + (r.enabled ? '' : 'badge-blue') + '">' + (r.enabled ? esc(daysBadgeFor(r)) : 'Paused') + '</span>' +
+            '<span class="card-title" style="font-size:14px">' + esc(r.title) + '</span>' +
+            '<span class="badge ' + (r.enabled ? '' : 'badge-blue') + '">' + (r.enabled ? 'Active' : 'Paused') + '</span>' +
           '</div>' +
-          (r.logPrompt ? ('<div class="muted" style="font-size:11.5px;margin-top:4px">1-tap log: ' + esc(r.logPrompt) + '</div>') : '') +
+          '<div style="font-size:12px;color:#bae6fd;margin-top:4px;font-weight:600">' + esc(daysBadgeFor(r)) + '</div>' +
+          (r.enabled && r.nextFireDisplay ? ('<div class="muted" style="font-size:11.5px;margin-top:2px">Next: ' + esc(r.nextFireDisplay) + '</div>') : '') +
+          (r.logPrompt ? ('<div class="muted" style="font-size:11.5px;margin-top:3px">1-tap log: ' + esc(r.logPrompt) + '</div>') : '') +
           '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
             '<button class="btn-ghost" type="button" onclick="__editReminder(' + rid + ')">✏️ Edit</button>' +
             '<button class="btn-ghost" type="button" onclick="__toggleReminderEnabled(' + rid + ',' + (!r.enabled) + ')">' + (r.enabled ? '⏸ Pause' : '▶ Resume') + '</button>' +

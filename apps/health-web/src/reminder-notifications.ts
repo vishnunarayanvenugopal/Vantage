@@ -64,18 +64,51 @@ export type EntrySyncVisualPayload = {
   totalMetricsCount?: number;
 };
 
+export const reminderRecurrenceKinds = ['once', 'daily', 'weekly', 'monthly', 'yearly'] as const;
+export type ReminderRecurrenceKind = (typeof reminderRecurrenceKinds)[number];
+
+export type ReminderNagState = {
+  date: string;
+  slot: string;
+  count: number;
+  lastAt: string;
+};
+
+export type ReminderFiredSlotsState = {
+  date?: string | undefined;
+  slots?: string[] | undefined;
+  nag?: ReminderNagState | null | undefined;
+};
+
 export type ReminderSchedule = {
   id: string;
   title: string;
   timeOfDay: string;
+  timesOfDay: string[];
+  repeatEveryMinutes: number | null;
+  windowEndTime: string | null;
+  recurrenceKind: ReminderRecurrenceKind;
+  intervalCount: number;
+  anchorDate: string | null;
   daysOfWeek: number[];
+  monthDays: number[];
+  yearlyMonthDay: string | null;
+  leadDays: number[];
   onceDate: string | null;
+  untilDate: string | null;
+  maxOccurrences: number | null;
+  occurrenceCount: number;
+  nagEveryMinutes: number | null;
+  nagMaxRetries: number;
+  scheduleSummary: string;
+  nextFireDisplay: string | null;
   timeZone: string;
   channels: NotificationChannel[] | null;
   logPrompt: string | null;
   enabled: boolean;
   snoozedUntil: string | null;
   lastFiredDate: string | null;
+  firedSlots: ReminderFiredSlotsState;
   createdAt: string;
   updatedAt: string;
 };
@@ -110,8 +143,21 @@ export type ReminderProposalOperation =
       op: 'create';
       title: string;
       timeOfDay: string;
+      timesOfDay?: string[] | undefined;
+      repeatEveryMinutes?: number | null | undefined;
+      windowEndTime?: string | null | undefined;
+      recurrenceKind?: ReminderRecurrenceKind | undefined;
+      intervalCount?: number | undefined;
+      anchorDate?: string | null | undefined;
       daysOfWeek: number[];
+      monthDays?: number[] | undefined;
+      yearlyMonthDay?: string | null | undefined;
+      leadDays?: number[] | undefined;
       onceDate?: string | null | undefined;
+      untilDate?: string | null | undefined;
+      maxOccurrences?: number | null | undefined;
+      nagEveryMinutes?: number | null | undefined;
+      nagMaxRetries?: number | undefined;
       timeZone?: string | undefined;
       channels?: NotificationChannel[] | null | undefined;
       logPrompt?: string | null | undefined;
@@ -122,8 +168,21 @@ export type ReminderProposalOperation =
       matchTitle: string;
       title?: string | undefined;
       timeOfDay?: string | undefined;
+      timesOfDay?: string[] | undefined;
+      repeatEveryMinutes?: number | null | undefined;
+      windowEndTime?: string | null | undefined;
+      recurrenceKind?: ReminderRecurrenceKind | undefined;
+      intervalCount?: number | undefined;
+      anchorDate?: string | null | undefined;
       daysOfWeek?: number[] | undefined;
+      monthDays?: number[] | undefined;
+      yearlyMonthDay?: string | null | undefined;
+      leadDays?: number[] | undefined;
       onceDate?: string | null | undefined;
+      untilDate?: string | null | undefined;
+      maxOccurrences?: number | null | undefined;
+      nagEveryMinutes?: number | null | undefined;
+      nagMaxRetries?: number | undefined;
       channels?: NotificationChannel[] | null | undefined;
       logPrompt?: string | null | undefined;
       enabled?: boolean | undefined;
@@ -152,6 +211,7 @@ export type NotificationPreferencesPatch = {
 };
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
 let tablesCheckedPools = new WeakSet<Pool>();
 
@@ -187,6 +247,21 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
         time_of_day text NOT NULL,
         days_of_week smallint[] NOT NULL DEFAULT ARRAY[0,1,2,3,4,5,6]::smallint[],
         once_date text,
+        recurrence_kind text NOT NULL DEFAULT 'weekly',
+        interval_count integer NOT NULL DEFAULT 1,
+        anchor_date text,
+        month_days smallint[],
+        yearly_month_day text,
+        times_of_day text[],
+        repeat_every_minutes integer,
+        window_end_time text,
+        lead_days smallint[],
+        nag_every_minutes integer,
+        nag_max_retries integer NOT NULL DEFAULT 0,
+        until_date text,
+        max_occurrences integer,
+        occurrence_count integer NOT NULL DEFAULT 0,
+        fired_slots jsonb NOT NULL DEFAULT '{}'::jsonb,
         time_zone text NOT NULL DEFAULT 'Asia/Kolkata',
         channels text[],
         log_prompt text,
@@ -201,7 +276,7 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
         workspace text NOT NULL,
         owner text NOT NULL,
         channel text NOT NULL CHECK (channel IN ('messaging', 'voice', 'web')),
-        kind text NOT NULL CHECK (kind IN ('reminder', 'checkin', 'notice', 'location_ping', 'entry_sync')),
+        kind text NOT NULL CHECK (kind IN ('reminder', 'checkin', 'notice', 'location_ping', 'entry_sync', 'eod_summary', 'weekly_digest', 'date_alert', 'care_alert')),
         reminder_id uuid REFERENCES reminder_schedules(id) ON DELETE SET NULL,
         title text NOT NULL,
         body text NOT NULL DEFAULT '',
@@ -216,7 +291,7 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
     `);
     tablesCheckedPools.add(pool);
   } catch {
-    // Runtime role without DDL relies on 039 migration
+    // Runtime role without DDL relies on 039–043 migrations
   }
 }
 
@@ -360,6 +435,423 @@ export function formatDaysLabel(days: readonly number[], onceDate?: string | nul
   return uniq.map(d => DAY_LABELS[d] ?? String(d)).join(', ');
 }
 
+export function normalizeRecurrenceKind(raw: unknown): ReminderRecurrenceKind | null {
+  if (typeof raw !== 'string') return null;
+  const k = raw.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (!k) return null;
+  if (k === 'once' || k === 'onetime' || k === 'single' || k === 'date') return 'once';
+  if (k === 'daily' || k === 'day' || k === 'days' || k === 'everyday' || k === 'everyndays') return 'daily';
+  if (k === 'weekly' || k === 'week' || k === 'weeks' || k === 'weekdays' || k === 'weekends' || k === 'biweekly') return 'weekly';
+  if (k === 'monthly' || k === 'month' || k === 'months' || k === 'quarterly') return 'monthly';
+  if (k === 'yearly' || k === 'year' || k === 'years' || k === 'annual' || k === 'annually') return 'yearly';
+  return null;
+}
+
+export function normalizeMonthDays(raw: unknown): number[] {
+  if (raw === undefined || raw === null) return [];
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'number'
+      ? [raw]
+      : typeof raw === 'string'
+        ? raw.split(/[\s,;/]+/).filter(Boolean)
+        : [];
+  const set = new Set<number>();
+  for (const item of items) {
+    if (typeof item === 'number' && Number.isInteger(item)) {
+      if (item === -1 || (item >= 1 && item <= 31)) set.add(item);
+    } else if (typeof item === 'string') {
+      const s = item.trim().toLowerCase().replace(/(st|nd|rd|th)$/i, '');
+      if (s === 'last' || s === 'end' || s === '-1' || s === 'eom') set.add(-1);
+      else if (/^\d{1,2}$/.test(s)) {
+        const n = Number.parseInt(s, 10);
+        if (n >= 1 && n <= 31) set.add(n);
+      }
+    }
+  }
+  return [...set].sort((a, b) => (a === -1 ? 1 : b === -1 ? -1 : a - b));
+}
+
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12
+};
+
+export function normalizeYearlyMonthDay(raw: unknown, fallbackIsoDate?: string | null): string | null {
+  const tryParse = (val: unknown): string | null => {
+    if (typeof val !== 'string') return null;
+    const s = val.trim().toLowerCase();
+    if (!s) return null;
+    const isoFull = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (isoFull) {
+      const m = Number.parseInt(isoFull[2]!, 10);
+      const d = Number.parseInt(isoFull[3]!, 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+    const mmdd = /^(\d{1,2})[-/](\d{1,2})$/.exec(s);
+    if (mmdd) {
+      const m = Number.parseInt(mmdd[1]!, 10);
+      const d = Number.parseInt(mmdd[2]!, 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+    const named1 = /^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?$/.exec(s);
+    if (named1 && MONTH_NAME_MAP[named1[1]!]) {
+      const m = MONTH_NAME_MAP[named1[1]!]!;
+      const d = Number.parseInt(named1[2]!, 10);
+      if (d >= 1 && d <= 31) return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    const named2 = /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)$/.exec(s);
+    if (named2 && MONTH_NAME_MAP[named2[2]!]) {
+      const m = MONTH_NAME_MAP[named2[2]!]!;
+      const d = Number.parseInt(named2[1]!, 10);
+      if (d >= 1 && d <= 31) return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return null;
+  };
+  return tryParse(raw) ?? (fallbackIsoDate ? tryParse(fallbackIsoDate) : null);
+}
+
+export function normalizeLeadDays(raw: unknown): number[] {
+  if (raw === undefined || raw === null) return [];
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'number'
+      ? [raw]
+      : typeof raw === 'string'
+        ? raw.split(/[\s,;/]+/).filter(Boolean)
+        : [];
+  const set = new Set<number>();
+  for (const item of items) {
+    const n = typeof item === 'number' ? item : Number.parseInt(String(item).trim().replace(/d$/i, ''), 10);
+    if (Number.isInteger(n) && n >= 1 && n <= 60) set.add(n);
+  }
+  return [...set].sort((a, b) => b - a);
+}
+
+export function normalizeTimesOfDay(
+  primaryHHMM: string,
+  extraRaw: unknown,
+  fallbackMorning = '08:30',
+  fallbackEvening = '21:00'
+): string[] {
+  const set = new Set<string>([primaryHHMM]);
+  const items = Array.isArray(extraRaw)
+    ? extraRaw
+    : typeof extraRaw === 'string' && extraRaw.trim()
+      ? extraRaw.split(/[,;/]+/).map(s => s.trim()).filter(Boolean)
+      : [];
+  for (const item of items) {
+    const parsed = normalizeTimeOfDay(item, fallbackMorning, fallbackEvening);
+    if (parsed) set.add(parsed);
+  }
+  return [...set].sort((a, b) => hhmmToMinutes(a) - hhmmToMinutes(b));
+}
+
+function ordinalDay(n: number): string {
+  if (n === -1) return 'Last day';
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  const mod10 = n % 10;
+  if (mod10 === 1) return `${n}st`;
+  if (mod10 === 2) return `${n}nd`;
+  if (mod10 === 3) return `${n}rd`;
+  return `${n}th`;
+}
+
+function formatRepeatIntervalLabel(mins: number): string {
+  if (mins % 60 === 0) {
+    const hrs = mins / 60;
+    return hrs === 1 ? 'Every hour' : `Every ${hrs}h`;
+  }
+  if (mins > 60) {
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return `Every ${hrs}h ${rem}m`;
+  }
+  return `Every ${mins}m`;
+}
+
+function daysInCalendarMonth(year: number, month1to12: number): number {
+  return new Date(Date.UTC(year, month1to12, 0)).getUTCDate();
+}
+
+function isoDateToEpochDays(isoDate: string): number {
+  const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(ms) ? Math.round(ms / 86_400_000) : 0;
+}
+
+function isoWeekday(isoDate: string): number {
+  const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(ms) ? new Date(ms).getUTCDay() : 0;
+}
+
+export function expandDailyTimeSlots(
+  spec: Pick<ReminderSchedule, 'timeOfDay' | 'timesOfDay' | 'repeatEveryMinutes' | 'windowEndTime'>
+): string[] {
+  if (spec.repeatEveryMinutes && spec.repeatEveryMinutes >= 5) {
+    const startMin = hhmmToMinutes(spec.timeOfDay);
+    const rawEnd = spec.windowEndTime ? hhmmToMinutes(spec.windowEndTime) : Math.max(startMin, 22 * 60);
+    const endMin = rawEnd >= startMin ? rawEnd : 23 * 60 + 59;
+    const step = Math.max(5, Math.min(720, Math.round(spec.repeatEveryMinutes)));
+    const out: string[] = [];
+    for (let m = startMin; m <= endMin && out.length < 48; m += step) {
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      out.push(`${hh}:${mm}`);
+    }
+    return out.length ? out : [spec.timeOfDay];
+  }
+  const list = spec.timesOfDay && spec.timesOfDay.length ? spec.timesOfDay : [spec.timeOfDay];
+  return [...new Set(list)].sort((a, b) => hhmmToMinutes(a) - hhmmToMinutes(b));
+}
+
+export function doesReminderMatchDate(
+  rem: Pick<
+    ReminderSchedule,
+    | 'recurrenceKind'
+    | 'intervalCount'
+    | 'anchorDate'
+    | 'daysOfWeek'
+    | 'monthDays'
+    | 'yearlyMonthDay'
+    | 'leadDays'
+    | 'onceDate'
+    | 'untilDate'
+  >,
+  localDate: string
+): { matches: boolean; leadOffsetDays: number } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate)) return { matches: false, leadOffsetDays: 0 };
+  if (rem.untilDate && /^\d{4}-\d{2}-\d{2}$/.test(rem.untilDate) && localDate > rem.untilDate) {
+    return { matches: false, leadOffsetDays: 0 };
+  }
+
+  const interval = Math.max(1, Math.round(rem.intervalCount || 1));
+  const candidateLeads =
+    rem.recurrenceKind === 'once' || rem.recurrenceKind === 'monthly' || rem.recurrenceKind === 'yearly'
+      ? [0, ...rem.leadDays.filter(d => d >= 1 && d <= 60)]
+      : [0];
+
+  if (rem.recurrenceKind === 'once' || (rem.onceDate && rem.recurrenceKind === 'weekly')) {
+    if (!rem.onceDate) return { matches: false, leadOffsetDays: 0 };
+    for (const lead of candidateLeads) {
+      const target = lead === 0 ? localDate : shiftDate(localDate, lead);
+      if (target === rem.onceDate) return { matches: true, leadOffsetDays: lead };
+    }
+    return { matches: false, leadOffsetDays: 0 };
+  }
+
+  if (rem.recurrenceKind === 'daily') {
+    if (interval === 1) return { matches: true, leadOffsetDays: 0 };
+    const anchor = rem.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(rem.anchorDate) ? rem.anchorDate : localDate;
+    const diff = isoDateToEpochDays(localDate) - isoDateToEpochDays(anchor);
+    return { matches: diff >= 0 && diff % interval === 0, leadOffsetDays: 0 };
+  }
+
+  if (rem.recurrenceKind === 'weekly') {
+    const wk = isoWeekday(localDate);
+    if (!rem.daysOfWeek.includes(wk)) return { matches: false, leadOffsetDays: 0 };
+    if (interval > 1 && rem.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(rem.anchorDate)) {
+      const anchorSunday = isoDateToEpochDays(rem.anchorDate) - isoWeekday(rem.anchorDate);
+      const curSunday = isoDateToEpochDays(localDate) - wk;
+      const weeksDiff = Math.round((curSunday - anchorSunday) / 7);
+      if (weeksDiff < 0 || weeksDiff % interval !== 0) return { matches: false, leadOffsetDays: 0 };
+    }
+    return { matches: true, leadOffsetDays: 0 };
+  }
+
+  if (rem.recurrenceKind === 'monthly') {
+    const anchor = rem.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(rem.anchorDate) ? rem.anchorDate : localDate;
+    const aYear = Number.parseInt(anchor.slice(0, 4), 10);
+    const aMonth = Number.parseInt(anchor.slice(5, 7), 10);
+    const aDay = Number.parseInt(anchor.slice(8, 10), 10);
+    const targetDays = rem.monthDays.length ? rem.monthDays : [aDay || 1];
+
+    for (const lead of candidateLeads) {
+      const checkDate = lead === 0 ? localDate : shiftDate(localDate, lead);
+      const yr = Number.parseInt(checkDate.slice(0, 4), 10);
+      const mo = Number.parseInt(checkDate.slice(5, 7), 10);
+      const dy = Number.parseInt(checkDate.slice(8, 10), 10);
+      const monthsDiff = (yr - aYear) * 12 + (mo - aMonth);
+      if (monthsDiff < 0 || monthsDiff % interval !== 0) continue;
+      const dim = daysInCalendarMonth(yr, mo);
+      const hit = targetDays.some(md => (md === -1 ? dim : Math.min(md, dim)) === dy);
+      if (hit) return { matches: true, leadOffsetDays: lead };
+    }
+    return { matches: false, leadOffsetDays: 0 };
+  }
+
+  if (rem.recurrenceKind === 'yearly') {
+    const md = rem.yearlyMonthDay ?? normalizeYearlyMonthDay(rem.anchorDate);
+    if (!md) return { matches: false, leadOffsetDays: 0 };
+    const tMonth = Number.parseInt(md.slice(0, 2), 10);
+    const tDay = Number.parseInt(md.slice(3, 5), 10);
+    const anchorYear =
+      rem.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(rem.anchorDate)
+        ? Number.parseInt(rem.anchorDate.slice(0, 4), 10)
+        : null;
+
+    for (const lead of candidateLeads) {
+      const checkDate = lead === 0 ? localDate : shiftDate(localDate, lead);
+      const yr = Number.parseInt(checkDate.slice(0, 4), 10);
+      const mo = Number.parseInt(checkDate.slice(5, 7), 10);
+      const dy = Number.parseInt(checkDate.slice(8, 10), 10);
+      if (interval > 1 && anchorYear !== null && (yr < anchorYear || (yr - anchorYear) % interval !== 0)) continue;
+      const dim = daysInCalendarMonth(yr, tMonth);
+      if (mo === tMonth && dy === Math.min(tDay, dim)) {
+        return { matches: true, leadOffsetDays: lead };
+      }
+    }
+    return { matches: false, leadOffsetDays: 0 };
+  }
+
+  return { matches: false, leadOffsetDays: 0 };
+}
+
+export function formatReminderScheduleLabel(
+  rem: Pick<
+    ReminderSchedule,
+    | 'timeOfDay'
+    | 'timesOfDay'
+    | 'repeatEveryMinutes'
+    | 'windowEndTime'
+    | 'recurrenceKind'
+    | 'intervalCount'
+    | 'daysOfWeek'
+    | 'monthDays'
+    | 'yearlyMonthDay'
+    | 'leadDays'
+    | 'onceDate'
+    | 'untilDate'
+    | 'nagEveryMinutes'
+    | 'nagMaxRetries'
+  >
+): string {
+  const interval = Math.max(1, Math.round(rem.intervalCount || 1));
+  let dayPart = '';
+
+  if (rem.recurrenceKind === 'once' || (rem.onceDate && rem.recurrenceKind === 'weekly')) {
+    dayPart = `Once (${rem.onceDate ?? 'scheduled'})`;
+  } else if (rem.recurrenceKind === 'daily') {
+    dayPart = interval === 1 ? 'Daily' : `Every ${interval} days`;
+  } else if (rem.recurrenceKind === 'weekly') {
+    const base = formatDaysLabel(rem.daysOfWeek, null);
+    dayPart = interval === 1 ? base : `Every ${interval} weeks (${base})`;
+  } else if (rem.recurrenceKind === 'monthly') {
+    const daysTxt = (rem.monthDays.length ? rem.monthDays : [1]).map(ordinalDay).join(', ');
+    dayPart =
+      interval === 1
+        ? `Monthly · ${daysTxt}`
+        : interval === 3
+          ? `Quarterly · ${daysTxt}`
+          : `Every ${interval} months · ${daysTxt}`;
+  } else if (rem.recurrenceKind === 'yearly') {
+    let dateTxt = rem.yearlyMonthDay ?? '';
+    if (/^\d{2}-\d{2}$/.test(dateTxt)) {
+      const mIdx = Number.parseInt(dateTxt.slice(0, 2), 10) - 1;
+      const dNum = Number.parseInt(dateTxt.slice(3, 5), 10);
+      dateTxt = `${MONTH_LABELS[mIdx] ?? dateTxt.slice(0, 2)} ${dNum}`;
+    }
+    dayPart = interval === 1 ? `Yearly · ${dateTxt}` : `Every ${interval} years · ${dateTxt}`;
+  }
+
+  if (rem.leadDays.length > 0 && (rem.recurrenceKind === 'once' || rem.recurrenceKind === 'monthly' || rem.recurrenceKind === 'yearly')) {
+    dayPart += ` (+${rem.leadDays.map(d => `${d}d`).join(', ')} early)`;
+  }
+
+  let timePart = '';
+  if (rem.repeatEveryMinutes && rem.repeatEveryMinutes >= 5) {
+    const endClock = rem.windowEndTime ?? '22:00';
+    timePart = `${formatRepeatIntervalLabel(rem.repeatEveryMinutes)} (${formatTime12h(rem.timeOfDay)}–${formatTime12h(endClock)})`;
+  } else if (rem.timesOfDay.length > 1) {
+    timePart = rem.timesOfDay.map(formatTime12h).join(', ');
+  } else {
+    timePart = formatTime12h(rem.timeOfDay);
+  }
+
+  const extras: string[] = [];
+  if (rem.nagEveryMinutes && rem.nagEveryMinutes >= 5 && rem.nagMaxRetries > 0) {
+    extras.push(`repeat ${rem.nagEveryMinutes}m ×${rem.nagMaxRetries} until done`);
+  }
+  if (rem.untilDate) {
+    extras.push(`until ${rem.untilDate}`);
+  }
+
+  return `${dayPart} · ${timePart}${extras.length ? ` (${extras.join(', ')})` : ''}`;
+}
+
+export function computeNextReminderFireDisplay(
+  rem: Pick<
+    ReminderSchedule,
+    | 'enabled'
+    | 'timeOfDay'
+    | 'timesOfDay'
+    | 'repeatEveryMinutes'
+    | 'windowEndTime'
+    | 'recurrenceKind'
+    | 'intervalCount'
+    | 'anchorDate'
+    | 'daysOfWeek'
+    | 'monthDays'
+    | 'yearlyMonthDay'
+    | 'leadDays'
+    | 'onceDate'
+    | 'untilDate'
+    | 'maxOccurrences'
+    | 'occurrenceCount'
+    | 'timeZone'
+    | 'lastFiredDate'
+    | 'firedSlots'
+  >,
+  now = new Date()
+): string | null {
+  if (!rem.enabled) return null;
+  if (rem.maxOccurrences !== null && rem.occurrenceCount >= rem.maxOccurrences) return null;
+  const clock = localClockInZone(now, rem.timeZone);
+  const slots = expandDailyTimeSlots(rem);
+  const firedTodaySet = new Set<string>(
+    rem.firedSlots.date === clock.localDate && Array.isArray(rem.firedSlots.slots) ? rem.firedSlots.slots : []
+  );
+
+  for (let offset = 0; offset <= 400; offset += 1) {
+    const candidateDate = offset === 0 ? clock.localDate : shiftDate(clock.localDate, offset);
+    if (rem.untilDate && candidateDate > rem.untilDate) return null;
+    const match = doesReminderMatchDate(rem, candidateDate);
+    if (!match.matches) continue;
+
+    if (offset === 0) {
+      if (slots.length === 1 && rem.lastFiredDate === clock.localDate) continue;
+      const nextTodaySlot = slots.find(sl => {
+        const slotKey = match.leadOffsetDays > 0 ? `lead:${match.leadOffsetDays}:${sl}` : sl;
+        if (firedTodaySet.has(slotKey) || firedTodaySet.has(sl)) return false;
+        return hhmmToMinutes(sl) >= clock.minutes;
+      });
+      if (nextTodaySlot) {
+        return `Today ${formatTime12h(nextTodaySlot)}${match.leadOffsetDays > 0 ? ` (${match.leadOffsetDays}d early)` : ''}`;
+      }
+      continue;
+    }
+
+    const firstSlot = slots[0] ?? rem.timeOfDay;
+    const dayPrefix = offset === 1 ? 'Tomorrow' : candidateDate;
+    return `${dayPrefix} ${formatTime12h(firstSlot)}${match.leadOffsetDays > 0 ? ` (${match.leadOffsetDays}d early)` : ''}`;
+  }
+  return null;
+}
+
 export function formatChannelLabel(channels: readonly NotificationChannel[]): string {
   const map: Record<NotificationChannel, string> = {
     messaging: 'Messaging app',
@@ -404,28 +896,100 @@ function hhmmToMinutes(hhmm: string): number {
   return Number.parseInt(m[1]!, 10) * 60 + Number.parseInt(m[2]!, 10);
 }
 
-function mapReminderRow(row: Record<string, unknown>): ReminderSchedule {
+function parseFiredSlots(raw: unknown): ReminderFiredSlotsState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const rec = raw as Record<string, unknown>;
+  const slots = Array.isArray(rec.slots) ? rec.slots.map(s => String(s)).filter(Boolean) : undefined;
+  let nag: ReminderNagState | null = null;
+  if (rec.nag && typeof rec.nag === 'object' && !Array.isArray(rec.nag)) {
+    const n = rec.nag as Record<string, unknown>;
+    if (typeof n.date === 'string' && typeof n.slot === 'string' && typeof n.lastAt === 'string') {
+      nag = {
+        date: n.date,
+        slot: n.slot,
+        count: Number.isFinite(Number(n.count)) ? Number(n.count) : 0,
+        lastAt: n.lastAt
+      };
+    }
+  }
+  return {
+    ...(typeof rec.date === 'string' ? { date: rec.date } : {}),
+    ...(slots ? { slots } : {}),
+    ...(nag ? { nag } : {})
+  };
+}
+
+function mapReminderRow(row: Record<string, unknown>, now = new Date()): ReminderSchedule {
   const rawChannels = Array.isArray(row.channels) ? normalizeChannelList(row.channels) : [];
   const rawDays = Array.isArray(row.days_of_week)
     ? (row.days_of_week as unknown[]).map(v => Number(v)).filter(n => Number.isInteger(n) && n >= 0 && n <= 6)
     : [0, 1, 2, 3, 4, 5, 6];
+  const timeOfDay = String(row.time_of_day ?? '08:30');
+  const timesOfDay = normalizeTimesOfDay(timeOfDay, row.times_of_day);
+  const onceDate = typeof row.once_date === 'string' && row.once_date ? row.once_date : null;
+  const parsedKind = normalizeRecurrenceKind(row.recurrence_kind);
+  const recurrenceKind: ReminderRecurrenceKind = parsedKind ?? (onceDate ? 'once' : 'weekly');
+  const intervalCount = Math.max(1, Math.min(365, Number.parseInt(String(row.interval_count ?? '1'), 10) || 1));
+  const anchorDate = typeof row.anchor_date === 'string' && row.anchor_date ? row.anchor_date : null;
+  const monthDays = normalizeMonthDays(row.month_days);
+  const yearlyMonthDay = normalizeYearlyMonthDay(row.yearly_month_day, recurrenceKind === 'yearly' ? (onceDate ?? anchorDate) : null);
+  const leadDays = normalizeLeadDays(row.lead_days);
+  const repeatRaw = row.repeat_every_minutes != null ? Number(row.repeat_every_minutes) : null;
+  const repeatEveryMinutes = repeatRaw !== null && Number.isFinite(repeatRaw) && repeatRaw >= 5 ? Math.round(repeatRaw) : null;
+  const windowEndTime = typeof row.window_end_time === 'string' && row.window_end_time ? normalizeTimeOfDay(row.window_end_time) : null;
+  const untilDate = typeof row.until_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.until_date) ? row.until_date : null;
+  const maxOccRaw = row.max_occurrences != null ? Number(row.max_occurrences) : null;
+  const maxOccurrences = maxOccRaw !== null && Number.isFinite(maxOccRaw) && maxOccRaw >= 1 ? Math.round(maxOccRaw) : null;
+  const occurrenceCount = Math.max(0, Number.parseInt(String(row.occurrence_count ?? '0'), 10) || 0);
+  const nagMinRaw = row.nag_every_minutes != null ? Number(row.nag_every_minutes) : null;
+  const nagEveryMinutes = nagMinRaw !== null && Number.isFinite(nagMinRaw) && nagMinRaw >= 5 ? Math.round(nagMinRaw) : null;
+  const nagMaxRetries = nagEveryMinutes
+    ? Math.max(1, Math.min(12, Number.parseInt(String(row.nag_max_retries ?? '3'), 10) || 3))
+    : 0;
+  const timeZone = typeof row.time_zone === 'string' && row.time_zone ? row.time_zone : 'Asia/Kolkata';
+  const enabled = Boolean(row.enabled);
+  const lastFiredDate = typeof row.last_fired_date === 'string' && row.last_fired_date ? row.last_fired_date : null;
+  const firedSlots = parseFiredSlots(row.fired_slots);
+  const daysOfWeek = rawDays.length ? rawDays : [0, 1, 2, 3, 4, 5, 6];
+
+  const baseSpec = {
+    timeOfDay,
+    timesOfDay,
+    repeatEveryMinutes,
+    windowEndTime,
+    recurrenceKind,
+    intervalCount,
+    anchorDate,
+    daysOfWeek,
+    monthDays,
+    yearlyMonthDay,
+    leadDays,
+    onceDate,
+    untilDate,
+    maxOccurrences,
+    occurrenceCount,
+    nagEveryMinutes,
+    nagMaxRetries,
+    timeZone,
+    enabled,
+    lastFiredDate,
+    firedSlots
+  };
+
   return {
     id: String(row.id),
     title: String(row.title ?? ''),
-    timeOfDay: String(row.time_of_day ?? '08:30'),
-    daysOfWeek: rawDays.length ? rawDays : [0, 1, 2, 3, 4, 5, 6],
-    onceDate: typeof row.once_date === 'string' && row.once_date ? row.once_date : null,
-    timeZone: typeof row.time_zone === 'string' && row.time_zone ? row.time_zone : 'Asia/Kolkata',
+    ...baseSpec,
+    scheduleSummary: formatReminderScheduleLabel(baseSpec),
+    nextFireDisplay: computeNextReminderFireDisplay(baseSpec, now),
     channels: rawChannels.length ? rawChannels : null,
     logPrompt: typeof row.log_prompt === 'string' && row.log_prompt.trim() ? row.log_prompt.trim() : null,
-    enabled: Boolean(row.enabled),
     snoozedUntil:
       row.snoozed_until instanceof Date
         ? row.snoozed_until.toISOString()
         : typeof row.snoozed_until === 'string'
           ? row.snoozed_until
           : null,
-    lastFiredDate: typeof row.last_fired_date === 'string' && row.last_fired_date ? row.last_fired_date : null,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? ''),
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at ?? '')
   };
@@ -623,10 +1187,35 @@ export async function saveNotificationPreferences(
   return readNotificationPreferences(pool, workspace, owner);
 }
 
+export type CreateOrUpdateReminderInput = {
+  title: string;
+  timeOfDay: string;
+  timesOfDay?: string[] | string | undefined;
+  repeatEveryMinutes?: number | null | undefined;
+  windowEndTime?: string | null | undefined;
+  recurrenceKind?: ReminderRecurrenceKind | string | undefined;
+  intervalCount?: number | undefined;
+  anchorDate?: string | null | undefined;
+  daysOfWeek?: number[] | string | undefined;
+  monthDays?: number[] | string | undefined;
+  yearlyMonthDay?: string | null | undefined;
+  leadDays?: number[] | string | undefined;
+  onceDate?: string | null | undefined;
+  untilDate?: string | null | undefined;
+  maxOccurrences?: number | null | undefined;
+  nagEveryMinutes?: number | null | undefined;
+  nagMaxRetries?: number | undefined;
+  timeZone?: string | undefined;
+  channels?: NotificationChannel[] | null | undefined;
+  logPrompt?: string | null | undefined;
+  enabled?: boolean | undefined;
+};
+
 export async function listReminders(
   pool: Pool,
   workspace: string,
-  owner: string
+  owner: string,
+  now = new Date()
 ): Promise<ReminderSchedule[]> {
   await ensureNotificationTables(pool);
   const { rows } = await pool.query<Record<string, unknown>>(
@@ -635,23 +1224,14 @@ export async function listReminders(
       ORDER BY time_of_day ASC, created_at ASC`,
     [workspace, owner]
   );
-  return rows.map(mapReminderRow);
+  return rows.map(r => mapReminderRow(r, now));
 }
 
 export async function createReminder(
   pool: Pool,
   workspace: string,
   owner: string,
-  input: {
-    title: string;
-    timeOfDay: string;
-    daysOfWeek?: number[] | undefined;
-    onceDate?: string | null | undefined;
-    timeZone?: string | undefined;
-    channels?: NotificationChannel[] | null | undefined;
-    logPrompt?: string | null | undefined;
-    enabled?: boolean | undefined;
-  },
+  input: CreateOrUpdateReminderInput,
   now = new Date()
 ): Promise<ReminderSchedule> {
   await ensureNotificationTables(pool);
@@ -662,40 +1242,113 @@ export async function createReminder(
   if (!hhmm) throw new Error(`Invalid reminder time "${input.timeOfDay}"`);
 
   const tz = input.timeZone?.trim() || prefs.timeZone || 'Asia/Kolkata';
+  const clock = localClockInZone(now, tz);
+  const rawOnce = input.onceDate && /^\d{4}-\d{2}-\d{2}$/.test(input.onceDate.trim()) ? input.onceDate.trim() : null;
+  const explicitKind = normalizeRecurrenceKind(input.recurrenceKind);
+  const recurrenceKind: ReminderRecurrenceKind =
+    explicitKind ??
+    (input.yearlyMonthDay ? 'yearly' : input.monthDays ? 'monthly' : rawOnce ? 'once' : 'weekly');
+
+  const intervalCount = Math.max(1, Math.min(365, Math.round(Number(input.intervalCount ?? 1) || 1)));
+  const anchorDate =
+    input.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(input.anchorDate.trim())
+      ? input.anchorDate.trim()
+      : rawOnce ?? clock.localDate;
+
   const days = normalizeDaysOfWeek(input.daysOfWeek);
-  const onceDate = input.onceDate && /^\d{4}-\d{2}-\d{2}$/.test(input.onceDate.trim()) ? input.onceDate.trim() : null;
+  let monthDays = normalizeMonthDays(input.monthDays);
+  if (recurrenceKind === 'monthly' && monthDays.length === 0) {
+    const fallbackDay = Number.parseInt(anchorDate.slice(8, 10), 10);
+    monthDays = [Number.isInteger(fallbackDay) && fallbackDay >= 1 && fallbackDay <= 31 ? fallbackDay : 1];
+  }
+  const yearlyMonthDay =
+    recurrenceKind === 'yearly'
+      ? normalizeYearlyMonthDay(input.yearlyMonthDay, rawOnce ?? anchorDate) ?? anchorDate.slice(5, 10)
+      : null;
+  const onceDate = recurrenceKind === 'once' ? (rawOnce ?? anchorDate) : null;
+  const leadDays = normalizeLeadDays(input.leadDays);
+
+  const timesOfDay = normalizeTimesOfDay(hhmm, input.timesOfDay, prefs.morningTime, prefs.eveningTime);
+  const primaryTime = timesOfDay[0] ?? hhmm;
+  const repeatEveryMinutes =
+    input.repeatEveryMinutes != null && Number.isFinite(Number(input.repeatEveryMinutes)) && Number(input.repeatEveryMinutes) >= 5
+      ? Math.min(720, Math.round(Number(input.repeatEveryMinutes)))
+      : null;
+  const windowEndTime = repeatEveryMinutes
+    ? (input.windowEndTime ? normalizeTimeOfDay(input.windowEndTime, prefs.morningTime, prefs.eveningTime) : '22:00')
+    : null;
+
+  const untilDate = input.untilDate && /^\d{4}-\d{2}-\d{2}$/.test(input.untilDate.trim()) ? input.untilDate.trim() : null;
+  const maxOccurrences =
+    input.maxOccurrences != null && Number.isFinite(Number(input.maxOccurrences)) && Number(input.maxOccurrences) >= 1
+      ? Math.round(Number(input.maxOccurrences))
+      : null;
+
+  const nagEveryMinutes =
+    input.nagEveryMinutes != null && Number.isFinite(Number(input.nagEveryMinutes)) && Number(input.nagEveryMinutes) >= 5
+      ? Math.min(240, Math.round(Number(input.nagEveryMinutes)))
+      : null;
+  const nagMaxRetries = nagEveryMinutes
+    ? Math.max(1, Math.min(12, Math.round(Number(input.nagMaxRetries ?? 3) || 3)))
+    : 0;
+
   const channels = input.channels && input.channels.length ? normalizeChannelList(input.channels) : null;
   const logPrompt = input.logPrompt?.trim() ? input.logPrompt.trim().slice(0, 240) : null;
   const enabled = input.enabled !== undefined ? Boolean(input.enabled) : true;
 
-  // If today's scheduled time already passed by more than 5 minutes, mark today as already elapsed so we don't fire late on creation.
-  const clock = localClockInZone(now, tz);
-  const schedMin = hhmmToMinutes(hhmm);
-  const initialLastFired =
-    (!onceDate || onceDate === clock.localDate) && clock.minutes > schedMin + 5 ? clock.localDate : null;
+  // Determine which of today's slots have already elapsed (>5m ago) so we don't fire stale morning slots on creation
+  const slots = expandDailyTimeSlots({
+    timeOfDay: primaryTime,
+    timesOfDay,
+    repeatEveryMinutes,
+    windowEndTime
+  });
+  const elapsedSlots = slots.filter(sl => clock.minutes > hhmmToMinutes(sl) + 5);
+  const appliesToday = !onceDate || onceDate === clock.localDate;
+  const initialLastFired = appliesToday && elapsedSlots.length >= slots.length ? clock.localDate : null;
+  const initialFiredSlots: ReminderFiredSlotsState =
+    appliesToday && elapsedSlots.length > 0 ? { date: clock.localDate, slots: elapsedSlots } : {};
 
   const id = randomUUID();
   const { rows } = await pool.query<Record<string, unknown>>(
     `INSERT INTO reminder_schedules
-       (id, workspace, owner, title, time_of_day, days_of_week, once_date, time_zone, channels, log_prompt, enabled, last_fired_date, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6::smallint[], $7, $8, $9::text[], $10, $11, $12, now(), now())
+       (id, workspace, owner, title, time_of_day, days_of_week, once_date, time_zone, channels, log_prompt, enabled, last_fired_date,
+        recurrence_kind, interval_count, anchor_date, month_days, yearly_month_day, times_of_day, repeat_every_minutes, window_end_time,
+        lead_days, nag_every_minutes, nag_max_retries, until_date, max_occurrences, occurrence_count, fired_slots, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6::smallint[], $7, $8, $9::text[], $10, $11, $12,
+             $13, $14, $15, $16::smallint[], $17, $18::text[], $19, $20,
+             $21::smallint[], $22, $23, $24, $25, 0, $26::jsonb, now(), now())
      RETURNING *`,
     [
       id,
       workspace,
       owner,
       cleanTitle,
-      hhmm,
+      primaryTime,
       days,
       onceDate,
       tz,
       channels && channels.length ? channels : null,
       logPrompt,
       enabled,
-      initialLastFired
+      initialLastFired,
+      recurrenceKind,
+      intervalCount,
+      anchorDate,
+      monthDays.length ? monthDays : null,
+      yearlyMonthDay,
+      timesOfDay,
+      repeatEveryMinutes,
+      windowEndTime,
+      leadDays.length ? leadDays : null,
+      nagEveryMinutes,
+      nagMaxRetries,
+      untilDate,
+      maxOccurrences,
+      JSON.stringify(initialFiredSlots)
     ]
   );
-  return mapReminderRow(rows[0]!);
+  return mapReminderRow(rows[0]!, now);
 }
 
 export async function updateReminder(
@@ -703,16 +1356,7 @@ export async function updateReminder(
   workspace: string,
   owner: string,
   id: string,
-  patch: {
-    title?: string | undefined;
-    timeOfDay?: string | undefined;
-    daysOfWeek?: number[] | undefined;
-    onceDate?: string | null | undefined;
-    timeZone?: string | undefined;
-    channels?: NotificationChannel[] | null | undefined;
-    logPrompt?: string | null | undefined;
-    enabled?: boolean | undefined;
-  },
+  patch: Partial<CreateOrUpdateReminderInput>,
   now = new Date()
 ): Promise<ReminderSchedule | null> {
   await ensureNotificationTables(pool);
@@ -721,7 +1365,7 @@ export async function updateReminder(
     [id, workspace, owner]
   );
   if (!existingRows.rows[0]) return null;
-  const prev = mapReminderRow(existingRows.rows[0]);
+  const prev = mapReminderRow(existingRows.rows[0], now);
   const prefs = await readNotificationPreferences(pool, workspace, owner);
 
   const nextTitle = patch.title !== undefined ? patch.title.trim().slice(0, 200) : prev.title;
@@ -732,14 +1376,105 @@ export async function updateReminder(
       : prev.timeOfDay;
   if (!nextTime) throw new Error(`Invalid reminder time "${patch.timeOfDay}"`);
 
+  const nextTz = patch.timeZone?.trim() || prev.timeZone;
+  const clock = localClockInZone(now, nextTz);
+
+  const nextKind: ReminderRecurrenceKind =
+    patch.recurrenceKind !== undefined
+      ? normalizeRecurrenceKind(patch.recurrenceKind) ?? prev.recurrenceKind
+      : patch.yearlyMonthDay
+        ? 'yearly'
+        : patch.monthDays
+          ? 'monthly'
+          : patch.onceDate
+            ? 'once'
+            : prev.recurrenceKind;
+
+  const nextInterval =
+    patch.intervalCount !== undefined
+      ? Math.max(1, Math.min(365, Math.round(Number(patch.intervalCount) || 1)))
+      : prev.intervalCount;
+  const nextAnchor =
+    patch.anchorDate !== undefined
+      ? patch.anchorDate && /^\d{4}-\d{2}-\d{2}$/.test(patch.anchorDate.trim())
+        ? patch.anchorDate.trim()
+        : null
+      : prev.anchorDate ?? clock.localDate;
+
   const nextDays = patch.daysOfWeek !== undefined ? normalizeDaysOfWeek(patch.daysOfWeek) : prev.daysOfWeek;
-  const nextOnce =
+  const rawOnce =
     patch.onceDate !== undefined
       ? patch.onceDate && /^\d{4}-\d{2}-\d{2}$/.test(patch.onceDate.trim())
         ? patch.onceDate.trim()
         : null
       : prev.onceDate;
-  const nextTz = patch.timeZone?.trim() || prev.timeZone;
+  const nextOnce = nextKind === 'once' ? (rawOnce ?? nextAnchor ?? clock.localDate) : null;
+
+  let nextMonthDays = patch.monthDays !== undefined ? normalizeMonthDays(patch.monthDays) : prev.monthDays;
+  if (nextKind === 'monthly' && nextMonthDays.length === 0) {
+    const src = rawOnce ?? nextAnchor ?? clock.localDate;
+    const d = Number.parseInt(src.slice(8, 10), 10);
+    nextMonthDays = [Number.isInteger(d) && d >= 1 && d <= 31 ? d : 1];
+  }
+
+  const nextYearlyMd =
+    nextKind === 'yearly'
+      ? patch.yearlyMonthDay !== undefined
+        ? normalizeYearlyMonthDay(patch.yearlyMonthDay, rawOnce ?? nextAnchor ?? clock.localDate)
+        : prev.yearlyMonthDay ?? normalizeYearlyMonthDay(rawOnce ?? nextAnchor ?? clock.localDate)
+      : null;
+
+  const nextLeadDays = patch.leadDays !== undefined ? normalizeLeadDays(patch.leadDays) : prev.leadDays;
+
+  const nextTimesOfDay =
+    patch.timesOfDay !== undefined
+      ? normalizeTimesOfDay(nextTime, patch.timesOfDay, prefs.morningTime, prefs.eveningTime)
+      : patch.timeOfDay !== undefined && prev.timesOfDay.length <= 1
+        ? [nextTime]
+        : normalizeTimesOfDay(nextTime, prev.timesOfDay, prefs.morningTime, prefs.eveningTime);
+  const primaryTime = nextTimesOfDay[0] ?? nextTime;
+
+  const nextRepeatMin =
+    patch.repeatEveryMinutes !== undefined
+      ? patch.repeatEveryMinutes != null && Number.isFinite(Number(patch.repeatEveryMinutes)) && Number(patch.repeatEveryMinutes) >= 5
+        ? Math.min(720, Math.round(Number(patch.repeatEveryMinutes)))
+        : null
+      : prev.repeatEveryMinutes;
+  const nextWindowEnd = nextRepeatMin
+    ? patch.windowEndTime !== undefined
+      ? patch.windowEndTime
+        ? normalizeTimeOfDay(patch.windowEndTime, prefs.morningTime, prefs.eveningTime)
+        : '22:00'
+      : prev.windowEndTime ?? '22:00'
+    : null;
+
+  const nextUntil =
+    patch.untilDate !== undefined
+      ? patch.untilDate && /^\d{4}-\d{2}-\d{2}$/.test(patch.untilDate.trim())
+        ? patch.untilDate.trim()
+        : null
+      : prev.untilDate;
+  const nextMaxOcc =
+    patch.maxOccurrences !== undefined
+      ? patch.maxOccurrences != null && Number.isFinite(Number(patch.maxOccurrences)) && Number(patch.maxOccurrences) >= 1
+        ? Math.round(Number(patch.maxOccurrences))
+        : null
+      : prev.maxOccurrences;
+
+  const nextNagMin =
+    patch.nagEveryMinutes !== undefined
+      ? patch.nagEveryMinutes != null && Number.isFinite(Number(patch.nagEveryMinutes)) && Number(patch.nagEveryMinutes) >= 5
+        ? Math.min(240, Math.round(Number(patch.nagEveryMinutes)))
+        : null
+      : prev.nagEveryMinutes;
+  const nextNagRetries = nextNagMin
+    ? patch.nagMaxRetries !== undefined
+      ? Math.max(1, Math.min(12, Math.round(Number(patch.nagMaxRetries) || 3)))
+      : prev.nagMaxRetries > 0
+        ? prev.nagMaxRetries
+        : 3
+    : 0;
+
   const nextChannels =
     patch.channels !== undefined
       ? patch.channels && patch.channels.length
@@ -750,12 +1485,26 @@ export async function updateReminder(
     patch.logPrompt !== undefined ? (patch.logPrompt?.trim() ? patch.logPrompt.trim().slice(0, 240) : null) : prev.logPrompt;
   const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
 
-  // When rescheduled to a future minute today, clear last_fired_date so the new time triggers today
+  // When schedule times or recurrence changed, recompute today's elapsed slots so upcoming future slots fire cleanly today
+  const scheduleChanged =
+    primaryTime !== prev.timeOfDay ||
+    nextKind !== prev.recurrenceKind ||
+    nextRepeatMin !== prev.repeatEveryMinutes ||
+    nextWindowEnd !== prev.windowEndTime ||
+    nextTimesOfDay.join(',') !== prev.timesOfDay.join(',');
+
   let nextLastFired = prev.lastFiredDate;
-  if (nextTime !== prev.timeOfDay) {
-    const clock = localClockInZone(now, nextTz);
-    const schedMin = hhmmToMinutes(nextTime);
-    nextLastFired = clock.minutes > schedMin + 5 ? clock.localDate : null;
+  let nextFiredSlots = prev.firedSlots;
+  if (scheduleChanged) {
+    const slots = expandDailyTimeSlots({
+      timeOfDay: primaryTime,
+      timesOfDay: nextTimesOfDay,
+      repeatEveryMinutes: nextRepeatMin,
+      windowEndTime: nextWindowEnd
+    });
+    const elapsedSlots = slots.filter(sl => clock.minutes > hhmmToMinutes(sl) + 5);
+    nextLastFired = elapsedSlots.length >= slots.length ? clock.localDate : null;
+    nextFiredSlots = elapsedSlots.length > 0 ? { date: clock.localDate, slots: elapsedSlots } : {};
   }
 
   const { rows } = await pool.query<Record<string, unknown>>(
@@ -769,6 +1518,20 @@ export async function updateReminder(
             log_prompt = $10,
             enabled = $11,
             last_fired_date = $12,
+            recurrence_kind = $13,
+            interval_count = $14,
+            anchor_date = $15,
+            month_days = $16::smallint[],
+            yearly_month_day = $17,
+            times_of_day = $18::text[],
+            repeat_every_minutes = $19,
+            window_end_time = $20,
+            lead_days = $21::smallint[],
+            nag_every_minutes = $22,
+            nag_max_retries = $23,
+            until_date = $24,
+            max_occurrences = $25,
+            fired_slots = $26::jsonb,
             snoozed_until = CASE WHEN $11 = false THEN NULL ELSE snoozed_until END,
             updated_at = now()
       WHERE id = $1 AND workspace = $2 AND owner = $3
@@ -778,17 +1541,31 @@ export async function updateReminder(
       workspace,
       owner,
       nextTitle,
-      nextTime,
+      primaryTime,
       nextDays,
       nextOnce,
       nextTz,
       nextChannels && nextChannels.length ? nextChannels : null,
       nextLogPrompt,
       nextEnabled,
-      nextLastFired
+      nextLastFired,
+      nextKind,
+      nextInterval,
+      nextAnchor,
+      nextMonthDays.length ? nextMonthDays : null,
+      nextYearlyMd,
+      nextTimesOfDay,
+      nextRepeatMin,
+      nextWindowEnd,
+      nextLeadDays.length ? nextLeadDays : null,
+      nextNagMin,
+      nextNagRetries,
+      nextUntil,
+      nextMaxOcc,
+      JSON.stringify(nextFiredSlots)
     ]
   );
-  return rows[0] ? mapReminderRow(rows[0]) : null;
+  return rows[0] ? mapReminderRow(rows[0], now) : null;
 }
 
 export async function deleteReminder(
@@ -1297,7 +2074,9 @@ export async function actOnOutboxItem(
     if (item.reminderId) {
       await pool.query(
         `UPDATE reminder_schedules
-            SET snoozed_until = $4::timestamptz, updated_at = now()
+            SET snoozed_until = $4::timestamptz,
+                fired_slots = COALESCE(fired_slots, '{}'::jsonb) - 'nag',
+                updated_at = now()
           WHERE id = $1 AND workspace = $2 AND owner = $3`,
         [item.reminderId, workspace, owner, until]
       );
@@ -1308,7 +2087,9 @@ export async function actOnOutboxItem(
   if (item.reminderId) {
     await pool.query(
       `UPDATE reminder_schedules
-          SET snoozed_until = NULL, updated_at = now()
+          SET snoozed_until = NULL,
+              fired_slots = COALESCE(fired_slots, '{}'::jsonb) - 'nag',
+              updated_at = now()
         WHERE id = $1 AND workspace = $2 AND owner = $3`,
       [item.reminderId, workspace, owner]
     );
@@ -1337,21 +2118,50 @@ export async function runScheduledReminders(
     if (!workspace || !owner) continue;
     const prefs = await readNotificationPreferences(pool, workspace, owner).catch(() => null);
     if (prefs && prefs.notifyEvents.reminders === false) continue;
-    const rem = mapReminderRow(raw);
+    const rem = mapReminderRow(raw, now);
     const clock = localClockInZone(now, rem.timeZone);
+
+    // 0. Auto-complete expired bounded schedules
+    if (
+      (rem.untilDate && clock.localDate > rem.untilDate && !rem.snoozedUntil) ||
+      (rem.maxOccurrences !== null && rem.occurrenceCount >= rem.maxOccurrences && !rem.snoozedUntil && !rem.firedSlots.nag)
+    ) {
+      await pool
+        .query('UPDATE reminder_schedules SET enabled = false, snoozed_until = NULL, updated_at = now() WHERE id = $1', [rem.id])
+        .catch(() => null);
+      continue;
+    }
 
     // 1. Check active snooze expiry first
     if (rem.snoozedUntil) {
       const snoozeMs = Date.parse(rem.snoozedUntil);
       if (Number.isFinite(snoozeMs) && now.getTime() >= snoozeMs) {
+        const shouldCompleteOnce =
+          (rem.recurrenceKind === 'once' || Boolean(rem.onceDate)) &&
+          (!rem.onceDate || clock.localDate >= rem.onceDate);
+        const nextSlotsState: ReminderFiredSlotsState = {
+          ...(rem.firedSlots.date === clock.localDate ? rem.firedSlots : { date: clock.localDate, slots: [] }),
+          ...(rem.nagEveryMinutes && rem.nagMaxRetries > 0
+            ? {
+                nag: {
+                  date: clock.localDate,
+                  slot: rem.timeOfDay,
+                  count: 0,
+                  lastAt: now.toISOString()
+                }
+              }
+            : { nag: null })
+        };
         const claimed = await pool.query(
           `UPDATE reminder_schedules
               SET snoozed_until = NULL,
                   last_fired_date = $2,
+                  enabled = CASE WHEN $3::boolean THEN false ELSE enabled END,
+                  fired_slots = $4::jsonb,
                   updated_at = now()
             WHERE id = $1 AND snoozed_until IS NOT NULL
             RETURNING id`,
-          [rem.id, clock.localDate]
+          [rem.id, clock.localDate, shouldCompleteOnce, JSON.stringify(nextSlotsState)]
         );
         if ((claimed.rowCount ?? 0) > 0) {
           await dispatchNotificationToChannels(
@@ -1364,7 +2174,8 @@ export async function runScheduledReminders(
               title: rem.title,
               body: rem.title,
               scheduledFor: rem.timeOfDay,
-              logPrompt: rem.logPrompt
+              logPrompt: rem.logPrompt,
+              visualPayload: { scheduleSummary: rem.scheduleSummary }
             },
             rem.channels,
             fetchImpl
@@ -1375,27 +2186,137 @@ export async function runScheduledReminders(
       continue;
     }
 
-    // 2. Normal daily / weekday / one-shot schedule check
-    if (rem.lastFiredDate === clock.localDate) continue;
-    if (rem.onceDate && rem.onceDate !== clock.localDate) continue;
-    if (!rem.onceDate && !rem.daysOfWeek.includes(clock.weekday)) continue;
+    // 2. Persistent "Repeat-Until-Done" follow-up nudge check
+    if (
+      rem.nagEveryMinutes &&
+      rem.nagMaxRetries > 0 &&
+      rem.firedSlots.nag &&
+      rem.firedSlots.nag.count < rem.nagMaxRetries
+    ) {
+      const lastMs = Date.parse(rem.firedSlots.nag.lastAt);
+      if (Number.isFinite(lastMs) && now.getTime() - lastMs >= rem.nagEveryMinutes * 60_000) {
+        const nextCount = rem.firedSlots.nag.count + 1;
+        const nextFiredState: ReminderFiredSlotsState = {
+          ...rem.firedSlots,
+          nag:
+            nextCount >= rem.nagMaxRetries
+              ? null
+              : {
+                  ...rem.firedSlots.nag,
+                  count: nextCount,
+                  lastAt: now.toISOString()
+                }
+        };
+        const claimedNag = await pool.query(
+          `UPDATE reminder_schedules
+              SET fired_slots = $2::jsonb,
+                  updated_at = now()
+            WHERE id = $1 AND enabled = true
+            RETURNING id`,
+          [rem.id, JSON.stringify(nextFiredState)]
+        );
+        if ((claimedNag.rowCount ?? 0) > 0) {
+          await dispatchNotificationToChannels(
+            pool,
+            workspace,
+            owner,
+            {
+              kind: 'reminder',
+              reminderId: rem.id,
+              title: rem.title,
+              body: `${rem.title} (Follow-up ${nextCount}/${rem.nagMaxRetries})`,
+              scheduledFor: rem.firedSlots.nag.slot,
+              logPrompt: rem.logPrompt,
+              visualPayload: {
+                scheduleSummary: rem.scheduleSummary,
+                followUpCount: nextCount,
+                followUpMax: rem.nagMaxRetries
+              }
+            },
+            rem.channels,
+            fetchImpl
+          );
+          fired += 1;
+        }
+      }
+    }
 
-    const schedMinutes = hhmmToMinutes(rem.timeOfDay);
-    if (clock.minutes < schedMinutes || clock.minutes > schedMinutes + 90) continue;
+    // 3. Full calendar + multi-slot / intra-day interval schedule check
+    const dateMatch = doesReminderMatchDate(rem, clock.localDate);
+    if (!dateMatch.matches) continue;
+
+    const slots = expandDailyTimeSlots(rem);
+    if (slots.length <= 1 && rem.lastFiredDate === clock.localDate && dateMatch.leadOffsetDays === 0) {
+      continue;
+    }
+
+    const firedTodayList =
+      rem.firedSlots.date === clock.localDate && Array.isArray(rem.firedSlots.slots)
+        ? [...rem.firedSlots.slots]
+        : [];
+    const firedTodaySet = new Set(firedTodayList);
+
+    // Find any due slot within the [schedMinutes, schedMinutes + 90] window not yet fired today
+    const dueSlot = slots.find(sl => {
+      const slotKey = dateMatch.leadOffsetDays > 0 ? `lead:${dateMatch.leadOffsetDays}:${sl}` : sl;
+      if (firedTodaySet.has(slotKey) || (dateMatch.leadOffsetDays === 0 && firedTodaySet.has(sl))) return false;
+      const schedMin = hhmmToMinutes(sl);
+      return clock.minutes >= schedMin && clock.minutes <= schedMin + 90;
+    });
+    if (!dueSlot) continue;
+
+    const slotKey = dateMatch.leadOffsetDays > 0 ? `lead:${dateMatch.leadOffsetDays}:${dueSlot}` : dueSlot;
+    const updatedSlotsList = [...firedTodayList, slotKey];
+    const allSlotsDoneForDay = slots.every(sl => {
+      const k = dateMatch.leadOffsetDays > 0 ? `lead:${dateMatch.leadOffsetDays}:${sl}` : sl;
+      return updatedSlotsList.includes(k) || (dateMatch.leadOffsetDays === 0 && updatedSlotsList.includes(sl));
+    });
+
+    const nextOccurrenceCount = rem.occurrenceCount + 1;
+    const reachedMaxOcc = rem.maxOccurrences !== null && nextOccurrenceCount >= rem.maxOccurrences;
+    const completedOnce =
+      (rem.recurrenceKind === 'once' || (Boolean(rem.onceDate) && rem.recurrenceKind === 'weekly')) &&
+      dateMatch.leadOffsetDays === 0 &&
+      allSlotsDoneForDay;
+    const shouldDisable = (completedOnce || reachedMaxOcc) && !(rem.nagEveryMinutes && rem.nagMaxRetries > 0);
+
+    const nextSlotsState: ReminderFiredSlotsState = {
+      date: clock.localDate,
+      slots: updatedSlotsList,
+      ...(rem.nagEveryMinutes && rem.nagMaxRetries > 0
+        ? {
+            nag: {
+              date: clock.localDate,
+              slot: dueSlot,
+              count: 0,
+              lastAt: now.toISOString()
+            }
+          }
+        : {})
+    };
+    const nextLastFiredDate = allSlotsDoneForDay && dateMatch.leadOffsetDays === 0 ? clock.localDate : rem.lastFiredDate;
 
     const claimed = await pool.query(
       `UPDATE reminder_schedules
           SET last_fired_date = $2,
               snoozed_until = NULL,
-              enabled = CASE WHEN once_date IS NOT NULL THEN false ELSE enabled END,
+              occurrence_count = $3,
+              fired_slots = $4::jsonb,
+              enabled = CASE WHEN $5::boolean THEN false ELSE enabled END,
               updated_at = now()
         WHERE id = $1
           AND enabled = true
-          AND (last_fired_date IS DISTINCT FROM $2)
         RETURNING id`,
-      [rem.id, clock.localDate]
+      [rem.id, nextLastFiredDate, nextOccurrenceCount, JSON.stringify(nextSlotsState), shouldDisable]
     );
     if ((claimed.rowCount ?? 0) === 0) continue;
+
+    const displayTitle =
+      dateMatch.leadOffsetDays === 1
+        ? `Tomorrow: ${rem.title}`
+        : dateMatch.leadOffsetDays > 1
+          ? `In ${dateMatch.leadOffsetDays} days: ${rem.title}`
+          : rem.title;
 
     await dispatchNotificationToChannels(
       pool,
@@ -1404,10 +2325,14 @@ export async function runScheduledReminders(
       {
         kind: 'reminder',
         reminderId: rem.id,
-        title: rem.title,
-        body: rem.title,
-        scheduledFor: rem.timeOfDay,
-        logPrompt: rem.logPrompt
+        title: displayTitle,
+        body: displayTitle,
+        scheduledFor: dueSlot,
+        logPrompt: dateMatch.leadOffsetDays === 0 ? rem.logPrompt : null,
+        visualPayload: {
+          scheduleSummary: rem.scheduleSummary,
+          ...(dateMatch.leadOffsetDays > 0 ? { leadDays: dateMatch.leadOffsetDays } : {})
+        }
       },
       rem.channels,
       fetchImpl
@@ -1451,8 +2376,21 @@ export async function applyReminderProposal(
         {
           title: op.title,
           timeOfDay: op.timeOfDay,
+          timesOfDay: op.timesOfDay,
+          repeatEveryMinutes: op.repeatEveryMinutes,
+          windowEndTime: op.windowEndTime,
+          recurrenceKind: op.recurrenceKind,
+          intervalCount: op.intervalCount,
+          anchorDate: op.anchorDate,
           daysOfWeek: op.daysOfWeek,
+          monthDays: op.monthDays,
+          yearlyMonthDay: op.yearlyMonthDay,
+          leadDays: op.leadDays,
           onceDate: op.onceDate,
+          untilDate: op.untilDate,
+          maxOccurrences: op.maxOccurrences,
+          nagEveryMinutes: op.nagEveryMinutes,
+          nagMaxRetries: op.nagMaxRetries,
           timeZone: op.timeZone ?? prefs.timeZone,
           channels: op.channels,
           logPrompt: op.logPrompt
@@ -1461,7 +2399,7 @@ export async function applyReminderProposal(
       );
       const chLabel = formatChannelLabel(created.channels ?? prefs.preferredChannels);
       lines.push(
-        `Scheduled “${created.title}” at ${formatTime12h(created.timeOfDay)} (${formatDaysLabel(created.daysOfWeek, created.onceDate)}) via ${chLabel}.`
+        `Scheduled “${created.title}” (${created.scheduleSummary}) via ${chLabel}.`
       );
     } else if (op.op === 'update') {
       const updated = await updateReminder(
@@ -1470,19 +2408,32 @@ export async function applyReminderProposal(
         owner,
         op.id,
         {
-          title: op.title,
-          timeOfDay: op.timeOfDay,
-          daysOfWeek: op.daysOfWeek,
-          onceDate: op.onceDate,
-          channels: op.channels,
-          logPrompt: op.logPrompt,
-          enabled: op.enabled
+          ...(op.title !== undefined ? { title: op.title } : {}),
+          ...(op.timeOfDay !== undefined ? { timeOfDay: op.timeOfDay } : {}),
+          ...(op.timesOfDay !== undefined ? { timesOfDay: op.timesOfDay } : {}),
+          ...(op.repeatEveryMinutes !== undefined ? { repeatEveryMinutes: op.repeatEveryMinutes } : {}),
+          ...(op.windowEndTime !== undefined ? { windowEndTime: op.windowEndTime } : {}),
+          ...(op.recurrenceKind !== undefined ? { recurrenceKind: op.recurrenceKind } : {}),
+          ...(op.intervalCount !== undefined ? { intervalCount: op.intervalCount } : {}),
+          ...(op.anchorDate !== undefined ? { anchorDate: op.anchorDate } : {}),
+          ...(op.daysOfWeek !== undefined ? { daysOfWeek: op.daysOfWeek } : {}),
+          ...(op.monthDays !== undefined ? { monthDays: op.monthDays } : {}),
+          ...(op.yearlyMonthDay !== undefined ? { yearlyMonthDay: op.yearlyMonthDay } : {}),
+          ...(op.leadDays !== undefined ? { leadDays: op.leadDays } : {}),
+          ...(op.onceDate !== undefined ? { onceDate: op.onceDate } : {}),
+          ...(op.untilDate !== undefined ? { untilDate: op.untilDate } : {}),
+          ...(op.maxOccurrences !== undefined ? { maxOccurrences: op.maxOccurrences } : {}),
+          ...(op.nagEveryMinutes !== undefined ? { nagEveryMinutes: op.nagEveryMinutes } : {}),
+          ...(op.nagMaxRetries !== undefined ? { nagMaxRetries: op.nagMaxRetries } : {}),
+          ...(op.channels !== undefined ? { channels: op.channels } : {}),
+          ...(op.logPrompt !== undefined ? { logPrompt: op.logPrompt } : {}),
+          ...(op.enabled !== undefined ? { enabled: op.enabled } : {})
         },
         now
       );
       if (updated) {
         lines.push(
-          `Updated “${updated.title}” (${updated.enabled ? `${formatTime12h(updated.timeOfDay)}, ${formatDaysLabel(updated.daysOfWeek, updated.onceDate)}` : 'paused'}).`
+          `Updated “${updated.title}” (${updated.enabled ? updated.scheduleSummary : 'paused'}).`
         );
       }
     } else if (op.op === 'delete') {

@@ -2233,6 +2233,11 @@
         return;
       }
       if (
+        target.closest('#rem-new-days')
+      ) {
+        syncWebReminderModeFields();
+      }
+      if (
         target.closest('#alexa-announce-limits-toggle') ||
         target.closest('#alexa-announce-chime-toggle') ||
         target.closest('#alexa-device-select')
@@ -2262,6 +2267,38 @@
     return `${h12}:${m[2]} ${suffix}`;
   }
 
+  function syncWebReminderModeFields() {
+    const mode = document.getElementById('rem-new-days')?.value || 'daily';
+    const setVis = (id, vis) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !vis;
+    };
+    setVis('rem-new-custom-days', mode === 'custom_days');
+    setVis('rem-new-repeat-mins', mode === 'intraday');
+    setVis('rem-new-window-end', mode === 'intraday');
+    setVis('rem-new-interval', mode === 'every_n_days' || mode === 'monthly');
+    setVis('rem-new-monthdays', mode === 'monthly');
+    setVis('rem-new-yearly', mode === 'yearly');
+    setVis('rem-new-once', mode === 'once');
+    setVis('rem-new-extra-times', mode !== 'intraday');
+    setVis('rem-new-lead', mode === 'monthly' || mode === 'yearly' || mode === 'once');
+  }
+
+  function inferWebModeFromReminder(r) {
+    if (!r) return 'daily';
+    if (r.repeatEveryMinutes && Number(r.repeatEveryMinutes) >= 5) return 'intraday';
+    const k = String(r.recurrenceKind || '').toLowerCase();
+    if (k === 'once' || r.onceDate) return 'once';
+    if (k === 'yearly') return 'yearly';
+    if (k === 'monthly') return 'monthly';
+    if (k === 'daily' && Number(r.intervalCount || 1) > 1) return 'every_n_days';
+    const d = Array.isArray(r.daysOfWeek) ? r.daysOfWeek.slice().sort().join(',') : '0,1,2,3,4,5,6';
+    if (d === '0,1,2,3,4,5,6') return 'daily';
+    if (d === '1,2,3,4,5') return 'weekdays';
+    if (d === '0,6') return 'weekends';
+    return 'custom_days';
+  }
+
   function renderRemindersList(reminders) {
     const listEl = document.getElementById('reminders-list');
     const badgeEl = document.getElementById('reminders-tile-badge');
@@ -2283,12 +2320,15 @@
       row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line,#e5e7eb);border-radius:10px;margin-bottom:6px;flex-wrap:wrap;';
       const info = document.createElement('div');
       const title = document.createElement('strong');
-      title.textContent = `${formatUiTime12(r.timeOfDay)} · ${r.title}`;
+      title.textContent = r.title;
       if (!r.enabled) title.style.opacity = '0.55';
       const meta = document.createElement('div');
       meta.className = 'hint';
       meta.style.margin = '2px 0 0';
-      meta.textContent = r.enabled ? (r.logPrompt ? `Active · 1-tap log: ${r.logPrompt}` : 'Active') : 'Paused';
+      const schedTxt = r.scheduleSummary || formatUiTime12(r.timeOfDay);
+      const nextTxt = r.enabled && r.nextFireDisplay ? ` · Next: ${r.nextFireDisplay}` : '';
+      const logTxt = r.logPrompt ? ` · 1-tap log: ${r.logPrompt}` : '';
+      meta.textContent = r.enabled ? `${schedTxt}${nextTxt}${logTxt}` : `Paused (${schedTxt})`;
       info.appendChild(title);
       info.appendChild(meta);
 
@@ -2576,19 +2616,77 @@
     const addBtn = document.getElementById('rem-add-btn');
     const title = titleEl ? titleEl.value.trim() : '';
     const timeOfDay = timeEl ? timeEl.value.trim() : '';
+    const mode = daysEl ? daysEl.value : 'daily';
     if (!title || !timeOfDay) {
       setRemindersStatus('Enter a reminder label and time.');
       return;
     }
     const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
     try {
+      const extraTimesRaw = document.getElementById('rem-new-extra-times')?.value?.trim() || '';
+      const nagVal = Number(document.getElementById('rem-new-nag')?.value || '0');
+      const untilVal = document.getElementById('rem-new-until')?.value?.trim() || '';
+      const leadRaw = document.getElementById('rem-new-lead')?.value?.trim() || '';
+
       const payload = {
         title,
         timeOfDay,
-        daysOfWeek: daysEl ? daysEl.value : 'daily',
         timeZone: localZone,
-        logPrompt: logEl && logEl.value.trim() ? logEl.value.trim() : null
+        logPrompt: logEl && logEl.value.trim() ? logEl.value.trim() : null,
+        repeatEveryMinutes: null,
+        windowEndTime: null,
+        onceDate: null,
+        yearlyMonthDay: null,
+        monthDays: [],
+        leadDays: leadRaw ? leadRaw.split(',').map((n) => Number.parseInt(n, 10)).filter((n) => n > 0) : [],
+        untilDate: untilVal || null,
+        nagEveryMinutes: nagVal >= 5 ? nagVal : null,
+        nagMaxRetries: nagVal >= 60 ? 2 : nagVal >= 5 ? 3 : 0,
+        timesOfDay:
+          mode !== 'intraday' && extraTimesRaw
+            ? [timeOfDay, ...extraTimesRaw.split(',').map((s) => s.trim()).filter(Boolean)]
+            : [timeOfDay]
       };
+
+      if (mode === 'daily') {
+        payload.recurrenceKind = 'daily';
+        payload.intervalCount = 1;
+        payload.daysOfWeek = 'daily';
+      } else if (mode === 'weekdays' || mode === 'weekends') {
+        payload.recurrenceKind = 'weekly';
+        payload.intervalCount = 1;
+        payload.daysOfWeek = mode;
+      } else if (mode === 'custom_days') {
+        payload.recurrenceKind = 'weekly';
+        payload.intervalCount = 1;
+        payload.daysOfWeek = document.getElementById('rem-new-custom-days')?.value?.trim() || 'weekdays';
+      } else if (mode === 'intraday') {
+        payload.recurrenceKind = 'weekly';
+        payload.intervalCount = 1;
+        payload.daysOfWeek = 'daily';
+        payload.repeatEveryMinutes = Number(document.getElementById('rem-new-repeat-mins')?.value || '120') || 120;
+        payload.windowEndTime = document.getElementById('rem-new-window-end')?.value?.trim() || '21:00';
+      } else if (mode === 'every_n_days') {
+        payload.recurrenceKind = 'daily';
+        payload.intervalCount = Math.max(2, Number(document.getElementById('rem-new-interval')?.value || '2') || 2);
+      } else if (mode === 'monthly') {
+        payload.recurrenceKind = 'monthly';
+        payload.intervalCount = Math.max(1, Number(document.getElementById('rem-new-interval')?.value || '1') || 1);
+        payload.monthDays = document.getElementById('rem-new-monthdays')?.value?.trim() || '1';
+      } else if (mode === 'yearly') {
+        payload.recurrenceKind = 'yearly';
+        payload.intervalCount = 1;
+        payload.yearlyMonthDay = document.getElementById('rem-new-yearly')?.value?.trim() || '12-25';
+      } else if (mode === 'once') {
+        const od = document.getElementById('rem-new-once')?.value?.trim() || '';
+        if (!od) {
+          setRemindersStatus('Select a date for the one-time reminder.');
+          return;
+        }
+        payload.recurrenceKind = 'once';
+        payload.onceDate = od;
+      }
+
       if (editingWebReminderId) payload.id = editingWebReminderId;
       const res = await fetch('/api/v1/notifications/reminders', {
         method: 'POST',
@@ -2603,7 +2701,8 @@
       if (addBtn) addBtn.textContent = 'Add reminder';
       if (titleEl) titleEl.value = '';
       if (logEl) logEl.value = '';
-      setRemindersStatus(`${wasEditing ? 'Updated' : 'Scheduled'} "${title}" at ${formatUiTime12(timeOfDay)}.`);
+      const schedTxt = data.reminder?.scheduleSummary || formatUiTime12(timeOfDay);
+      setRemindersStatus(`${wasEditing ? 'Updated' : 'Scheduled'} "${title}" (${schedTxt}).`);
       await loadNotificationSettings();
     } catch (err) {
       setRemindersStatus(err instanceof Error ? err.message : 'Unable to save reminder.');
@@ -2618,13 +2717,45 @@
         const match = (existingData.reminders || []).find((r) => r.id === id);
         if (!match) return;
         editingWebReminderId = match.id;
-        const titleEl = document.getElementById('rem-new-title');
-        const timeEl = document.getElementById('rem-new-time');
-        const logEl = document.getElementById('rem-new-log');
+        const wkMap = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+        const mode = inferWebModeFromReminder(match);
+        const setVal = (elId, val) => {
+          const el = document.getElementById(elId);
+          if (el) el.value = val;
+        };
+        setVal('rem-new-title', match.title || '');
+        setVal('rem-new-time', match.timeOfDay || '08:30');
+        setVal('rem-new-days', mode);
+        setVal(
+          'rem-new-custom-days',
+          Array.isArray(match.daysOfWeek) ? match.daysOfWeek.map((d) => wkMap[d] || d).join(', ') : ''
+        );
+        setVal('rem-new-repeat-mins', String(match.repeatEveryMinutes || 120));
+        setVal('rem-new-window-end', match.windowEndTime || '21:00');
+        setVal('rem-new-interval', String(match.intervalCount || (mode === 'monthly' ? 1 : 2)));
+        setVal(
+          'rem-new-monthdays',
+          Array.isArray(match.monthDays) && match.monthDays.length
+            ? match.monthDays.map((d) => (d === -1 ? 'last' : String(d))).join(', ')
+            : '1'
+        );
+        setVal('rem-new-yearly', match.yearlyMonthDay || '12-25');
+        setVal('rem-new-once', match.onceDate || '');
+        setVal(
+          'rem-new-extra-times',
+          Array.isArray(match.timesOfDay) ? match.timesOfDay.filter((t) => t !== match.timeOfDay).join(', ') : ''
+        );
+        setVal(
+          'rem-new-lead',
+          Array.isArray(match.leadDays) && match.leadDays.length
+            ? match.leadDays.slice().sort((a, b) => b - a).join(',')
+            : ''
+        );
+        setVal('rem-new-nag', match.nagEveryMinutes ? String(match.nagEveryMinutes) : '0');
+        setVal('rem-new-until', match.untilDate || '');
+        setVal('rem-new-log', match.logPrompt || '');
+        syncWebReminderModeFields();
         const addBtn = document.getElementById('rem-add-btn');
-        if (titleEl) titleEl.value = match.title || '';
-        if (timeEl) timeEl.value = match.timeOfDay || '08:30';
-        if (logEl) logEl.value = match.logPrompt || '';
         if (addBtn) addBtn.textContent = 'Save changes';
         setRemindersStatus(`Editing "${match.title}" — modify above and click Save changes.`);
         return;

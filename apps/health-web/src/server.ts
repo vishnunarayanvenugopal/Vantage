@@ -2009,37 +2009,61 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         id: z.string().trim().min(1).max(64).optional(),
         title: z.string().trim().min(1).max(200),
         timeOfDay: z.string().trim().min(1).max(24),
+        timesOfDay: z.union([z.array(z.string().trim().min(1).max(24)).max(24), z.string().trim().max(240)]).optional(),
+        repeatEveryMinutes: z.number().int().min(5).max(720).nullable().optional(),
+        windowEndTime: z.string().trim().max(24).nullable().optional(),
+        recurrenceKind: z.string().trim().max(24).optional(),
+        intervalCount: z.number().int().min(1).max(365).optional(),
+        anchorDate: z.string().trim().max(16).nullable().optional(),
         daysOfWeek: z.unknown().optional(),
+        monthDays: z.unknown().optional(),
+        yearlyMonthDay: z.string().trim().max(24).nullable().optional(),
+        leadDays: z.unknown().optional(),
         onceDate: z.string().trim().max(16).nullable().optional(),
+        untilDate: z.string().trim().max(16).nullable().optional(),
+        maxOccurrences: z.number().int().min(1).max(10_000).nullable().optional(),
+        nagEveryMinutes: z.number().int().min(5).max(240).nullable().optional(),
+        nagMaxRetries: z.number().int().min(0).max(12).optional(),
         timeZone: z.string().trim().max(64).optional(),
         channels: z.array(z.string().trim().min(1).max(24)).max(4).nullable().optional(),
         logPrompt: z.string().trim().max(240).nullable().optional(),
         enabled: z.boolean().optional()
-      }).safeParse(await body(req, 8_192).catch(() => null));
+      }).safeParse(await body(req, 16_384).catch(() => null));
       if (!parsed.success) return json(400, { error: 'Invalid reminder payload' });
       try {
-        const channels = parsed.data.channels ? normalizeChannelList(parsed.data.channels) : null;
-        const days = parsed.data.daysOfWeek !== undefined ? normalizeDaysOfWeek(parsed.data.daysOfWeek) : undefined;
-        const reminder = parsed.data.id
-          ? await updateReminder(pool, session.workspace, session.username, parsed.data.id, {
-              title: parsed.data.title,
-              timeOfDay: parsed.data.timeOfDay,
-              ...(days ? { daysOfWeek: days } : {}),
-              ...(parsed.data.onceDate !== undefined ? { onceDate: parsed.data.onceDate } : {}),
-              ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {}),
-              ...(parsed.data.channels !== undefined ? { channels } : {}),
-              ...(parsed.data.logPrompt !== undefined ? { logPrompt: parsed.data.logPrompt } : {}),
-              ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {})
+        const d = parsed.data;
+        const channels = d.channels ? normalizeChannelList(d.channels) : null;
+        const days = d.daysOfWeek !== undefined ? normalizeDaysOfWeek(d.daysOfWeek) : undefined;
+        const commonFields = {
+          title: d.title,
+          timeOfDay: d.timeOfDay,
+          ...(d.timesOfDay !== undefined ? { timesOfDay: d.timesOfDay } : {}),
+          ...(d.repeatEveryMinutes !== undefined ? { repeatEveryMinutes: d.repeatEveryMinutes } : {}),
+          ...(d.windowEndTime !== undefined ? { windowEndTime: d.windowEndTime } : {}),
+          ...(d.recurrenceKind !== undefined ? { recurrenceKind: d.recurrenceKind } : {}),
+          ...(d.intervalCount !== undefined ? { intervalCount: d.intervalCount } : {}),
+          ...(d.anchorDate !== undefined ? { anchorDate: d.anchorDate } : {}),
+          ...(days ? { daysOfWeek: days } : {}),
+          ...(d.monthDays !== undefined ? { monthDays: d.monthDays as number[] | string } : {}),
+          ...(d.yearlyMonthDay !== undefined ? { yearlyMonthDay: d.yearlyMonthDay } : {}),
+          ...(d.leadDays !== undefined ? { leadDays: d.leadDays as number[] | string } : {}),
+          ...(d.onceDate !== undefined ? { onceDate: d.onceDate } : {}),
+          ...(d.untilDate !== undefined ? { untilDate: d.untilDate } : {}),
+          ...(d.maxOccurrences !== undefined ? { maxOccurrences: d.maxOccurrences } : {}),
+          ...(d.nagEveryMinutes !== undefined ? { nagEveryMinutes: d.nagEveryMinutes } : {}),
+          ...(d.nagMaxRetries !== undefined ? { nagMaxRetries: d.nagMaxRetries } : {}),
+          ...(d.timeZone ? { timeZone: d.timeZone } : {}),
+          ...(d.logPrompt !== undefined ? { logPrompt: d.logPrompt } : {}),
+          ...(d.enabled !== undefined ? { enabled: d.enabled } : {})
+        };
+        const reminder = d.id
+          ? await updateReminder(pool, session.workspace, session.username, d.id, {
+              ...commonFields,
+              ...(d.channels !== undefined ? { channels } : {})
             })
           : await createReminder(pool, session.workspace, session.username, {
-              title: parsed.data.title,
-              timeOfDay: parsed.data.timeOfDay,
-              ...(days ? { daysOfWeek: days } : {}),
-              ...(parsed.data.onceDate ? { onceDate: parsed.data.onceDate } : {}),
-              ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {}),
-              channels,
-              logPrompt: parsed.data.logPrompt,
-              enabled: parsed.data.enabled
+              ...commonFields,
+              channels
             });
         if (!reminder) return json(404, { error: 'Reminder not found' });
         return json(200, { ok: true, reminder });

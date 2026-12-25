@@ -55,15 +55,21 @@ import { checkPageText, takeLimit } from './request-limit.js';
 import {
   applyReminderProposal,
   formatChannelLabel,
-  formatDaysLabel,
+  formatReminderScheduleLabel,
   formatTime12h,
   listReminders,
   normalizeChannelList,
   normalizeDaysOfWeek,
+  normalizeLeadDays,
+  normalizeMonthDays,
+  normalizeRecurrenceKind,
   normalizeTimeOfDay,
+  normalizeTimesOfDay,
+  normalizeYearlyMonthDay,
   readNotificationPreferences,
   type NotificationPreferencesPatch,
-  type ReminderProposalOperation
+  type ReminderProposalOperation,
+  type ReminderRecurrenceKind
 } from './reminder-notifications.js';
 import {
   cleanDisplayNameFromUsername,
@@ -584,8 +590,21 @@ const toolInputSchema = z.object({
   eveningTime: z.string().trim().min(1).max(24).optional(),
   reminders: z.array(z.record(z.string(), z.unknown())).max(24).optional(),
   timeOfDay: z.string().trim().min(1).max(24).optional(),
+  timesOfDay: z.unknown().optional(),
+  repeatEveryMinutes: z.number().int().min(5).max(720).nullable().optional(),
+  windowEndTime: z.string().trim().max(24).nullable().optional(),
+  recurrenceKind: z.string().trim().max(24).optional(),
+  intervalCount: z.number().int().min(1).max(365).optional(),
+  anchorDate: z.string().trim().max(16).nullable().optional(),
   daysOfWeek: z.unknown().optional(),
+  monthDays: z.unknown().optional(),
+  yearlyMonthDay: z.string().trim().max(24).nullable().optional(),
+  leadDays: z.unknown().optional(),
   onceDate: z.string().trim().min(1).max(16).optional(),
+  untilDate: z.string().trim().max(16).nullable().optional(),
+  maxOccurrences: z.number().int().min(1).max(10_000).nullable().optional(),
+  nagEveryMinutes: z.number().int().min(5).max(240).nullable().optional(),
+  nagMaxRetries: z.number().int().min(0).max(12).optional(),
   channels: z.unknown().optional(),
   logPrompt: z.string().trim().max(240).optional(),
   enabled: z.boolean().optional(),
@@ -1917,7 +1936,7 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     }
     const lines = items.map(
       r =>
-        `- [${r.id}] “${r.title}” at ${formatTime12h(r.timeOfDay)} (${formatDaysLabel(r.daysOfWeek, r.onceDate)}) — ${
+        `- [${r.id}] “${r.title}” (${r.scheduleSummary}${r.nextFireDisplay ? ` · next: ${r.nextFireDisplay}` : ''}) — ${
           r.enabled ? 'active' : 'paused'
         } via ${formatChannelLabel(r.channels ?? prefs.preferredChannels)}${r.logPrompt ? ` [quick-log: ${r.logPrompt}]` : ''}`
     );
@@ -1993,8 +2012,21 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
             matchTitle: args.matchTitle,
             title: args.title,
             timeOfDay: args.timeOfDay,
+            timesOfDay: args.timesOfDay,
+            repeatEveryMinutes: args.repeatEveryMinutes,
+            windowEndTime: args.windowEndTime,
+            recurrenceKind: args.recurrenceKind,
+            intervalCount: args.intervalCount,
+            anchorDate: args.anchorDate,
             daysOfWeek: args.daysOfWeek,
+            monthDays: args.monthDays,
+            yearlyMonthDay: args.yearlyMonthDay,
+            leadDays: args.leadDays,
             onceDate: args.onceDate,
+            untilDate: args.untilDate,
+            maxOccurrences: args.maxOccurrences,
+            nagEveryMinutes: args.nagEveryMinutes,
+            nagMaxRetries: args.nagMaxRetries,
             channels: args.channels,
             logPrompt: args.logPrompt,
             enabled: args.enabled
@@ -2023,18 +2055,18 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
         if (!target) {
           return {
             summary: `No existing reminder matched “${String(item.matchTitle ?? item.title ?? item.id ?? '')}”. Stored reminders: ${
-              existing.map(r => `“${r.title}” (${formatTime12h(r.timeOfDay)})`).join(', ') || 'none'
+              existing.map(r => `“${r.title}” (${r.scheduleSummary})`).join(', ') || 'none'
             }.`
           };
         }
         operations.push({ op: 'delete', id: target.id, matchTitle: target.title });
-        previewLines.push(`Remove reminder “${target.title}” (${formatTime12h(target.timeOfDay)}).`);
+        previewLines.push(`Remove reminder “${target.title}” (${target.scheduleSummary}).`);
       } else if (opRaw === 'update' || opRaw === 'pause' || opRaw === 'resume') {
         const target = findExisting(item.id, item.matchTitle ?? item.title);
         if (!target) {
           return {
             summary: `No existing reminder matched “${String(item.matchTitle ?? item.title ?? item.id ?? '')}”. Stored reminders: ${
-              existing.map(r => `“${r.title}” (${formatTime12h(r.timeOfDay)})`).join(', ') || 'none'
+              existing.map(r => `“${r.title}” (${r.scheduleSummary})`).join(', ') || 'none'
             }.`
           };
         }
@@ -2047,7 +2079,68 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
         }
         const nextEnabled =
           opRaw === 'pause' ? false : opRaw === 'resume' ? true : typeof item.enabled === 'boolean' ? item.enabled : undefined;
+        const nextKind: ReminderRecurrenceKind | undefined =
+          item.recurrenceKind !== undefined
+            ? (normalizeRecurrenceKind(item.recurrenceKind) ?? undefined)
+            : item.yearlyMonthDay !== undefined
+              ? 'yearly'
+              : item.monthDays !== undefined
+                ? 'monthly'
+                : undefined;
+        const nextInterval =
+          item.intervalCount !== undefined && Number.isFinite(Number(item.intervalCount))
+            ? Math.max(1, Math.min(365, Math.round(Number(item.intervalCount))))
+            : undefined;
+        const nextAnchor =
+          typeof item.anchorDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.anchorDate.trim())
+            ? item.anchorDate.trim()
+            : undefined;
         const nextDays = item.daysOfWeek !== undefined ? normalizeDaysOfWeek(item.daysOfWeek) : undefined;
+        const nextMonthDays = item.monthDays !== undefined ? normalizeMonthDays(item.monthDays) : undefined;
+        const rawOnce = typeof item.onceDate === 'string' ? (item.onceDate.trim() || null) : undefined;
+        const nextYearlyMd =
+          item.yearlyMonthDay !== undefined || nextKind === 'yearly'
+            ? normalizeYearlyMonthDay(item.yearlyMonthDay, rawOnce ?? target.onceDate ?? input.day.localDate)
+            : undefined;
+        const nextLeadDays = item.leadDays !== undefined ? normalizeLeadDays(item.leadDays) : undefined;
+        const nextTimesOfDay =
+          item.timesOfDay !== undefined
+            ? normalizeTimesOfDay(nextTime ?? target.timeOfDay, item.timesOfDay, effectiveMorning, effectiveEvening)
+            : undefined;
+        const nextRepeatMin =
+          item.repeatEveryMinutes !== undefined
+            ? item.repeatEveryMinutes === null || Number(item.repeatEveryMinutes) <= 0
+              ? null
+              : Math.max(5, Math.min(720, Math.round(Number(item.repeatEveryMinutes))))
+            : undefined;
+        const nextWindowEnd =
+          item.windowEndTime !== undefined
+            ? item.windowEndTime === null
+              ? null
+              : normalizeTimeOfDay(item.windowEndTime, effectiveMorning, effectiveEvening)
+            : undefined;
+        const nextUntil =
+          item.untilDate !== undefined
+            ? typeof item.untilDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.untilDate.trim())
+              ? item.untilDate.trim()
+              : null
+            : undefined;
+        const nextMaxOcc =
+          item.maxOccurrences !== undefined
+            ? item.maxOccurrences === null || Number(item.maxOccurrences) <= 0
+              ? null
+              : Math.max(1, Math.round(Number(item.maxOccurrences)))
+            : undefined;
+        const nextNagMin =
+          item.nagEveryMinutes !== undefined
+            ? item.nagEveryMinutes === null || Number(item.nagEveryMinutes) <= 0
+              ? null
+              : Math.max(5, Math.min(240, Math.round(Number(item.nagEveryMinutes))))
+            : undefined;
+        const nextNagRetries =
+          item.nagMaxRetries !== undefined && Number.isFinite(Number(item.nagMaxRetries))
+            ? Math.max(0, Math.min(12, Math.round(Number(item.nagMaxRetries))))
+            : undefined;
         const nextCh = item.channels !== undefined ? normalizeChannelList(item.channels) : undefined;
         const nextTitle =
           typeof item.title === 'string' && item.title.trim() && item.matchTitle
@@ -2055,53 +2148,168 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
             : undefined;
         const nextLog =
           typeof item.logPrompt === 'string' ? (item.logPrompt.trim() || null) : undefined;
+
+        const effectiveKind = nextKind ?? target.recurrenceKind;
+        const effectiveOnce = effectiveKind === 'once' ? (rawOnce !== undefined ? rawOnce : target.onceDate) : null;
+
         operations.push({
           op: 'update',
           id: target.id,
           matchTitle: target.title,
           ...(nextTitle ? { title: nextTitle } : {}),
           ...(nextTime ? { timeOfDay: nextTime } : {}),
+          ...(nextTimesOfDay ? { timesOfDay: nextTimesOfDay } : {}),
+          ...(nextRepeatMin !== undefined ? { repeatEveryMinutes: nextRepeatMin } : {}),
+          ...(nextWindowEnd !== undefined ? { windowEndTime: nextWindowEnd } : {}),
+          ...(nextKind ? { recurrenceKind: nextKind } : {}),
+          ...(nextInterval !== undefined ? { intervalCount: nextInterval } : {}),
+          ...(nextAnchor !== undefined ? { anchorDate: nextAnchor } : {}),
           ...(nextDays ? { daysOfWeek: nextDays } : {}),
-          ...(typeof item.onceDate === 'string' ? { onceDate: item.onceDate.trim() || null } : {}),
+          ...(nextMonthDays ? { monthDays: nextMonthDays } : {}),
+          ...(nextYearlyMd !== undefined ? { yearlyMonthDay: nextYearlyMd } : {}),
+          ...(nextLeadDays ? { leadDays: nextLeadDays } : {}),
+          ...(rawOnce !== undefined || effectiveKind !== 'once' ? { onceDate: effectiveOnce } : {}),
+          ...(nextUntil !== undefined ? { untilDate: nextUntil } : {}),
+          ...(nextMaxOcc !== undefined ? { maxOccurrences: nextMaxOcc } : {}),
+          ...(nextNagMin !== undefined ? { nagEveryMinutes: nextNagMin } : {}),
+          ...(nextNagRetries !== undefined ? { nagMaxRetries: nextNagRetries } : {}),
           ...(nextCh ? { channels: nextCh.length ? nextCh : null } : {}),
           ...(nextLog !== undefined ? { logPrompt: nextLog } : {}),
           ...(nextEnabled !== undefined ? { enabled: nextEnabled } : {})
         });
+        const previewSched = formatReminderScheduleLabel({
+          timeOfDay: nextTime ?? target.timeOfDay,
+          timesOfDay: nextTimesOfDay ?? (nextTime && target.timesOfDay.length <= 1 ? [nextTime] : target.timesOfDay),
+          repeatEveryMinutes: nextRepeatMin !== undefined ? nextRepeatMin : target.repeatEveryMinutes,
+          windowEndTime: nextWindowEnd !== undefined ? nextWindowEnd : target.windowEndTime,
+          recurrenceKind: effectiveKind,
+          intervalCount: nextInterval ?? target.intervalCount,
+          daysOfWeek: nextDays ?? target.daysOfWeek,
+          monthDays: nextMonthDays ?? target.monthDays,
+          yearlyMonthDay: nextYearlyMd !== undefined ? nextYearlyMd : target.yearlyMonthDay,
+          leadDays: nextLeadDays ?? target.leadDays,
+          onceDate: effectiveOnce,
+          untilDate: nextUntil !== undefined ? nextUntil : target.untilDate,
+          nagEveryMinutes: nextNagMin !== undefined ? nextNagMin : target.nagEveryMinutes,
+          nagMaxRetries:
+            nextNagRetries !== undefined
+              ? nextNagRetries
+              : (nextNagMin !== undefined ? (nextNagMin ? 3 : 0) : target.nagMaxRetries)
+        });
         previewLines.push(
-          `Update reminder “${nextTitle ?? target.title}” (${
-            nextEnabled === false
-              ? 'pause'
-              : `${formatTime12h(nextTime ?? target.timeOfDay)}, ${formatDaysLabel(nextDays ?? target.daysOfWeek, typeof item.onceDate === 'string' ? item.onceDate : target.onceDate)}`
-          }).`
+          `Update reminder “${nextTitle ?? target.title}” (${nextEnabled === false ? 'pause' : previewSched}).`
         );
       } else {
         const title = typeof item.title === 'string' ? item.title.trim() : '';
         if (!title) return { summary: 'Each new reminder requires a non-empty "title".' };
-        const hhmm = normalizeTimeOfDay(item.timeOfDay, effectiveMorning, effectiveEvening);
+        const rawOnce =
+          typeof item.onceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.onceDate.trim())
+            ? item.onceDate.trim()
+            : null;
+        const explicitKind = normalizeRecurrenceKind(item.recurrenceKind);
+        const recurrenceKind: ReminderRecurrenceKind =
+          explicitKind ??
+          (item.yearlyMonthDay ? 'yearly' : item.monthDays ? 'monthly' : rawOnce ? 'once' : 'weekly');
+
+        const fallbackTime =
+          item.timeOfDay === undefined && (recurrenceKind === 'yearly' || recurrenceKind === 'monthly')
+            ? '09:00'
+            : item.timeOfDay;
+        const hhmm = normalizeTimeOfDay(fallbackTime, effectiveMorning, effectiveEvening);
         if (!hhmm) {
           return {
             summary: `Missing or unclear timeOfDay for “${title}”. Pass 24-hour HH:MM (for example "08:30", "13:30", or "21:00"), or ask the person what time they want.`
           };
         }
+        const intervalCount =
+          item.intervalCount !== undefined && Number.isFinite(Number(item.intervalCount))
+            ? Math.max(1, Math.min(365, Math.round(Number(item.intervalCount))))
+            : 1;
+        const anchorDate =
+          typeof item.anchorDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.anchorDate.trim())
+            ? item.anchorDate.trim()
+            : rawOnce ?? input.day.localDate;
         const days = normalizeDaysOfWeek(item.daysOfWeek);
-        const onceDate =
-          typeof item.onceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.onceDate.trim())
-            ? item.onceDate.trim()
+        let monthDays = normalizeMonthDays(item.monthDays);
+        if (recurrenceKind === 'monthly' && !monthDays.length) {
+          const d = Number.parseInt(anchorDate.slice(8, 10), 10);
+          monthDays = [Number.isInteger(d) && d >= 1 && d <= 31 ? d : 1];
+        }
+        const yearlyMonthDay =
+          recurrenceKind === 'yearly'
+            ? normalizeYearlyMonthDay(item.yearlyMonthDay, rawOnce ?? anchorDate) ?? anchorDate.slice(5, 10)
             : null;
+        const onceDate = recurrenceKind === 'once' ? (rawOnce ?? anchorDate) : null;
+        const leadDays = normalizeLeadDays(item.leadDays);
+        const timesOfDay = normalizeTimesOfDay(hhmm, item.timesOfDay, effectiveMorning, effectiveEvening);
+        const primaryTime = timesOfDay[0] ?? hhmm;
+        const repeatEveryMinutes =
+          item.repeatEveryMinutes != null && Number.isFinite(Number(item.repeatEveryMinutes)) && Number(item.repeatEveryMinutes) >= 5
+            ? Math.min(720, Math.round(Number(item.repeatEveryMinutes)))
+            : null;
+        const windowEndTime = repeatEveryMinutes
+          ? (item.windowEndTime ? normalizeTimeOfDay(item.windowEndTime, effectiveMorning, effectiveEvening) : '22:00')
+          : null;
+        const untilDate =
+          typeof item.untilDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.untilDate.trim())
+            ? item.untilDate.trim()
+            : null;
+        const maxOccurrences =
+          item.maxOccurrences != null && Number.isFinite(Number(item.maxOccurrences)) && Number(item.maxOccurrences) >= 1
+            ? Math.round(Number(item.maxOccurrences))
+            : null;
+        const nagEveryMinutes =
+          item.nagEveryMinutes != null && Number.isFinite(Number(item.nagEveryMinutes)) && Number(item.nagEveryMinutes) >= 5
+            ? Math.min(240, Math.round(Number(item.nagEveryMinutes)))
+            : null;
+        const nagMaxRetries = nagEveryMinutes
+          ? Math.max(1, Math.min(12, Math.round(Number(item.nagMaxRetries ?? 3) || 3)))
+          : 0;
         const ch = item.channels !== undefined ? normalizeChannelList(item.channels) : [];
         const logPrompt = typeof item.logPrompt === 'string' && item.logPrompt.trim() ? item.logPrompt.trim() : null;
+
         operations.push({
           op: 'create',
           title,
-          timeOfDay: hhmm,
+          timeOfDay: primaryTime,
+          timesOfDay,
+          repeatEveryMinutes,
+          windowEndTime,
+          recurrenceKind,
+          intervalCount,
+          anchorDate,
           daysOfWeek: days,
+          ...(monthDays.length ? { monthDays } : {}),
+          yearlyMonthDay,
+          ...(leadDays.length ? { leadDays } : {}),
           onceDate,
+          untilDate,
+          maxOccurrences,
+          nagEveryMinutes,
+          nagMaxRetries,
           timeZone: input.day.timeZone || prefs.timeZone,
           channels: ch.length ? ch : null,
           logPrompt
         });
+
+        const previewSched = formatReminderScheduleLabel({
+          timeOfDay: primaryTime,
+          timesOfDay,
+          repeatEveryMinutes,
+          windowEndTime,
+          recurrenceKind,
+          intervalCount,
+          daysOfWeek: days,
+          monthDays,
+          yearlyMonthDay,
+          leadDays,
+          onceDate,
+          untilDate,
+          nagEveryMinutes,
+          nagMaxRetries
+        });
         previewLines.push(
-          `Schedule “${title}” at ${formatTime12h(hhmm)} (${formatDaysLabel(days, onceDate)}) via ${formatChannelLabel(
+          `Schedule “${title}” (${previewSched}) via ${formatChannelLabel(
             ch.length ? ch : effectiveChannels
           )}${logPrompt ? ' with 1-tap quick log' : ''}.`
         );

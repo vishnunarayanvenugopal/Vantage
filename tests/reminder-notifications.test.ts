@@ -65,6 +65,14 @@ function createFakeNotificationPool(): Pool {
       return { rows: [row], rowCount: 1 };
     }
     if (sql.startsWith('INSERT INTO reminder_schedules')) {
+      let parsedFired: Record<string, unknown> = {};
+      if (typeof params[25] === 'string') {
+        try {
+          parsedFired = JSON.parse(params[25]);
+        } catch {
+          parsedFired = {};
+        }
+      }
       const row: Record<string, unknown> = {
         id: params[0],
         workspace: params[1],
@@ -78,6 +86,21 @@ function createFakeNotificationPool(): Pool {
         log_prompt: params[9],
         enabled: params[10],
         last_fired_date: params[11],
+        recurrence_kind: params[12] ?? (params[6] ? 'once' : 'weekly'),
+        interval_count: params[13] ?? 1,
+        anchor_date: params[14] ?? null,
+        month_days: params[15] ?? null,
+        yearly_month_day: params[16] ?? null,
+        times_of_day: params[17] ?? [params[4]],
+        repeat_every_minutes: params[18] ?? null,
+        window_end_time: params[19] ?? null,
+        lead_days: params[20] ?? null,
+        nag_every_minutes: params[21] ?? null,
+        nag_max_retries: params[22] ?? 0,
+        until_date: params[23] ?? null,
+        max_occurrences: params[24] ?? null,
+        occurrence_count: 0,
+        fired_slots: parsedFired,
         snoozed_until: null,
         created_at: new Date(),
         updated_at: new Date()
@@ -85,35 +108,68 @@ function createFakeNotificationPool(): Pool {
       reminders.set(String(row.id), row);
       return { rows: [row], rowCount: 1 };
     }
+    if (sql.startsWith('SELECT * FROM reminder_schedules WHERE id = $1')) {
+      const hit = reminders.get(String(params[0]));
+      return { rows: hit ? [hit] : [], rowCount: hit ? 1 : 0 };
+    }
+    if (sql.startsWith('SELECT * FROM reminder_schedules WHERE workspace = $1')) {
+      const list = [...reminders.values()].filter(r => r.workspace === params[0] && r.owner === params[1]);
+      return { rows: list, rowCount: list.length };
+    }
     if (sql.startsWith('SELECT * FROM reminder_schedules WHERE enabled = true')) {
       const list = [...reminders.values()].filter(r => Boolean(r.enabled));
       return { rows: list, rowCount: list.length };
+    }
+    if (sql.startsWith('UPDATE reminder_schedules SET enabled = false, snoozed_until = NULL')) {
+      const r = reminders.get(String(params[0]));
+      if (!r) return { rows: [], rowCount: 0 };
+      r.enabled = false;
+      r.snoozed_until = null;
+      return { rows: [{ id: r.id }], rowCount: 1 };
     }
     if (sql.includes('UPDATE reminder_schedules SET snoozed_until = NULL, last_fired_date = $2')) {
       const r = reminders.get(String(params[0]));
       if (!r || !r.snoozed_until) return { rows: [], rowCount: 0 };
       r.snoozed_until = null;
       r.last_fired_date = params[1];
+      if (params[2] === true) r.enabled = false;
+      if (typeof params[3] === 'string') r.fired_slots = JSON.parse(params[3]);
+      return { rows: [{ id: r.id }], rowCount: 1 };
+    }
+    if (sql.includes('UPDATE reminder_schedules SET fired_slots = $2::jsonb')) {
+      const r = reminders.get(String(params[0]));
+      if (!r || !r.enabled) return { rows: [], rowCount: 0 };
+      r.fired_slots = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
       return { rows: [{ id: r.id }], rowCount: 1 };
     }
     if (sql.includes('UPDATE reminder_schedules SET last_fired_date = $2')) {
       const r = reminders.get(String(params[0]));
-      if (!r || !r.enabled || r.last_fired_date === params[1]) return { rows: [], rowCount: 0 };
+      if (!r || !r.enabled) return { rows: [], rowCount: 0 };
       r.last_fired_date = params[1];
       r.snoozed_until = null;
-      if (r.once_date) r.enabled = false;
+      r.occurrence_count = params[2];
+      r.fired_slots = typeof params[3] === 'string' ? JSON.parse(params[3]) : params[3];
+      if (params[4] === true) r.enabled = false;
       return { rows: [{ id: r.id }], rowCount: 1 };
     }
     if (sql.includes('UPDATE reminder_schedules SET snoozed_until = $4::timestamptz')) {
       const r = reminders.get(String(params[0]));
       if (r && r.workspace === params[1] && r.owner === params[2]) {
         r.snoozed_until = params[3];
+        if (r.fired_slots && typeof r.fired_slots === 'object') {
+          delete (r.fired_slots as Record<string, unknown>).nag;
+        }
       }
       return { rows: [], rowCount: 1 };
     }
-    if (sql.includes('UPDATE reminder_schedules SET snoozed_until = NULL, updated_at = now() WHERE id = $1')) {
+    if (sql.includes('UPDATE reminder_schedules SET snoozed_until = NULL')) {
       const r = reminders.get(String(params[0]));
-      if (r) r.snoozed_until = null;
+      if (r) {
+        r.snoozed_until = null;
+        if (r.fired_slots && typeof r.fired_slots === 'object') {
+          delete (r.fired_slots as Record<string, unknown>).nag;
+        }
+      }
       return { rows: [], rowCount: 1 };
     }
     if (sql.startsWith('INSERT INTO notification_outbox')) {
@@ -410,5 +466,141 @@ describe('generic multi-channel reminders and notification outbox', () => {
       sourceKind: 'system_sync'
     });
     expect(filteredOut.sent).toBe(false);
+  });
+
+  it('supports intra-day interval repeating, multi-time daily, every-N-days, monthly short-month clamping, yearly with lead-day heads-ups, and repeat-until-done nags', async () => {
+    const pool = createFakeNotificationPool();
+    const ws = 'personal-0000000000000105';
+    const owner = 'archivist';
+
+    await saveNotificationPreferences(pool, ws, owner, {
+      preferredChannels: ['messaging'],
+      timeZone: 'Asia/Kolkata'
+    });
+
+    // 1. Intra-day interval: every 120m from 09:00 to 15:00, created at 10:30 IST on 2026-12-25 (05:00 UTC)
+    // 09:00 already elapsed -> skipped; 11:00, 13:00, 15:00 must each fire once today!
+    const intra = await createReminder(
+      pool,
+      ws,
+      owner,
+      {
+        title: 'Rotate observatory dome',
+        timeOfDay: '09:00',
+        repeatEveryMinutes: 120,
+        windowEndTime: '15:00',
+        recurrenceKind: 'daily',
+        timeZone: 'Asia/Kolkata'
+      },
+      new Date('2026-12-25T05:00:00.000Z')
+    );
+    expect(intra.scheduleSummary).toContain('Every 2h (9:00 AM–3:00 PM)');
+    expect(intra.lastFiredDate).toBeNull();
+
+    // At 10:40 IST (05:10 UTC): not yet 11:00
+    expect(await runScheduledReminders(pool, new Date('2026-12-25T05:10:00.000Z'))).toBe(0);
+    // At 11:00 IST (05:30 UTC): fires 11:00 slot
+    expect(await runScheduledReminders(pool, new Date('2026-12-25T05:30:00.000Z'))).toBe(1);
+    expect(await runScheduledReminders(pool, new Date('2026-12-25T05:35:00.000Z'))).toBe(0);
+    // At 13:00 IST (07:30 UTC): fires 13:00 slot on the SAME day!
+    expect(await runScheduledReminders(pool, new Date('2026-12-25T07:30:00.000Z'))).toBe(1);
+    // At 15:00 IST (09:30 UTC): fires final 15:00 slot
+    expect(await runScheduledReminders(pool, new Date('2026-12-25T09:30:00.000Z'))).toBe(1);
+    const intraOutbox = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(intraOutbox).toHaveLength(3);
+    await ackOutboxItems(pool, ws, owner, intraOutbox.map(x => x.id));
+
+    // 2. Yearly reminder on 12-25 with +1d advance heads-up: fires on 2027-12-24 ("Tomorrow: ...") AND 2027-12-25, staying enabled!
+    const annual = await createReminder(
+      pool,
+      ws,
+      owner,
+      {
+        title: 'Annual archive anniversary',
+        timeOfDay: '09:00',
+        recurrenceKind: 'yearly',
+        yearlyMonthDay: 'December 25',
+        leadDays: [1],
+        timeZone: 'Asia/Kolkata'
+      },
+      new Date('2026-12-25T10:00:00.000Z')
+    );
+    expect(annual.yearlyMonthDay).toBe('12-25');
+    expect(annual.onceDate).toBeNull();
+    expect(annual.scheduleSummary).toContain('Yearly · Dec 25 (+1d early)');
+
+    // Advance heads-up on 2027-12-24 09:05 IST (03:35 UTC) -> intra (09:00) + annual lead-day ("Tomorrow: Annual archive anniversary")
+    await runScheduledReminders(pool, new Date('2027-12-24T03:35:00.000Z'));
+    const dec24 = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(dec24.some(x => x.title === 'Tomorrow: Annual archive anniversary')).toBe(true);
+    await ackOutboxItems(pool, ws, owner, dec24.map(x => x.id));
+
+    // Actual annual date 2027-12-25 09:05 IST (03:35 UTC)
+    await runScheduledReminders(pool, new Date('2027-12-25T03:35:00.000Z'));
+    const dec25 = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(dec25.some(x => x.title === 'Annual archive anniversary')).toBe(true);
+    await ackOutboxItems(pool, ws, owner, dec25.map(x => x.id));
+
+    // Also still enabled in 2028!
+    await runScheduledReminders(pool, new Date('2028-12-25T03:35:00.000Z'));
+    const dec25NextYr = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(dec25NextYr.some(x => x.title === 'Annual archive anniversary')).toBe(true);
+    await ackOutboxItems(pool, ws, owner, dec25NextYr.map(x => x.id));
+
+    // 3. Monthly 31st clamps cleanly to Feb 28 in non-leap 2027
+    const monthlyEnd = await createReminder(
+      pool,
+      ws,
+      owner,
+      {
+        title: 'Close monthly ledger',
+        timeOfDay: '18:00',
+        recurrenceKind: 'monthly',
+        monthDays: [31],
+        anchorDate: '2027-01-31',
+        timeZone: 'Asia/Kolkata'
+      },
+      new Date('2027-01-01T04:00:00.000Z')
+    );
+    expect(monthlyEnd.scheduleSummary).toContain('Monthly · 31st');
+    await runScheduledReminders(pool, new Date('2027-02-28T12:35:00.000Z')); // 18:05 IST on Feb 28, 2027
+    const feb28 = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(feb28.some(x => x.title === 'Close monthly ledger')).toBe(true);
+    await ackOutboxItems(pool, ws, owner, feb28.map(x => x.id));
+
+    // 4. Repeat-until-done persistent follow-up nag (every 15m, max 2 retries), stopping when marked done!
+    const nagRem = await createReminder(
+      pool,
+      ws,
+      owner,
+      {
+        title: 'Lock workshop gate',
+        timeOfDay: '21:00',
+        recurrenceKind: 'daily',
+        nagEveryMinutes: 15,
+        nagMaxRetries: 2,
+        timeZone: 'Asia/Kolkata'
+      },
+      new Date('2027-03-10T10:00:00.000Z')
+    );
+    // Initial fire at 21:00 IST (15:30 UTC)
+    await runScheduledReminders(pool, new Date('2027-03-10T15:30:00.000Z'));
+    const initialNagBatch = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    const firstGateItem = initialNagBatch.find(x => x.reminderId === nagRem.id);
+    expect(firstGateItem).toBeDefined();
+    await ackOutboxItems(pool, ws, owner, initialNagBatch.map(x => x.id));
+
+    // 16m later (15:46 UTC) -> Follow-up 1/2 fires because user hasn't tapped Done yet!
+    await runScheduledReminders(pool, new Date('2027-03-10T15:46:00.000Z'));
+    const followBatch1 = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    const follow1 = followBatch1.find(x => x.reminderId === nagRem.id);
+    expect(follow1?.body).toContain('Follow-up 1/2');
+    await ackOutboxItems(pool, ws, owner, followBatch1.map(x => x.id));
+
+    // User taps Done -> clears active nag state so +16m later NO Follow-up 2/2 fires!
+    await actOnOutboxItem(pool, ws, owner, follow1!.id, 'done', 30, new Date('2027-03-10T15:48:00.000Z'));
+    await runScheduledReminders(pool, new Date('2027-03-10T16:05:00.000Z'));
+    const afterDone = await pullPendingOutbox(pool, ws, owner, 'messaging');
+    expect(afterDone.some(x => x.reminderId === nagRem.id)).toBe(false);
   });
 });

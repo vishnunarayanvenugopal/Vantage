@@ -510,19 +510,21 @@ async function showRemindersMenu(chatId, linked, editMessageId = undefined) {
     ]
   ];
   if (reminders.length === 0) {
-    lines.push('<i>No reminders scheduled yet. Tap + New Reminder, open Reminders UI, or message me in chat e.g. "remind me at 7:30 pm to …"</i>');
+    lines.push('<i>No reminders scheduled yet. Tap + New Reminder, open Reminders UI, or message me in chat e.g. "remind me every 2 hours from 9am to 9pm…" or "remind me every Dec 25…"</i>');
   } else {
     for (const r of reminders) {
       const icon = r.enabled ? '🟢' : '⏸';
       const timeStr = formatTime12hTg(r.timeOfDay);
-      lines.push(`${icon} <b>${escapeTgHtml(timeStr)}</b> — ${escapeTgHtml(r.title)}`);
+      const schedStr = r.scheduleSummary || `${timeStr}`;
+      const nextStr = r.enabled && r.nextFireDisplay ? ` · <i>next: ${escapeTgHtml(r.nextFireDisplay)}</i>` : '';
+      lines.push(`${icon} <b>${escapeTgHtml(r.title)}</b>\n   <code>${escapeTgHtml(schedStr)}</code>${nextStr}`);
       rows.push([
         {
-          text: `✏️ Edit ${timeStr}`,
+          text: `✏️ Edit`,
           callback_data: `rm:e:${r.id}`
         },
         {
-          text: `${r.enabled ? '⏸' : '▶'} ${r.title.slice(0, 11)}`,
+          text: `${r.enabled ? '⏸' : '▶'} ${r.title.slice(0, 12)}`,
           callback_data: `rm:${r.enabled ? 'p' : 'r'}:${r.id}`
         },
         {
@@ -763,22 +765,34 @@ async function deliverPendingOutboxOnce() {
             ]
           };
         } else {
-          html = `🔔 <b>Vantage Reminder</b>${timeBadge}\n\n<b>${escapeTgHtml(item.title)}</b>${
+          const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
+          const followBadge =
+            vp.followUpCount && vp.followUpMax
+              ? ` · <i>Follow-up ${Number(vp.followUpCount)}/${Number(vp.followUpMax)}</i>`
+              : '';
+          const schedLine = vp.scheduleSummary ? `\n<code>${escapeTgHtml(String(vp.scheduleSummary))}</code>` : '';
+          html = `🔔 <b>Vantage Reminder</b>${timeBadge}${followBadge}\n\n<b>${escapeTgHtml(item.title)}</b>${schedLine}${
             item.logPrompt ? `\n<i>Tap Done &amp; Log to record it automatically.</i>` : ''
           }`;
           plain = `🔔 Vantage Reminder (${formatTime12hTg(item.scheduledFor)})\n${item.title}`;
           const topRow = item.logPrompt
             ? [
                 { text: '✅ Done & Log', callback_data: `ro:l:${item.id}` },
-                { text: '✓ Done', callback_data: `ro:d:${item.id}` }
+                { text: '✓ Done', callback_data: `ro:d:${item.id}` },
+                { text: '⏭ Skip', callback_data: `ro:x:${item.id}` }
               ]
-            : [{ text: '✅ Done', callback_data: `ro:d:${item.id}` }];
+            : [
+                { text: '✅ Done', callback_data: `ro:d:${item.id}` },
+                { text: '⏭ Skip', callback_data: `ro:x:${item.id}` }
+              ];
           replyMarkup = {
             inline_keyboard: [
               topRow,
               [
-                { text: '⏰ Snooze 30m', callback_data: `ro:s:${item.id}:30` },
-                { text: '⏰ 1h', callback_data: `ro:s:${item.id}:60` }
+                { text: '⏰ 15m', callback_data: `ro:s:${item.id}:15` },
+                { text: '⏰ 30m', callback_data: `ro:s:${item.id}:30` },
+                { text: '⏰ 1h', callback_data: `ro:s:${item.id}:60` },
+                { text: '⏰ 3h', callback_data: `ro:s:${item.id}:180` }
               ]
             ]
           };
@@ -1571,10 +1585,27 @@ function ensureBatchStatusBubble(chatId, state, htmlText) {
   }
 }
 
+function isStandaloneDecisionToken(text) {
+  return /^(yes|y|yep|yeah|ok|okay|confirm|approve|save|no|nope|cancel|discard)$/i.test(String(text || '').trim());
+}
+
+function takeNextCoalescedSlice(queue) {
+  if (!queue.length) return [];
+  if (isStandaloneDecisionToken(queue[0])) {
+    return [queue.shift()];
+  }
+  const out = [];
+  while (queue.length > 0 && !isStandaloneDecisionToken(queue[0])) {
+    out.push(queue.shift());
+  }
+  return out;
+}
+
 function enqueueCoalescedTurn(chatId, tgUserId, textSegment, { immediate = false } = {}) {
   const trimmed = String(textSegment ?? '').trim();
   if (!trimmed) return;
   const state = getChatPipeline(chatId, tgUserId);
+  const isDecision = isStandaloneDecisionToken(trimmed);
 
   // If a turn is ALREADY running for this chat, queue follow-up messages cleanly for the next batch!
   if (state.running) {
@@ -1582,6 +1613,25 @@ function enqueueCoalescedTurn(chatId, tgUserId, textSegment, { immediate = false
     if (state.activeStatusUpdater) {
       state.activeStatusUpdater();
     }
+    return;
+  }
+
+  // Never concatenate a standalone yes/no confirmation onto a separate non-confirmation message!
+  if (isDecision) {
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (state.batchParts.length > 0) {
+      const priorParts = state.batchParts.splice(0);
+      state.queuedParts.push(trimmed);
+      const inheritedMsgIdPromise = state.batchStatusPending || Promise.resolve(state.batchStatusMsgId);
+      state.batchStatusMsgId = null;
+      state.batchStatusPending = null;
+      void runPipelineTurn(chatId, tgUserId, priorParts, inheritedMsgIdPromise);
+      return;
+    }
+    void runPipelineTurn(chatId, tgUserId, [trimmed], Promise.resolve(null));
     return;
   }
 
@@ -1799,17 +1849,19 @@ async function runPipelineTurn(chatId, tgUserId, parts, inheritedMsgIdPromise = 
   } finally {
     state.activeStatusUpdater = null;
     state.running = false;
-    // Drain any follow-up messages that arrived while this turn was running!
+    // Drain any follow-up messages that arrived while this turn was running (keeping yes/no confirmations isolated)!
     if (state.queuedParts.length > 0) {
-      const nextParts = state.queuedParts.splice(0);
-      const nextStatusPromise = tgSendRichMessage(
-        chatId,
-        `⚡ <b>Vantage Live</b> · <i>Starting ${nextParts.length} queued follow-up message${nextParts.length > 1 ? 's' : ''}…</i>`,
-        `Starting ${nextParts.length} queued follow-up message(s)…`
-      )
-        .then(r => r?.result?.message_id ?? null)
-        .catch(() => null);
-      void runPipelineTurn(chatId, tgUserId, nextParts, nextStatusPromise);
+      const nextParts = takeNextCoalescedSlice(state.queuedParts);
+      if (nextParts.length > 0) {
+        const nextStatusPromise = tgSendRichMessage(
+          chatId,
+          `⚡ <b>Vantage Live</b> · <i>Starting ${nextParts.length} queued follow-up message${nextParts.length > 1 ? 's' : ''}…</i>`,
+          `Starting ${nextParts.length} queued follow-up message(s)…`
+        )
+          .then(r => r?.result?.message_id ?? null)
+          .catch(() => null);
+        void runPipelineTurn(chatId, tgUserId, nextParts, nextStatusPromise);
+      }
     }
   }
 }
@@ -2307,6 +2359,20 @@ async function handleCallbackQuery(cb) {
         msgId,
         `⏰ Snoozed ${label} for <b>${mins} min</b>.`,
         `Snoozed ${cleanTitle} for ${mins} min.`,
+        { inline_keyboard: [] }
+      );
+      return;
+    }
+
+    if (code === 'x') {
+      const acted = await vantageActOutbox(linked.token, outboxId, 'dismiss', 30);
+      const cleanTitle = acted?.title || fallbackTitle;
+      const label = `<b>${escapeTgHtml(cleanTitle)}</b>`;
+      await tgEditRichMessage(
+        chatId,
+        msgId,
+        `⏭ Skipped this occurrence: ${label}`,
+        `Skipped this occurrence: ${cleanTitle}`,
         { inline_keyboard: [] }
       );
       return;

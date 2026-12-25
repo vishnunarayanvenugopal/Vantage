@@ -244,30 +244,75 @@ def render_card(payload: dict, out_path: str):
     img.save(out_path, format="PNG", optimize=True)
 
 
+def draw_sparkline(draw, x0: int, y0: int, x1: int, y1: int, points: list, line_color: tuple, fill_color: tuple):
+    """Draw a smooth mini trend sparkline with soft gradient fill and endpoint highlight."""
+    vals = []
+    for p in points:
+        try:
+            fv = float(p)
+            if math.isfinite(fv):
+                vals.append(fv)
+        except Exception:
+            pass
+    if len(vals) < 2:
+        return
+    lo = min(vals)
+    hi = max(vals)
+    span = hi - lo
+    w = max(1, x1 - x0)
+    h = max(1, y1 - y0)
+    coords = []
+    for i, v in enumerate(vals):
+        px = x0 + (w * i) / (len(vals) - 1)
+        if span < 1e-6:
+            py = y0 + h * 0.5
+        else:
+            py = y1 - ((v - lo) / span) * h
+        coords.append((px, py))
+
+    # Subtle shaded area beneath sparkline
+    poly = [(x0, y1)] + coords + [(x1, y1)]
+    draw.polygon(poly, fill=fill_color)
+
+    # Trend line
+    for i in range(len(coords) - 1):
+        draw.line([coords[i], coords[i + 1]], fill=line_color, width=3)
+
+    # Endpoint halo + dot
+    ex, ey = coords[-1]
+    draw.ellipse((ex - 5, ey - 5, ex + 5, ey + 5), fill=fill_color, outline=line_color, width=2)
+    draw.ellipse((ex - 2.5, ey - 2.5, ex + 2.5, ey + 2.5), fill=(255, 255, 255))
+
+
 def render_entry_sync_card(payload: dict, out_path: str):
-    W = 920
-    PAD = 34
-    BG = (11, 17, 32)
-    CARD_BG = (20, 29, 49)
-    HERO_BG = (24, 36, 62)
-    CARD_BORDER = (38, 52, 82)
+    W = 980
+    PAD = 36
+    BG = (10, 15, 29)
+    CARD_BG = (18, 26, 45)
+    CARD_COMPACT_BG = (15, 22, 39)
+    HERO_BG = (22, 34, 60)
+    CARD_BORDER = (38, 53, 84)
     HERO_BORDER = (56, 189, 248)
-    TRACK_BG = (33, 45, 72)
-    TEXT_MAIN = (241, 245, 249)
+    TRACK_BG = (32, 45, 72)
+    TEXT_MAIN = (244, 247, 252)
     TEXT_MUTED = (148, 163, 184)
+    TEXT_DIM = (107, 124, 152)
     ACCENT = (56, 189, 248)
     GREEN = (34, 197, 94)
     AMBER = (245, 158, 11)
 
-    f_kicker = load_font(15, bold=True)
-    f_title = load_font(28, bold=True)
-    f_sub = load_font(16, bold=False)
-    f_hero_lbl = load_font(17, bold=True)
-    f_hero_val = load_font(44, bold=True)
-    f_delta = load_font(18, bold=True)
-    f_lbl = load_font(15, bold=True)
-    f_val = load_font(24, bold=True)
-    f_small = load_font(14, bold=False)
+    f_kicker = load_font(14, bold=True)
+    f_title = load_font(30, bold=True)
+    f_sub = load_font(15, bold=False)
+    f_sec = load_font(13, bold=True)
+    f_hero_lbl = load_font(16, bold=True)
+    f_hero_val = load_font(50, bold=True)
+    f_delta = load_font(17, bold=True)
+    f_badge = load_font(13, bold=True)
+    f_lbl = load_font(14, bold=True)
+    f_val = load_font(25, bold=True)
+    f_val_sm = load_font(20, bold=True)
+    f_small = load_font(13, bold=False)
 
     table_name = str(payload.get("tableName") or "Table").strip()
     rec_date = str(payload.get("recordedDate") or "").strip()
@@ -275,164 +320,268 @@ def render_entry_sync_card(payload: dict, out_path: str):
     source_lbl = str(payload.get("sourceLabel") or "Auto-Synced").strip()
     username = str(payload.get("username") or "").strip()
     labels = payload.get("labels") or []
-    metrics = (payload.get("metrics") or [])[:15]
+    all_metrics = list(payload.get("metrics") or [])
 
-    hero = metrics[0] if metrics else None
-    grid_metrics = metrics[1:] if len(metrics) > 1 else []
-    grid_rows = math.ceil(len(grid_metrics) / 2)
+    hero = all_metrics[0] if all_metrics else None
+    rest = all_metrics[1:] if len(all_metrics) > 1 else []
 
-    height = PAD + 72  # top header
+    # Tiered hierarchy: up to 6 key spotlight cards (2-col with mini sparklines + goal bars),
+    # then remaining metrics cleanly organized in a compact 3-column summary grid (up to 15 more).
+    key_metrics = rest[:6]
+    extra_metrics = rest[6:21]
+    hidden_count = max(0, len(rest) - 21)
+
+    key_rows = math.ceil(len(key_metrics) / 2)
+    extra_rows = math.ceil(len(extra_metrics) / 3)
+
+    # Calculate exact canvas height
+    height = PAD + 76  # top header + divider
     if labels:
-        height += 38
+        height += 36
     if hero:
-        height += 136 + 16
-    if grid_rows > 0:
-        height += grid_rows * 102 + (grid_rows - 1) * 12 + 10
+        height += 162 + 20
+    if key_rows > 0:
+        height += 26 + key_rows * 116 + (key_rows - 1) * 14 + 20
+    if extra_rows > 0:
+        height += 26 + extra_rows * 76 + (extra_rows - 1) * 10 + 16
+    if hidden_count > 0:
+        height += 24
     if not hero and not labels:
         height += 96
-    height += PAD + 8
+    height += PAD + 6
 
     img = Image.new("RGB", (W, height), BG)
     draw = ImageDraw.Draw(img)
 
+    # Subtle top accent bar
+    draw.rectangle((0, 0, W, 5), fill=ACCENT)
+
     # Header
     kicker = f"VANTAGE{' · ' + username.upper() if username else ''}  •  {source_lbl.upper()}"
-    draw.text((PAD, PAD), kicker[:74], font=f_kicker, fill=ACCENT)
-    draw.text((PAD, PAD + 24), f"{table_name} Recorded"[:42], font=f_title, fill=TEXT_MAIN)
+    draw.text((PAD, PAD), kicker[:78], font=f_kicker, fill=ACCENT)
+    draw.text((PAD, PAD + 22), f"{table_name} Summary"[:40], font=f_title, fill=TEXT_MAIN)
 
-    stamp = f"{rec_date}{' · ' + rec_time if rec_time else ''}"
+    stamp = f"{rec_date}{'  ·  ' + rec_time if rec_time else ''}"
     if stamp:
         bbox = draw.textbbox((0, 0), stamp, font=f_sub)
         sw = bbox[2] - bbox[0]
         draw.rounded_rectangle(
-            (W - PAD - sw - 26, PAD + 18, W - PAD, PAD + 52),
-            radius=12,
+            (W - PAD - sw - 28, PAD + 16, W - PAD, PAD + 52),
+            radius=13,
             fill=CARD_BG,
             outline=CARD_BORDER,
             width=1,
         )
-        draw.text((W - PAD - sw - 13, PAD + 26), stamp, font=f_sub, fill=TEXT_MUTED)
+        draw.text((W - PAD - sw - 14, PAD + 25), stamp, font=f_sub, fill=TEXT_MAIN)
 
-    y = PAD + 72
+    y = PAD + 74
 
     if labels:
         lbl_str = "   •   ".join(
             f"{str(it.get('label') or '')}: {str(it.get('value') or '')}" for it in labels[:4]
-        )[:86]
+        )[:92]
         draw.text((PAD, y), lbl_str, font=f_sub, fill=TEXT_MAIN)
         y += 34
 
-    def tone_color(tone: str):
+    def tone_colors(tone: str):
         if tone == "good":
-            return GREEN
+            return GREEN, (16, 55, 39), (19, 46, 38)
         if tone == "warn":
-            return AMBER
-        return ACCENT
+            return AMBER, (66, 43, 14), (48, 36, 20)
+        return ACCENT, (18, 46, 72), (20, 42, 66)
 
     if hero:
-        hero_h = 136
+        hero_h = 162
+        h_tone_name = str(hero.get("deltaTone") or "neutral")
+        h_tone, h_pill_bg, h_spark_fill = tone_colors(h_tone_name)
         draw.rounded_rectangle(
             (PAD, y, W - PAD, y + hero_h),
-            radius=18,
+            radius=20,
             fill=HERO_BG,
             outline=HERO_BORDER,
             width=2,
         )
+        # Left colored accent stripe inside hero card
+        draw.rounded_rectangle((PAD + 10, y + 18, PAD + 16, y + hero_h - 18), radius=3, fill=h_tone)
+
         h_lbl = str(hero.get("label") or hero.get("field") or "").upper()
         h_val = str(hero.get("valueDisplay") or fmt_num(hero.get("value")))
         h_delta = str(hero.get("deltaDisplay") or "").strip()
-        h_tone = tone_color(str(hero.get("deltaTone") or "neutral"))
+        h_status = str(hero.get("statusLabel") or "").strip()
         h_avg = str(hero.get("avg7Display") or "").strip()
         h_tgt = str(hero.get("targetDisplay") or "").strip()
         h_ratio = hero.get("progressRatio")
+        h_spark = hero.get("sparkline") or []
 
-        draw.text((PAD + 24, y + 16), h_lbl[:38], font=f_hero_lbl, fill=ACCENT)
-        draw.text((PAD + 24, y + 44), h_val[:24], font=f_hero_val, fill=TEXT_MAIN)
+        draw.text((PAD + 30, y + 16), h_lbl[:34], font=f_hero_lbl, fill=ACCENT)
+
+        # Status badge next to label
+        if h_status:
+            lb = draw.textbbox((0, 0), h_lbl[:34], font=f_hero_lbl)
+            sx = PAD + 30 + (lb[2] - lb[0]) + 14
+            sb = draw.textbbox((0, 0), h_status.upper(), font=f_badge)
+            sw_b = sb[2] - sb[0]
+            draw.rounded_rectangle((sx, y + 14, sx + sw_b + 18, y + 36), radius=9, fill=h_pill_bg, outline=h_tone, width=1)
+            draw.text((sx + 9, y + 18), h_status.upper(), font=f_badge, fill=h_tone)
+
+        draw.text((PAD + 30, y + 44), h_val[:20], font=f_hero_val, fill=TEXT_MAIN)
 
         # Delta pill next to hero value
-        val_box = draw.textbbox((0, 0), h_val[:24], font=f_hero_val)
-        vx1 = PAD + 24 + (val_box[2] - val_box[0]) + 18
+        val_box = draw.textbbox((0, 0), h_val[:20], font=f_hero_val)
+        vx1 = PAD + 30 + (val_box[2] - val_box[0]) + 18
         if h_delta:
             d_box = draw.textbbox((0, 0), h_delta, font=f_delta)
             dw = d_box[2] - d_box[0]
-            pill_bg = (
-                (17, 62, 43)
-                if hero.get("deltaTone") == "good"
-                else ((69, 45, 15) if hero.get("deltaTone") == "warn" else (19, 48, 74))
-            )
             draw.rounded_rectangle(
-                (vx1, y + 54, vx1 + dw + 26, y + 90),
+                (vx1, y + 58, vx1 + dw + 24, y + 92),
                 radius=11,
-                fill=pill_bg,
+                fill=h_pill_bg,
                 outline=h_tone,
                 width=1,
             )
-            draw.text((vx1 + 13, y + 61), h_delta, font=f_delta, fill=h_tone)
+            draw.text((vx1 + 12, y + 65), h_delta, font=f_delta, fill=h_tone)
 
-        # Right-side 7d avg & goal summary
-        meta_lines = []
+        # Right side of hero: trend sparkline + 7d avg & goal
+        spark_x0 = W - PAD - 236
+        spark_x1 = W - PAD - 26
+        if len(h_spark) >= 2:
+            draw_sparkline(draw, spark_x0, y + 22, spark_x1, y + 74, h_spark, h_tone, h_spark_fill)
+            meta_y = y + 84
+        else:
+            meta_y = y + 26
+
+        meta_parts = []
         if h_avg:
-            meta_lines.append(f"7-day avg: {h_avg}")
+            meta_parts.append(f"7d avg: {h_avg}")
         if h_tgt:
-            meta_lines.append(f"Target: {h_tgt}")
-        my = y + 24
-        for ml in meta_lines:
-            mb = draw.textbbox((0, 0), ml, font=f_sub)
+            meta_parts.append(f"Goal: {h_tgt}")
+        if meta_parts:
+            meta_line = "   ·   ".join(meta_parts)
+            mb = draw.textbbox((0, 0), meta_line, font=f_sub)
             mw = mb[2] - mb[0]
-            draw.text((W - PAD - 24 - mw, my), ml, font=f_sub, fill=TEXT_MUTED)
-            my += 26
+            draw.text((W - PAD - 26 - mw, meta_y), meta_line, font=f_sub, fill=TEXT_MUTED)
 
-        # Optional progress track at bottom of hero card
-        bx0 = PAD + 24
-        bx1 = W - PAD - 24
-        by0 = y + 108
-        draw.rounded_rectangle((bx0, by0, bx1, by0 + 10), radius=5, fill=TRACK_BG)
+        # Progress bar at bottom of hero card
+        bx0 = PAD + 30
+        bx1 = W - PAD - 26
+        by0 = y + 126
+        draw.rounded_rectangle((bx0, by0, bx1, by0 + 12), radius=6, fill=TRACK_BG)
         fill_r = float(h_ratio) if isinstance(h_ratio, (int, float)) else 0.72
         fill_r = max(0.08, min(1.0, fill_r))
-        fw = max(12, int((bx1 - bx0) * fill_r))
-        draw.rounded_rectangle((bx0, by0, bx0 + fw, by0 + 10), radius=5, fill=h_tone)
+        fw = max(14, int((bx1 - bx0) * fill_r))
+        draw.rounded_rectangle((bx0, by0, bx0 + fw, by0 + 12), radius=6, fill=h_tone)
 
-        y += hero_h + 16
+        y += hero_h + 20
 
-    if grid_metrics:
+    if key_metrics:
+        draw.text((PAD, y), "KEY METRICS", font=f_sec, fill=TEXT_DIM)
+        y += 24
         col_gap = 14
         col_w = (W - 2 * PAD - col_gap) // 2
-        card_h = 102
-        for idx, m in enumerate(grid_metrics):
+        card_h = 116
+        for idx, m in enumerate(key_metrics):
             r = idx // 2
             c = idx % 2
             cx0 = PAD + c * (col_w + col_gap)
-            cy0 = y + r * (card_h + 12)
+            cy0 = y + r * (card_h + 14)
+            m_tone_name = str(m.get("deltaTone") or "neutral")
+            m_tone, m_pill_bg, m_spark_fill = tone_colors(m_tone_name)
+            border_c = m_tone if m_tone_name in ("good", "warn") else CARD_BORDER
+
             draw.rounded_rectangle(
                 (cx0, cy0, cx0 + col_w, cy0 + card_h),
-                radius=14,
+                radius=15,
                 fill=CARD_BG,
                 outline=CARD_BORDER,
                 width=1,
             )
-            m_lbl = str(m.get("label") or m.get("field") or "")[:26]
-            m_val = str(m.get("valueDisplay") or fmt_num(m.get("value")))[:20]
+            # Subtle left accent bar on each spotlight card
+            draw.rounded_rectangle((cx0 + 6, cy0 + 16, cx0 + 10, cy0 + card_h - 16), radius=2, fill=border_c)
+
+            m_lbl = str(m.get("label") or m.get("field") or "")[:24]
+            m_val = str(m.get("valueDisplay") or fmt_num(m.get("value")))[:18]
             m_delta = str(m.get("deltaDisplay") or "").strip()
-            m_tone = tone_color(str(m.get("deltaTone") or "neutral"))
             m_avg = str(m.get("avg7Display") or "").strip()
             m_tgt = str(m.get("targetDisplay") or "").strip()
+            m_ratio = m.get("progressRatio")
+            m_spark = m.get("sparkline") or []
 
-            draw.text((cx0 + 16, cy0 + 12), m_lbl, font=f_lbl, fill=TEXT_MUTED)
-            draw.text((cx0 + 16, cy0 + 36), m_val, font=f_val, fill=TEXT_MAIN)
+            draw.text((cx0 + 20, cy0 + 12), m_lbl, font=f_lbl, fill=TEXT_MUTED)
+            draw.text((cx0 + 20, cy0 + 36), m_val, font=f_val, fill=TEXT_MAIN)
 
+            # Right side: delta badge at top-right + mini sparkline below it
             if m_delta:
-                db = draw.textbbox((0, 0), m_delta, font=f_lbl)
+                db = draw.textbbox((0, 0), m_delta, font=f_badge)
                 dw = db[2] - db[0]
-                draw.text((cx0 + col_w - 16 - dw, cy0 + 41), m_delta, font=f_lbl, fill=m_tone)
+                draw.rounded_rectangle(
+                    (cx0 + col_w - 16 - dw - 16, cy0 + 11, cx0 + col_w - 16, cy0 + 33),
+                    radius=8,
+                    fill=m_pill_bg,
+                    outline=m_tone,
+                    width=1,
+                )
+                draw.text((cx0 + col_w - 16 - dw - 8, cy0 + 15), m_delta, font=f_badge, fill=m_tone)
 
+            if len(m_spark) >= 2:
+                draw_sparkline(draw, cx0 + col_w - 122, cy0 + 42, cx0 + col_w - 18, cy0 + 70, m_spark, m_tone, m_spark_fill)
+
+            # Bottom subtitle (7d avg + goal) and thin progress bar when goal exists
             sub_parts = []
             if m_avg:
-                sub_parts.append(f"7d avg {m_avg}")
+                sub_parts.append(f"7d {m_avg}")
             if m_tgt:
                 sub_parts.append(f"Goal {m_tgt}")
             if sub_parts:
                 sub_txt = "  ·  ".join(sub_parts)[:46]
-                draw.text((cx0 + 16, cy0 + 72), sub_txt, font=f_small, fill=TEXT_MUTED)
+                draw.text((cx0 + 20, cy0 + 76), sub_txt, font=f_small, fill=TEXT_MUTED)
+
+            if isinstance(m_ratio, (int, float)):
+                pb_x0 = cx0 + 20
+                pb_x1 = cx0 + col_w - 18
+                pb_y0 = cy0 + 99
+                draw.rounded_rectangle((pb_x0, pb_y0, pb_x1, pb_y0 + 6), radius=3, fill=TRACK_BG)
+                fr = max(0.08, min(1.0, float(m_ratio)))
+                draw.rounded_rectangle((pb_x0, pb_y0, pb_x0 + max(10, int((pb_x1 - pb_x0) * fr)), pb_y0 + 6), radius=3, fill=m_tone)
+
+        y += key_rows * card_h + (key_rows - 1) * 14 + 20
+
+    if extra_metrics:
+        draw.text((PAD, y), "ADDITIONAL BREAKDOWN", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        col_gap = 12
+        col_w = (W - 2 * PAD - 2 * col_gap) // 3
+        card_h = 76
+        for idx, m in enumerate(extra_metrics):
+            r = idx // 3
+            c = idx % 3
+            cx0 = PAD + c * (col_w + col_gap)
+            cy0 = y + r * (card_h + 10)
+            m_tone_name = str(m.get("deltaTone") or "neutral")
+            m_tone, _, _ = tone_colors(m_tone_name)
+
+            draw.rounded_rectangle(
+                (cx0, cy0, cx0 + col_w, cy0 + card_h),
+                radius=12,
+                fill=CARD_COMPACT_BG,
+                outline=CARD_BORDER,
+                width=1,
+            )
+            m_lbl = str(m.get("label") or m.get("field") or "")[:20]
+            m_val = str(m.get("valueDisplay") or fmt_num(m.get("value")))[:15]
+            m_delta = str(m.get("deltaDisplay") or "").strip()
+
+            draw.text((cx0 + 14, cy0 + 10), m_lbl, font=f_small, fill=TEXT_MUTED)
+            draw.text((cx0 + 14, cy0 + 32), m_val, font=f_val_sm, fill=TEXT_MAIN)
+
+            if m_delta:
+                db = draw.textbbox((0, 0), m_delta, font=f_small)
+                dw = db[2] - db[0]
+                draw.text((cx0 + col_w - 14 - dw, cy0 + 36), m_delta, font=f_small, fill=m_tone)
+
+        y += extra_rows * card_h + (extra_rows - 1) * 10 + 12
+
+    if hidden_count > 0:
+        draw.text((PAD, y), f"+ {hidden_count} more metrics available in Vantage Mini App", font=f_small, fill=TEXT_DIM)
 
     img.save(out_path, format="PNG", optimize=True)
 

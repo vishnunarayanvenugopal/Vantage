@@ -46,6 +46,8 @@ export type EntrySyncMetricView = {
   avg7Display: string;
   targetDisplay: string;
   progressRatio: number | null;
+  statusLabel?: string;
+  sparkline?: number[];
 };
 
 export type EntrySyncVisualPayload = {
@@ -56,6 +58,7 @@ export type EntrySyncVisualPayload = {
   sourceLabel: string;
   labels: Array<{ label: string; value: string }>;
   metrics: EntrySyncMetricView[];
+  totalMetricsCount?: number;
 };
 
 export type ReminderSchedule = {
@@ -943,8 +946,10 @@ export async function notifySyncedTableEntry(
     ? String(entryValues[timeFieldObj.name])
     : '';
 
-  // Find the most recent previous row (different entryId, preferring an earlier date or earlier timestamp)
-  const previousRow = stored.find(e => e.id !== entryId && String(e.values?.[contract.timeField] ?? '').slice(0, 10) <= recordedDate);
+  // Sort stored entries chronologically descending (most recent first) for clean per-field lookbacks
+  const earlierRows = stored.filter(
+    e => e.id !== entryId && String(e.values?.[contract.timeField] ?? '').slice(0, 10) <= recordedDate
+  );
   const windowStart7 = shiftDate(recordedDate, -6);
   const window7Rows = stored.filter(e => {
     const d = String(e.values?.[contract.timeField] ?? '').slice(0, 10);
@@ -978,10 +983,17 @@ export async function notifySyncedTableEntry(
     const unit = f.unit ?? '';
     const valueDisplay = formatMetricNumber(num, unit);
 
+    // Per-field lookback: find the most recent prior entry that ACTUALLY contains this field
+    // (avoids blank deltas when the immediately previous entry was a partial reading)
+    const prevFieldRow = earlierRows.find(r => {
+      const v = r.values?.[f.name];
+      return v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
+    });
+
     let delta: number | null = null;
     let deltaDisplay = '';
-    if (previousRow && previousRow.values?.[f.name] != null && previousRow.values[f.name] !== '') {
-      const prevNum = Number(previousRow.values[f.name]);
+    if (prevFieldRow) {
+      const prevNum = Number(prevFieldRow.values[f.name]);
       if (Number.isFinite(prevNum)) {
         delta = round2(num - prevNum);
         if (Math.abs(delta) < 0.005) {
@@ -995,24 +1007,37 @@ export async function notifySyncedTableEntry(
       }
     }
 
-    // 7-day rolling mean across distinct days in window
-    const byDay = new Map<string, number>();
+    // Build chronological daily sparkline (up to 10 most recent distinct days) + 7-day rolling mean
+    const allByDay = new Map<string, number>();
+    for (const r of stored) {
+      const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
+      const v = Number(r.values?.[f.name]);
+      if (d && d <= recordedDate && Number.isFinite(v) && !allByDay.has(d)) {
+        allByDay.set(d, v);
+      }
+    }
+    allByDay.set(recordedDate, num);
+    const orderedDays = [...allByDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const sparkline = orderedDays.slice(-10).map(([, v]) => round2(v));
+
+    const byDay7 = new Map<string, number>();
     for (const r of window7Rows) {
       const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
       const v = Number(r.values?.[f.name]);
-      if (d && Number.isFinite(v) && !byDay.has(d)) {
-        byDay.set(d, v);
+      if (d && Number.isFinite(v) && !byDay7.has(d)) {
+        byDay7.set(d, v);
       }
     }
-    byDay.set(recordedDate, num);
+    byDay7.set(recordedDate, num);
     let avg7Display = '';
-    if (byDay.size >= 2) {
-      const mean = round2([...byDay.values()].reduce((acc, v) => acc + v, 0) / byDay.size);
+    if (byDay7.size >= 2) {
+      const mean = round2([...byDay7.values()].reduce((acc, v) => acc + v, 0) / byDay7.size);
       avg7Display = formatMetricNumber(mean, unit);
     }
 
     const g = goalByField.get(f.name);
     let targetDisplay = '';
+    let statusLabel = '';
     let deltaTone: 'good' | 'warn' | 'neutral' = 'neutral';
     let progressRatio: number | null = null;
 
@@ -1022,29 +1047,47 @@ export async function notifySyncedTableEntry(
         const inBand = num >= g.value && num <= g.valueHigh;
         if (inBand) {
           deltaTone = 'good';
+          statusLabel = 'In Zone';
           progressRatio = 1;
         } else if (delta !== null && ((num > g.valueHigh && delta < 0) || (num < g.value && delta > 0))) {
           deltaTone = 'good';
-          progressRatio = num > g.valueHigh ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1))) : Math.max(0.2, num / Math.max(g.value, 1));
+          statusLabel = 'Improving';
+          progressRatio =
+            num > g.valueHigh
+              ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1)))
+              : Math.max(0.2, num / Math.max(g.value, 1));
         } else {
           deltaTone = 'warn';
-          progressRatio = num > g.valueHigh ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1))) : Math.max(0.2, num / Math.max(g.value, 1));
+          statusLabel = num > g.valueHigh ? 'Above Zone' : 'Below Zone';
+          progressRatio =
+            num > g.valueHigh
+              ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1)))
+              : Math.max(0.2, num / Math.max(g.value, 1));
         }
       } else if (g.comparator === 'at-most') {
         targetDisplay = `≤ ${formatMetricNumber(g.value, unit)}`;
-        if (num <= g.value || (delta !== null && delta < 0)) {
+        if (num <= g.value) {
           deltaTone = 'good';
+          statusLabel = 'On Target';
+        } else if (delta !== null && delta < 0) {
+          deltaTone = 'good';
+          statusLabel = 'Trending Down';
         } else if (num > g.value && delta !== null && delta > 0) {
           deltaTone = 'warn';
+          statusLabel = 'Above Target';
+        } else {
+          statusLabel = 'Tracking';
         }
         progressRatio = num <= g.value ? 1 : Math.max(0.25, Math.min(0.96, g.value / Math.max(num, 1)));
       } else {
         targetDisplay = `≥ ${formatMetricNumber(g.value, unit)}`;
         if (num >= g.value) {
           deltaTone = 'good';
+          statusLabel = 'Goal Met';
           progressRatio = 1;
         } else {
           deltaTone = delta !== null && delta < 0 ? 'warn' : 'neutral';
+          statusLabel = delta !== null && delta > 0 ? 'Trending Up' : 'In Progress';
           progressRatio = g.value > 0 ? Math.max(0.1, Math.min(0.98, num / g.value)) : 0.5;
         }
       }
@@ -1061,11 +1104,24 @@ export async function notifySyncedTableEntry(
       deltaTone,
       avg7Display,
       targetDisplay,
-      progressRatio
+      progressRatio,
+      ...(statusLabel ? { statusLabel } : {}),
+      ...(sparkline.length >= 2 ? { sparkline } : {})
     });
   }
 
   if (!metrics.length && !labels.length) return { sent: false };
+
+  // Keep hero field first (table schema order), then prioritize fields with configured goals/targets
+  // while preserving natural schema order within each group.
+  const orderedMetrics =
+    metrics.length > 2
+      ? [
+          metrics[0]!,
+          ...metrics.slice(1).filter(m => Boolean(m.targetDisplay)),
+          ...metrics.slice(1).filter(m => !m.targetDisplay)
+        ]
+      : metrics;
 
   const sourceLabel = input.sourceLabel || (input.sourceKind === 'system_sync' ? 'Auto-Synced' : 'Recorded');
   const visualPayload: EntrySyncVisualPayload = {
@@ -1075,12 +1131,13 @@ export async function notifySyncedTableEntry(
     recordedTime,
     sourceLabel,
     labels,
-    metrics
+    metrics: orderedMetrics,
+    totalMetricsCount: orderedMetrics.length
   };
 
   const summaryParts = [
     ...labels.slice(0, 2).map(l => `${l.label}: ${l.value}`),
-    ...metrics.slice(0, 6).map(m => `${m.label}: ${m.valueDisplay}${m.deltaDisplay ? ` (${m.deltaDisplay})` : ''}`)
+    ...orderedMetrics.slice(0, 6).map(m => `${m.label}: ${m.valueDisplay}${m.deltaDisplay ? ` (${m.deltaDisplay})` : ''}`)
   ];
   const body = `${tracker.name} recorded (${recordedDate}${recordedTime ? ' ' + recordedTime : ''}): ${summaryParts.join(' · ')}.`;
 

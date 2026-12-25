@@ -3153,12 +3153,17 @@ import { formatValue } from '/legos/format.js';
     } else if (state.insTab === 'runway') {
       const sf = state.sinkingFund || {};
       const inr = v => '₹' + Math.round(Number(v || 0)).toLocaleString('en-IN');
+      const totalAssets = sf.consolidatedAssetTotal ?? sf.totalAssetValue ?? 0;
+      const due90 = sf.dueNext90Days ?? 0;
+      const due365 = sf.dueNext365Days ?? sf.totalUpcomingObligations ?? 0;
+      const moRes = sf.recommendedMonthlySetAside ?? sf.monthlySinkingReserveNeeded ?? 0;
+      const dayRes = sf.recommendedDailySetAside ?? sf.dailySinkingReserveNeeded ?? 0;
       html += '<div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.45)">' +
-        '<div class="row-between"><div><div class="muted" style="font-size:11.5px">Tracked Assets / Net Worth</div><div style="font-size:21px;font-weight:800">' + inr(sf.totalAssetValue) + '</div></div>' +
-        '<div style="text-align:right"><div class="muted" style="font-size:11.5px">Liquid Cash</div><div style="font-size:17px;font-weight:700;color:var(--green)">' + inr(sf.liquidAssetValue) + '</div></div></div>' +
+        '<div class="row-between"><div><div class="muted" style="font-size:11.5px">Consolidated Tracked Assets</div><div style="font-size:21px;font-weight:800">' + inr(totalAssets) + '</div></div>' +
+        '<div style="text-align:right"><div class="muted" style="font-size:11.5px">Due Next 90d</div><div style="font-size:17px;font-weight:700;color:var(--accent)">' + inr(due90) + '</div></div></div>' +
         '<div style="display:flex;gap:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);font-size:12px">' +
-          '<div>12m Obligations: <b>' + inr(sf.totalUpcomingObligations) + '</b></div>' +
-          '<div>Sinking Reserve: <b>' + inr(sf.monthlySinkingReserveNeeded) + '/mo</b> (' + inr(sf.dailySinkingReserveNeeded) + '/d)</div>' +
+          '<div>12m Obligations: <b>' + inr(due365) + '</b></div>' +
+          '<div>Sinking Reserve: <b>' + inr(moRes) + '/mo</b> (' + inr(dayRes) + '/d)</div>' +
         '</div>' +
       '</div>';
 
@@ -3170,15 +3175,18 @@ import { formatValue } from '/legos/format.js';
         '</div>' +
       '</div>';
 
-      const obs = Array.isArray(sf.upcomingObligations) ? sf.upcomingObligations : [];
+      const obs = Array.isArray(sf.obligations || sf.upcomingObligations) ? (sf.obligations || sf.upcomingObligations) : [];
       html += '<div class="sec-title">📅 Upcoming Obligations & Sinking-Fund Pace (' + obs.length + ')</div>';
       if (!obs.length) {
         html += '<div class="card"><div class="muted">No upcoming renewal obligations detected in the next 12 months.</div></div>';
       } else {
         for (const o of obs) {
+          const days = o.daysAway ?? o.daysRemaining ?? 0;
+          const mo = o.requiredPerMonth ?? o.monthlyReserve ?? 0;
+          const dy = o.requiredPerDay ?? o.dailyReserve ?? 0;
           html += '<div class="card" style="margin-bottom:8px">' +
-            '<div class="row-between"><b style="font-size:13.5px">' + esc(o.title) + '</b><span class="badge badge-blue">' + esc(o.dueDate) + ' (' + Number(o.daysRemaining) + 'd)</span></div>' +
-            '<div style="font-size:12.5px;margin-top:4px">Due: <b>' + inr(o.amount) + '</b> · Set aside <b>' + inr(o.monthlyReserve) + '/mo</b> (' + inr(o.dailyReserve) + '/day)</div>' +
+            '<div class="row-between"><b style="font-size:13.5px">' + esc(o.title) + '</b><span class="badge badge-blue">' + esc(o.dueDate) + ' (' + Number(days) + 'd)</span></div>' +
+            '<div style="font-size:12.5px;margin-top:4px">Due: <b>' + inr(o.amount) + '</b> · Set aside <b>' + inr(mo) + '/mo</b> (' + inr(dy) + '/day)</div>' +
           '</div>';
         }
       }
@@ -3187,7 +3195,7 @@ import { formatValue } from '/legos/format.js';
       if (breakdowns.length) {
         html += '<div class="sec-title" style="margin-top:12px">💼 Asset Table Breakdown</div>';
         for (const a of breakdowns) {
-          html += '<div class="card" style="margin-bottom:7px"><div class="row-between"><span>' + esc(a.tableName) + (a.isLiquid ? ' <span class="badge">Liquid</span>' : '') + '</span><b>' + inr(a.totalValue) + '</b></div></div>';
+          html += '<div class="card" style="margin-bottom:7px"><div class="row-between"><span>' + esc(a.tableName) + '</span><b>' + inr(a.totalValue) + '</b></div></div>';
         }
       }
     } else if (state.insTab === 'wealth') {
@@ -3390,10 +3398,11 @@ import { formatValue } from '/legos/format.js';
   function ensureSprintTicker() {
     if (sprintTickTimer) clearInterval(sprintTickTimer);
     sprintTickTimer = setInterval(() => {
-      if (state.viewMode !== 'sprints' || !state.sprintData || !state.sprintData.activeSprint) return;
+      if (state.viewMode !== 'sprints') return;
+      const sp = state.sprintData && (state.sprintData.activeSession || state.sprintData.activeSprint);
+      if (!sp) return;
       const el = document.getElementById('ma-sprint-clock');
       if (!el) return;
-      const sp = state.sprintData.activeSprint;
       const endMs = new Date(sp.startedAt).getTime() + Number(sp.plannedMinutes || 25) * 60000;
       const remSec = Math.max(0, Math.floor((endMs - Date.now()) / 1000));
       const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
@@ -3483,13 +3492,13 @@ import { formatValue } from '/legos/format.js';
       appEl.innerHTML = html + '<div class="center">Loading stalled goals…</div>';
       return;
     }
-    if (d.activeSprint) {
-      const sp = d.activeSprint;
-      const sid = JSON.stringify(sp.id).replace(/"/g, '&quot;');
-      const stitle = JSON.stringify(sp.sprintTitle).replace(/"/g, '&quot;');
+    const activeSp = d.activeSession || d.activeSprint;
+    if (activeSp) {
+      const sid = JSON.stringify(activeSp.id).replace(/"/g, '&quot;');
+      const stitle = JSON.stringify(activeSp.sprintTitle).replace(/"/g, '&quot;');
       html += '<div class="card" style="margin-bottom:12px;border-color:rgba(34,197,94,0.55);text-align:center">' +
         '<div class="muted" style="font-size:11.5px;text-transform:uppercase;letter-spacing:0.06em">Active Micro-Sprint</div>' +
-        '<div style="font-size:15px;font-weight:700;margin-top:4px">' + esc(sp.sprintTitle) + '</div>' +
+        '<div style="font-size:15px;font-weight:700;margin-top:4px">' + esc(activeSp.sprintTitle) + '</div>' +
         '<div id="ma-sprint-clock" style="font-size:34px;font-weight:800;margin:10px 0;font-variant-numeric:tabular-nums;color:var(--green)">25:00</div>' +
         '<button class="btn" type="button" style="width:100%" onclick="__completeActiveSprint(' + sid + ',' + stitle + ')">✅ Complete Sprint & Mark Done</button>' +
       '</div>';
@@ -3502,7 +3511,7 @@ import { formatValue } from '/legos/format.js';
       '</div>' +
     '</div>';
 
-    const cands = Array.isArray(d.stalledCandidates) ? d.stalledCandidates : [];
+    const cands = Array.isArray(d.candidates || d.stalledCandidates) ? (d.candidates || d.stalledCandidates) : [];
     html += '<div class="sec-title">🎯 Stalled Goals & Open Actions (' + cands.length + ')</div>';
     for (const c of cands) {
       const t = JSON.stringify(c.title).replace(/"/g, '&quot;');
@@ -3797,7 +3806,7 @@ import { formatValue } from '/legos/format.js';
       '<div class="row-between"><span class="badge">' + esc(w.localDate) + '</span>' +
       '<button class="btn-ghost" type="button" onclick="__openWisdomView(true)">🔄 Fresh Lens</button></div>' +
       '<div style="font-size:16px;font-weight:800;margin-top:8px">' + esc(w.theme) + '</div>' +
-      '<div class="muted" style="font-size:11.5px;margin-top:4px">14d Active Days: <b>' + Number(sig.activeLoggingDays14d || 0) + '/14</b> · Equanimity Bounce-Back: <b>' + Number(sig.bounceBackScore || 0) + '/100</b></div>' +
+      '<div class="muted" style="font-size:11.5px;margin-top:4px">Anchor Tables Active (7d): <b>' + Number((sig.anchorTables && sig.anchorTables.length) || 0) + '</b> · Bounce-Back Events (14d): <b>' + Number(sig.bounceBackEvents14d || 0) + '</b></div>' +
       '<div style="margin-top:11px;font-size:13px;line-height:1.5"><b>🪞 What Your Actions Show:</b><br>' + esc(w.observation) + '</div>' +
       '<div style="margin-top:10px;font-size:13px;line-height:1.5"><b>🧭 Wisdom Principle:</b><br>' + esc(w.wisdomPrinciple) + '</div>' +
       '<div style="margin-top:10px;padding:10px;border-radius:10px;background:rgba(168,85,247,0.12);font-size:13px;line-height:1.45"><b>❓ Self-Inquiry Question:</b><br><i>' + esc(w.reflectionQuestion) + '</i></div>' +

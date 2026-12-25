@@ -2461,13 +2461,13 @@ async function showMicroSprintMessage(chatId, linked) {
     `<i>Weekly focused minutes: ${Number(data.weeklyCompletedMinutes || 0)}m · Streak: ${Number(data.streakDays || 0)}d</i>`
   ];
   const kbRows = [];
-  if (data.activeSprint) {
-    const sp = data.activeSprint;
-    hLines.push('', `⏱ <b>Active Sprint (${sp.plannedMinutes}m):</b> ${escapeTgHtml(sp.sprintTitle)}`);
-    const doneAid = putAction('complete_sprint', { sprintId: sp.id, sprintTitle: sp.sprintTitle });
+  const activeSp = data.activeSession || data.activeSprint;
+  if (activeSp) {
+    hLines.push('', `⏱ <b>Active Sprint (${activeSp.plannedMinutes}m):</b> ${escapeTgHtml(activeSp.sprintTitle)}`);
+    const doneAid = putAction('complete_sprint', { sprintId: activeSp.id, sprintTitle: activeSp.sprintTitle });
     kbRows.push([{ text: '✅ Complete Sprint & Log Progress', callback_data: `act:${doneAid}` }]);
   }
-  const cands = Array.isArray(data.stalledCandidates) ? data.stalledCandidates.slice(0, 4) : [];
+  const cands = Array.isArray(data.candidates || data.stalledCandidates) ? (data.candidates || data.stalledCandidates).slice(0, 4) : [];
   if (cands.length > 0) {
     hLines.push('', '<b>🎯 Ready to Unstick Today:</b>');
     cands.forEach((c, idx) => {
@@ -2490,7 +2490,7 @@ async function showMicroSprintMessage(chatId, linked) {
         { text: `✂️ 10m Starter`, callback_data: `act:${splitAid}` }
       ]);
     });
-  } else if (!data.activeSprint) {
+  } else if (!activeSp) {
     hLines.push('', '<i>No stalled action items detected — start any custom 25m sprint in the Mini App!</i>');
   }
   kbRows.push([{ text: '🚀 Open Live 25m Sprint Timer', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=sprints` } }]);
@@ -2511,18 +2511,32 @@ async function showSinkingFundMessage(chatId, linked) {
     return;
   }
   const fmtInr = n => `₹${Math.round(Number(n || 0)).toLocaleString('en-IN')}`;
+  const totalAssets = d.consolidatedAssetTotal ?? d.totalAssetValue ?? 0;
+  const due90 = d.dueNext90Days ?? 0;
+  const due365 = d.dueNext365Days ?? d.totalUpcomingObligations ?? 0;
+  const moSetAside = d.recommendedMonthlySetAside ?? d.monthlySinkingReserveNeeded ?? 0;
+  const daySetAside = d.recommendedDailySetAside ?? d.dailySinkingReserveNeeded ?? 0;
   const hLines = [
-    `🛡 <b>Wealth, Liquid Runway &amp; Obligation Sinking Fund</b>`,
-    `• <b>Total Tracked Assets:</b> ${fmtInr(d.totalAssetValue)}`,
-    `• <b>Liquid Balance:</b> ${fmtInr(d.liquidAssetValue)}`,
-    `• <b>Upcoming 12m Obligations:</b> ${fmtInr(d.totalUpcomingObligations)}`,
-    `• <b>Target Sinking-Fund Reserve:</b> <code>${fmtInr(d.monthlySinkingReserveNeeded)}/mo</code> (${fmtInr(d.dailySinkingReserveNeeded)}/day)`
+    `🛡 <b>Wealth, Net Worth &amp; Obligation Sinking Fund</b>`,
+    `• <b>Consolidated Tracked Assets:</b> ${fmtInr(totalAssets)}`,
+    `• <b>Due Next 90 Days:</b> ${fmtInr(due90)}`,
+    `• <b>Due Next 12 Months:</b> ${fmtInr(due365)}`,
+    `• <b>Recommended Sinking Reserve:</b> <code>${fmtInr(moSetAside)}/mo</code> (${fmtInr(daySetAside)}/day)`
   ];
-  const obs = Array.isArray(d.upcomingObligations) ? d.upcomingObligations.slice(0, 5) : [];
+  const obs = Array.isArray(d.obligations || d.upcomingObligations) ? (d.obligations || d.upcomingObligations).slice(0, 6) : [];
   if (obs.length > 0) {
     hLines.push('', '<b>📅 Upcoming Renewals &amp; Required Pace:</b>');
     for (const o of obs) {
-      hLines.push(`• <b>${escapeTgHtml(o.title)}</b>: ${fmtInr(o.amount)} due <code>${escapeTgHtml(o.dueDate)}</code> (${o.daysRemaining}d) → <b>${fmtInr(o.monthlyReserve)}/mo</b>`);
+      const days = o.daysAway ?? o.daysRemaining ?? 0;
+      const mo = o.requiredPerMonth ?? o.monthlyReserve ?? 0;
+      hLines.push(`• <b>${escapeTgHtml(o.title)}</b>: ${fmtInr(o.amount)} due <code>${escapeTgHtml(o.dueDate)}</code> (${days}d) → <b>${fmtInr(mo)}/mo</b>`);
+    }
+  }
+  const breakdowns = Array.isArray(d.assetBreakdown) ? d.assetBreakdown : [];
+  if (breakdowns.length > 0) {
+    hLines.push('', '<b>💼 Consolidated Asset Tables:</b>');
+    for (const a of breakdowns) {
+      hLines.push(`• ${escapeTgHtml(a.tableName)}: <b>${fmtInr(a.totalValue)}</b>`);
     }
   }
   await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3800), {

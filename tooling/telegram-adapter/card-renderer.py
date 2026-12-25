@@ -796,6 +796,162 @@ def render_digest_card(payload: dict, out_path: str):
     img.save(out_path, format="PNG", optimize=True)
 
 
+def wrap_text_lines(text: str, max_chars: int = 86) -> list[str]:
+    words = str(text or "").split()
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        if not cur:
+            cur = w
+        elif len(cur) + 1 + len(w) <= max_chars:
+            cur += " " + w
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def render_pulse_picture_card(payload: dict, out_path: str):
+    W = 920
+    PAD = 34
+    BG = (11, 17, 32)
+    CARD_BG = (20, 29, 49)
+    HERO_BG = (24, 35, 60)
+    CARD_BORDER = (38, 52, 82)
+    TRACK_BG = (33, 45, 72)
+    TEXT_MAIN = (241, 245, 249)
+    TEXT_MUTED = (148, 163, 184)
+    TEXT_DIM = (100, 116, 139)
+    ACCENT = (56, 189, 248)
+    GREEN = (34, 197, 94)
+    AMBER = (245, 158, 11)
+    PURPLE = (168, 85, 247)
+
+    f_title = load_font(26, bold=True)
+    f_sub = load_font(16, bold=False)
+    f_sec = load_font(15, bold=True)
+    f_lbl = load_font(16, bold=True)
+    f_val = load_font(22, bold=True)
+    f_small = load_font(14, bold=False)
+    f_badge = load_font(13, bold=True)
+
+    username = str(payload.get("username") or "Workspace").strip()
+    tbl_name = str(payload.get("tableName") or "Feelings").strip()
+    summary = payload.get("summary") or {}
+    sched = payload.get("schedule") or {}
+    windows = (payload.get("timeWindows") or [])[:4]
+    corrs = (payload.get("activityCorrelations") or [])[:5]
+    states = (payload.get("topStates") or [])[:5]
+    narrative = (payload.get("pictureNarrative") or [])[:4]
+
+    wrapped_bullets = [wrap_text_lines(b, 84) for b in narrative]
+    nar_h = sum(len(lines) * 22 + 8 for lines in wrapped_bullets) + 28 if wrapped_bullets else 0
+
+    height = PAD + 82  # header
+    height += 166  # 4 intra-day window cards
+    if corrs:
+        height += 32 + len(corrs) * 62 + 12
+    if states:
+        height += 32 + len(states) * 44 + 12
+    if nar_h:
+        height += 30 + nar_h + 10
+    height += PAD
+
+    img = Image.new("RGB", (W, height), BG)
+    draw = ImageDraw.Draw(img)
+
+    draw.text((PAD, PAD), f"VANTAGE · {tbl_name.upper()} & ACTIVITY PICTURE", font=f_title, fill=TEXT_MAIN)
+    tot = int(summary.get("totalEntries") or 0)
+    days = int(summary.get("activeDays") or 0)
+    avg_i = summary.get("overallAvgIntensity")
+    avg_txt = f"Avg {fmt_num(avg_i)}/10" if avg_i is not None else "Collecting baseline"
+    freq_txt = f"{int(sched.get('timesPerDay') or 4)}x/day check-ins {'ON' if sched.get('enabled') else 'READY'}"
+    draw.text((PAD, PAD + 36), f"{username}  •  {tot} check-ins ({days}d)  •  {avg_txt}  •  {freq_txt}", font=f_sub, fill=ACCENT)
+
+    y = PAD + 78
+    draw.text((PAD, y), "INTRA-DAY ENERGY & STATE RHYTHM", font=f_sec, fill=TEXT_DIM)
+    y += 24
+    gap = 12
+    cw = (W - PAD * 2 - gap * 3) // 4
+    ch = 124
+    for idx in range(4):
+        w_item = windows[idx] if idx < len(windows) else {"label": ["Morning", "Midday", "Evening", "Night"][idx], "count": 0}
+        cx = PAD + idx * (cw + gap)
+        draw.rounded_rectangle((cx, y, cx + cw, y + ch), radius=14, fill=HERO_BG, outline=CARD_BORDER, width=1)
+        w_lbl = str(w_item.get("label") or "")
+        w_cnt = int(w_item.get("count") or 0)
+        w_avg = w_item.get("avgIntensity")
+        w_dom = str(w_item.get("dominantState") or "—")[:18]
+        w_act = str(w_item.get("topLinkedActivity") or "")[:18]
+        tone = GREEN if (w_avg is not None and float(w_avg) >= 6.8) else (AMBER if (w_avg is not None and float(w_avg) < 5.0) else ACCENT)
+
+        draw.text((cx + 14, y + 12), w_lbl, font=f_lbl, fill=TEXT_MUTED)
+        draw.text((cx + 14, y + 36), f"{fmt_num(w_avg)}/10" if w_avg is not None else "—", font=f_val, fill=TEXT_MAIN)
+        draw.text((cx + 14, y + 66), w_dom if w_cnt > 0 else "No logs yet", font=f_small, fill=tone if w_cnt > 0 else TEXT_DIM)
+        if w_act:
+            draw.text((cx + 14, y + 86), f"↳ {w_act}", font=f_badge, fill=TEXT_MUTED)
+        bar_x0, bar_x1 = cx + 14, cx + cw - 14
+        draw.rounded_rectangle((bar_x0, y + 108, bar_x1, y + 114), radius=3, fill=TRACK_BG)
+        if w_avg is not None:
+            fr = max(0.08, min(1.0, float(w_avg) / 10.0))
+            draw.rounded_rectangle((bar_x0, y + 108, bar_x0 + int((bar_x1 - bar_x0) * fr), y + 114), radius=3, fill=tone)
+
+    y += ch + 20
+
+    if corrs:
+        draw.text((PAD, y), "ACTIVITY <-> FEELING CORRELATIONS", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        for c in corrs:
+            draw.rounded_rectangle((PAD, y, W - PAD, y + 54), radius=12, fill=CARD_BG, outline=CARD_BORDER, width=1)
+            delta = float(c.get("delta") or 0.0)
+            tone = GREEN if delta >= 0.3 else (AMBER if delta <= -0.3 else ACCENT)
+            draw.rounded_rectangle((PAD + 6, y + 10, PAD + 10, y + 44), radius=2, fill=tone)
+            m_lbl = str(c.get("metricLabel") or c.get("tableName") or "")[:38]
+            s_txt = str(c.get("summary") or "")[:82]
+            d_txt = f"{'+' if delta >= 0 else ''}{fmt_num(delta)} / 10"
+            draw.text((PAD + 20, y + 8), m_lbl, font=f_lbl, fill=TEXT_MAIN)
+            draw.text((PAD + 20, y + 30), s_txt, font=f_small, fill=TEXT_MUTED)
+            db = draw.textbbox((0, 0), d_txt, font=f_lbl)
+            draw.text((W - PAD - 18 - (db[2] - db[0]), y + 16), d_txt, font=f_lbl, fill=tone)
+            y += 62
+        y += 10
+
+    if states:
+        draw.text((PAD, y), "STATE DISTRIBUTION & INTENSITY", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        for st in states:
+            draw.rounded_rectangle((PAD, y, W - PAD, y + 38), radius=10, fill=CARD_BG, outline=CARD_BORDER, width=1)
+            st_name = str(st.get("state") or "")[:36]
+            share = int(st.get("sharePct") or 0)
+            st_avg = st.get("avgIntensity")
+            cnt = int(st.get("count") or 0)
+            right_lbl = f"{cnt}x ({share}%)" + (f" · {fmt_num(st_avg)}/10" if st_avg is not None else "")
+            draw.text((PAD + 16, y + 9), st_name, font=f_sub, fill=TEXT_MAIN)
+            bx0, bx1 = PAD + 330, W - PAD - 190
+            draw.rounded_rectangle((bx0, y + 15, bx1, y + 23), radius=4, fill=TRACK_BG)
+            draw.rounded_rectangle((bx0, y + 15, bx0 + max(8, int((bx1 - bx0) * min(1.0, share / 100.0))), y + 23), radius=4, fill=PURPLE)
+            rb = draw.textbbox((0, 0), right_lbl, font=f_badge)
+            draw.text((W - PAD - 16 - (rb[2] - rb[0]), y + 11), right_lbl, font=f_badge, fill=TEXT_MUTED)
+            y += 44
+        y += 10
+
+    if wrapped_bullets:
+        draw.text((PAD, y), "THE PICTURE SO FAR", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        draw.rounded_rectangle((PAD, y, W - PAD, y + nar_h), radius=14, fill=HERO_BG, outline=PURPLE, width=1)
+        cy = y + 14
+        for b_lines in wrapped_bullets:
+            for li, line in enumerate(b_lines):
+                prefix = "• " if li == 0 else "   "
+                draw.text((PAD + 18, cy), prefix + line, font=f_small, fill=TEXT_MAIN)
+                cy += 22
+            cy += 8
+
+    img.save(out_path, format="PNG", optimize=True)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.stderr.write("Usage: card-renderer.py <output.png>\n")
@@ -804,6 +960,8 @@ def main():
     data = json.loads(sys.stdin.read() or "{}")
     if data.get("mode") == "entry_sync":
         render_entry_sync_card(data, out_path)
+    elif data.get("mode") == "pulse_picture":
+        render_pulse_picture_card(data, out_path)
     elif data.get("mode") in ("eod_summary", "weekly_digest"):
         render_digest_card(data, out_path)
     else:

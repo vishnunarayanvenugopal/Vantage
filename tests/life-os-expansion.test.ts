@@ -20,6 +20,7 @@ import {
   validateGooglePhotosAlbumUrl
 } from '../apps/health-web/src/journey-logbook.js';
 import { enrichSamplesFromCatalog, parseShortcutMetricPayload } from '../apps/health-web/src/connector-sync.js';
+import { defaultPulseSlotsForCount, detectPulseTableShapes } from '../apps/health-web/src/state-pulse-correlations.js';
 
 describe('bidirectional QR scan-to-login & website session bridge', () => {
   it('encodes scannable QR SVG and enforces single-use challenge lifecycle', () => {
@@ -155,5 +156,41 @@ describe('catalog-driven derived metrics & morning readiness score', () => {
     expect(byKey.get('readiness_score')).toBe(100);
     // Idempotent when enriched again
     expect(enrichSamplesFromCatalog(samples).length).toBe(samples.length);
+  });
+});
+
+describe('multi-window qualitative pulse check-in & shape detection', () => {
+  it('detects state/pulse tables by shape and ignores multi-metric inventory tables', () => {
+    const shapes = detectPulseTableShapes([
+      {
+        id: 't-pulse',
+        name: 'Workshop Reflections',
+        timeField: 'on_date',
+        fields: [
+          { name: 'on_date', label: 'Date', type: 'date', required: true },
+          { name: 'at_time', label: 'Clock', type: 'time', required: false },
+          { name: 'state', label: 'Focus state', type: 'text', required: false },
+          { name: 'intensity', label: 'Intensity (1-10)', type: 'number', required: false },
+          { name: 'context', label: 'Trigger', type: 'text', required: false }
+        ]
+      },
+      {
+        id: 't-inv',
+        name: 'Library Ledger',
+        timeField: 'on_date',
+        fields: [
+          { name: 'on_date', label: 'Date', type: 'date', required: true },
+          { name: 'shelf', label: 'Shelf', type: 'text', required: true },
+          { name: 'cost', label: 'Cost', type: 'money', required: true }
+        ]
+      }
+    ]);
+    expect(shapes).toHaveLength(1);
+    expect(shapes[0]?.tableName).toBe('Workshop Reflections');
+    expect(shapes[0]?.stateField).toBe('state');
+    expect(shapes[0]?.intensityField).toBe('intensity');
+    expect(defaultPulseSlotsForCount(3)).toHaveLength(3);
+    expect(defaultPulseSlotsForCount(4)).toHaveLength(4);
+    expect(defaultPulseSlotsForCount(6)).toHaveLength(6);
   });
 });

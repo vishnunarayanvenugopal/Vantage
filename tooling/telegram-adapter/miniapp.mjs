@@ -1366,6 +1366,7 @@ import { formatValue } from '/legos/format.js';
     let html = '<div class="top">' +
       '<div><div class="brand">⚡ Vantage</div><div class="sub">' + esc(h.username) + ' · ' + esc(h.localDate) + ' · Choose a dashboard</div></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button class="pill" type="button" onclick="__openPulseView()">💭 Feelings</button>' +
         '<button class="pill" type="button" onclick="__openSolverView()">🧩 Solve Day</button>' +
         '<button class="pill" type="button" onclick="__openSprintView()">🚀 25m Sprint</button>' +
         '<button class="pill" type="button" onclick="__openWisdomView()">🧠 Wisdom</button>' +
@@ -3833,6 +3834,160 @@ import { formatValue } from '/legos/format.js';
     appEl.innerHTML = html;
   }
 
+  // --- 3-6x/Day Qualitative Feelings Check-In & Activity Correlation Picture View ---
+  window.__openPulseView = async function() {
+    state.viewMode = 'pulse';
+    state.plsLoading = true;
+    state.plsNotice = '';
+    render();
+    try {
+      state.plsData = await api('/api/pulse');
+    } catch (e) {
+      state.plsNotice = e.message || 'Unable to load feelings & activity picture';
+    } finally {
+      state.plsLoading = false;
+      render();
+    }
+  };
+
+  window.__setPulseFrequency = async function(cnt, enabled) {
+    state.plsNotice = 'Updating daily check-in schedule…';
+    render();
+    try {
+      await api('/api/pulse/schedule', {
+        method: 'POST',
+        body: JSON.stringify({ timesPerDay: cnt, enabled: enabled !== false })
+      });
+      state.plsData = await api('/api/pulse');
+      state.plsNotice = enabled === false
+        ? '⏸ Daily pulse check-ins paused.'
+        : ('✅ Check-ins active ' + cnt + 'x/day (' + ((state.plsData.schedule && state.plsData.schedule.timesOfDay) || []).join(', ') + ')!');
+    } catch (e) {
+      state.plsNotice = '⚠️ ' + (e.message || 'Could not update schedule');
+    }
+    render();
+  };
+
+  window.__logQuickPulse = async function(stateLabel, intensity) {
+    const ctxEl = document.getElementById('ma-pls-ctx');
+    const contextText = ctxEl ? ctxEl.value.trim() : '';
+    try {
+      const r = await api('/api/pulse/log', {
+        method: 'POST',
+        body: JSON.stringify({
+          stateLabel,
+          intensity,
+          ...(contextText ? { contextText } : {})
+        })
+      });
+      if (ctxEl) ctxEl.value = '';
+      state.plsData = await api('/api/pulse');
+      state.plsNotice = '✅ Logged "' + stateLabel + '" (' + intensity + '/10)' +
+        (r.autoLinkedActivities && r.autoLinkedActivities.length ? (' · Linked: ' + r.autoLinkedActivities.join(', ')) : '');
+    } catch (e) {
+      state.plsNotice = '⚠️ ' + (e.message || 'Failed to log state');
+    }
+    render();
+  };
+
+  function renderPulseView() {
+    const d = state.plsData || {};
+    const sched = d.schedule || { enabled: false, timesPerDay: 4, timesOfDay: [] };
+    const sum = d.summary || {};
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">💭 ' + esc(d.tableName || 'Feelings') + ' & Activity Picture</div>' +
+      '<div class="sub">' + Number(sum.totalEntries || 0) + ' check-ins · ' + (sum.overallAvgIntensity != null ? ('Avg ' + sum.overallAvgIntensity + '/10') : 'Building baseline') + '</div></div>' +
+    '</div>';
+
+    if (state.plsNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent);font-size:12.5px">' + esc(state.plsNotice) + '</div>';
+    }
+    if (state.plsLoading) {
+      appEl.innerHTML = html + '<div class="center">Correlating feelings with activities…</div>';
+      return;
+    }
+
+    // 1-Tap Check-In Box
+    html += '<div class="card" style="margin-bottom:12px;border-color:rgba(168,85,247,0.45)">' +
+      '<div class="card-title" style="font-size:13.5px;margin-bottom:6px">⚡ How are you feeling right now?</div>' +
+      '<input id="ma-pls-ctx" type="text" placeholder="Optional trigger / context (e.g. post gym, deep work, traffic)…" style="width:100%;margin-bottom:8px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;font-size:12.5px">' +
+      '<div class="chips">' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Energized & sharp\\',8)">⚡ Energized · 8</button>' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Calm & focused\\',7)">😌 Calm & Focused · 7</button>' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Good & steady\\',7)">🙂 Good · 7</button>' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Neutral\\',5)">😐 Neutral · 5</button>' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Tired & drained\\',4)">😮‍💨 Tired · 4</button>' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Stressed / tense\\',7)">😤 Stressed · 7</button>' +
+        '<button class="chip" type="button" onclick="__logQuickPulse(\\'Low / a little sad\\',4)">😔 Low · 4</button>' +
+      '</div>' +
+    '</div>';
+
+    // 3-6x/Day Check-In Cadence Control
+    html += '<div class="card" style="margin-bottom:12px">' +
+      '<div class="row-between"><b style="font-size:13px">⏰ Daily Check-In Prompts (3–6x/day)</b>' +
+      '<span class="badge ' + (sched.enabled ? '' : 'badge-blue') + '">' + (sched.enabled ? (sched.timesPerDay + 'x/day Active') : 'Paused') + '</span></div>' +
+      '<div class="muted" style="font-size:11.5px;margin:4px 0 8px">Slots: ' + esc((sched.timesOfDay || []).join(' · ') || '09:30 · 13:45 · 17:45 · 21:30') + '</div>' +
+      '<div class="chips">' +
+        [3, 4, 5, 6].map(n =>
+          '<button class="' + (sched.enabled && sched.timesPerDay === n ? 'btn' : 'chip') + '" type="button" onclick="__setPulseFrequency(' + n + ',true)">' + n + 'x / day</button>'
+        ).join('') +
+        (sched.enabled ? '<button class="btn-ghost" type="button" onclick="__setPulseFrequency(' + (sched.timesPerDay || 4) + ',false)">⏸ Pause</button>' : '') +
+      '</div>' +
+    '</div>';
+
+    // The Picture So Far
+    if (Array.isArray(d.pictureNarrative) && d.pictureNarrative.length) {
+      html += '<div class="sec-title">🖼 The Picture So Far</div><div class="card" style="margin-bottom:12px;border-left:3px solid #a855f7">';
+      for (const line of d.pictureNarrative) {
+        html += '<div style="font-size:12.5px;line-height:1.45;margin-bottom:6px">• ' + esc(line) + '</div>';
+      }
+      html += '</div>';
+    }
+
+    // Intra-Day Rhythm
+    html += '<div class="sec-title">🌤 Intra-Day Rhythm</div><div class="grid" style="margin-bottom:12px">';
+    for (const w of (d.timeWindows || [])) {
+      html += '<div class="card">' +
+        '<div class="row-between"><b style="font-size:13px">' + esc(w.label) + '</b><span class="badge badge-blue">' + (w.avgIntensity != null ? (w.avgIntensity + '/10') : '—') + '</span></div>' +
+        '<div style="font-size:12.5px;margin-top:4px">' + esc(w.dominantState || 'No check-ins yet') + '</div>' +
+        (w.topLinkedActivity ? ('<div class="muted" style="font-size:11.5px;margin-top:2px">↳ ' + esc(w.topLinkedActivity) + '</div>') : '') +
+      '</div>';
+    }
+    html += '</div>';
+
+    // Cross-Activity Correlations
+    const corrs = Array.isArray(d.activityCorrelations) ? d.activityCorrelations : [];
+    html += '<div class="sec-title">🧬 Activity ↔ Feeling Correlations</div>';
+    if (!corrs.length) {
+      html += '<div class="card" style="margin-bottom:12px"><div class="muted">As 3+ days of 3–6x check-ins accumulate alongside your workouts, nutrition & sprints, exact lift/drop deltas appear here automatically.</div></div>';
+    } else {
+      for (const c of corrs) {
+        const sign = c.delta >= 0 ? '+' : '';
+        html += '<div class="card" style="margin-bottom:8px">' +
+          '<div class="row-between"><b style="font-size:13px">' + esc(c.metricLabel) + '</b><span class="badge">' + sign + c.delta + ' / 10</span></div>' +
+          '<div class="muted" style="font-size:12px;margin-top:4px">' + esc(c.summary) + '</div>' +
+        '</div>';
+      }
+    }
+
+    // Recent Enriched Timeline
+    const tl = Array.isArray(d.recentTimeline) ? d.recentTimeline : [];
+    if (tl.length) {
+      html += '<div class="sec-title" style="margin-top:12px">🕒 Recent Check-Ins & Coinciding Activities</div>';
+      for (const item of tl.slice(0, 8)) {
+        html += '<div class="card" style="margin-bottom:7px">' +
+          '<div class="row-between"><b style="font-size:13px">' + esc(item.state) + (item.intensity != null ? (' · ' + item.intensity + '/10') : '') + '</b>' +
+          '<span class="muted" style="font-size:11.5px">' + esc(item.onDate) + (item.atTime ? (' ' + esc(item.atTime)) : '') + '</span></div>' +
+          (item.context ? ('<div style="font-size:12px;margin-top:3px">' + esc(item.context) + '</div>') : '') +
+          (item.linkedActivities && item.linkedActivities.length ? ('<div class="muted" style="font-size:11.5px;margin-top:3px">🔗 Same window: ' + esc(item.linkedActivities.join(' · ')) + '</div>') : '') +
+        '</div>';
+      }
+    }
+
+    appEl.innerHTML = html;
+  }
+
   function renderLocationView() {
     const st = state.locStatus || {};
     const myLoc = st.myLocation || null;
@@ -3917,10 +4072,11 @@ import { formatValue } from '/legos/format.js';
 
   function render() {
     if (!state.home) return;
-    formEl.hidden = ['align', 'reminders', 'location', 'solver', 'sprints', 'journeys', 'wisdom'].includes(state.viewMode);
+    formEl.hidden = ['align', 'reminders', 'location', 'solver', 'sprints', 'journeys', 'wisdom', 'pulse'].includes(state.viewMode);
     if (state.viewMode === 'align') renderAlignView();
     else if (state.viewMode === 'reminders') renderRemindersView();
     else if (state.viewMode === 'location') renderLocationView();
+    else if (state.viewMode === 'pulse') renderPulseView();
     else if (state.viewMode === 'solver') renderSolverView();
     else if (state.viewMode === 'sprints') renderSprintView();
     else if (state.viewMode === 'journeys') renderJourneysView();
@@ -4001,6 +4157,10 @@ import { formatValue } from '/legos/format.js';
         }
         if (vMode === 'wisdom') {
           await window.__openWisdomView(false);
+          return;
+        }
+        if (vMode === 'pulse' || vMode === 'feelings') {
+          await window.__openPulseView();
           return;
         }
         if (vMode === 'scan') {
@@ -4808,6 +4968,21 @@ export function startTelegramMiniAppServer({
         },
         ...(req.method === 'POST' ? { body: JSON.stringify(await readJsonBody(req, maxB).catch(() => ({}))) } : {}),
         signal: AbortSignal.timeout(20_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (url.pathname.startsWith('/api/pulse')) {
+      const sub = url.pathname.slice('/api/pulse'.length);
+      const r = await fetch(`${vantageLocalUrl}/api/v1/pulse${sub}?zone=${encodeURIComponent(tz)}`, {
+        method: req.method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(req.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(req.method === 'POST' ? { body: JSON.stringify(await readJsonBody(req).catch(() => ({}))) } : {}),
+        signal: AbortSignal.timeout(15_000)
       });
       return sendJson(r.status, await r.json().catch(() => ({})));
     }

@@ -819,6 +819,49 @@ async function deliverPendingOutboxOnce() {
               ]
             ]
           };
+        } else if (String(item.logPrompt || '').toLowerCase().startsWith('pulse_checkin:')) {
+          const targetTbl = String(item.logPrompt).slice('pulse_checkin:'.length).trim() || 'Feelings';
+          html = [
+            `💭 <b>Quick Pulse Check-In</b>${timeBadge}`,
+            '',
+            `<b>How are you feeling right now?</b>`,
+            `<i>Tap 1 chip below — Vantage automatically correlates your state with your workouts, meals, sleep &amp; sprints:</i>`
+          ].join('\n');
+          plain = `💭 How are you feeling right now? (${formatTime12hTg(item.scheduledFor)})`;
+          const mkPulseBtn = (label, stateVal, score) => {
+            const aid = putAction('pulse_quick_log', {
+              outboxId: item.id,
+              tableName: targetTbl,
+              stateLabel: stateVal,
+              intensity: score
+            });
+            return { text: label, callback_data: `act:${aid}` };
+          };
+          const custAid = putAction('pulse_custom_prompt', { outboxId: item.id, tableName: targetTbl });
+          replyMarkup = {
+            inline_keyboard: [
+              [
+                mkPulseBtn('⚡ Energized · 8', 'Energized & sharp', 8),
+                mkPulseBtn('😌 Calm & Focused · 7', 'Calm & focused', 7)
+              ],
+              [
+                mkPulseBtn('🙂 Good & Steady · 7', 'Good & steady', 7),
+                mkPulseBtn('😐 Neutral · 5', 'Neutral', 5)
+              ],
+              [
+                mkPulseBtn('😮‍💨 Tired / Drained · 4', 'Tired & drained', 4),
+                mkPulseBtn('😤 Stressed / Tense · 7', 'Stressed / tense', 7)
+              ],
+              [
+                mkPulseBtn('😔 Low / Heavy · 4', 'Low / a little sad', 4),
+                { text: '✍️ Custom + Context', callback_data: `act:${custAid}` }
+              ],
+              [
+                { text: '📊 Feelings Picture', callback_data: 'ui:pulse_card' },
+                { text: '⏭ Skip', callback_data: `ro:x:${item.id}` }
+              ]
+            ]
+          };
         } else {
           const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
           const followBadge =
@@ -1304,6 +1347,19 @@ async function renderEntrySyncPng(visualPayload, username = '') {
       resolve(null);
     });
     child.stdin?.write(JSON.stringify({ mode: 'entry_sync', username, ...visualPayload }));
+    child.stdin?.end();
+  });
+  return outPng;
+}
+
+async function renderPulsePicturePng(picturePayload, username = '') {
+  const outPng = join(tmpdir(), `vantage-pulse-card-${randomUUID()}.png`);
+  await new Promise((resolve, reject) => {
+    const child = execFile('python3', [CARD_RENDERER_PATH, outPng], { timeout: 10_000 }, err => {
+      if (err) return reject(err);
+      resolve(null);
+    });
+    child.stdin?.write(JSON.stringify({ mode: 'pulse_picture', username, ...picturePayload }));
     child.stdin?.end();
   });
   return outPng;
@@ -2629,6 +2685,85 @@ async function showDailyWisdomMessage(chatId, linked, forceRefresh = false) {
   });
 }
 
+async function showPulsePictureMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/pulse?zone=${encodeURIComponent(tz)}`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(12_000)
+  }).catch(() => null);
+  const pic = r && r.ok ? await r.json().catch(() => null) : null;
+  if (!pic) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Unable to build feelings & activity picture right now.' });
+    return;
+  }
+
+  const sched = pic.schedule || {};
+  const freqLine = sched.enabled
+    ? `⏰ Check-ins active: <b>${sched.timesPerDay}x/day</b> (${(sched.timesOfDay || []).map(formatTime12hTg).join(', ')})`
+    : `⏰ Check-in schedule ready (${sched.timesPerDay || 4}x/day — tap a frequency button below to activate)`;
+
+  const hLines = [
+    `💭 <b>${escapeTgHtml(pic.tableName || 'Feelings')} &amp; Activity Correlation Picture</b>`,
+    freqLine,
+    ''
+  ];
+  for (const b of (pic.pictureNarrative || []).slice(0, 4)) {
+    hLines.push(`• ${escapeTgHtml(b)}`);
+  }
+
+  const kb = {
+    inline_keyboard: [
+      [{ text: '💭 Log How I Feel Right Now', callback_data: 'ui:pulse_now' }],
+      [
+        { text: `${sched.timesPerDay === 3 && sched.enabled ? '✅ ' : ''}3x/day`, callback_data: 'pls_freq:3' },
+        { text: `${sched.timesPerDay === 4 && sched.enabled ? '✅ ' : ''}4x/day`, callback_data: 'pls_freq:4' },
+        { text: `${sched.timesPerDay === 5 && sched.enabled ? '✅ ' : ''}5x/day`, callback_data: 'pls_freq:5' },
+        { text: `${sched.timesPerDay === 6 && sched.enabled ? '✅ ' : ''}6x/day`, callback_data: 'pls_freq:6' }
+      ],
+      [{ text: '📊 Open Interactive Feelings View', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=pulse` } }]
+    ]
+  };
+
+  let pngPath = '';
+  try {
+    pngPath = await renderPulsePicturePng(pic, linked.username);
+    const captionHtml = hLines.join('\n').slice(0, 960);
+    await tgSendPhoto(chatId, pngPath, captionHtml, captionHtml.replace(/<[^>]+>/g, ''), kb);
+  } catch {
+    await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, ''), kb);
+  } finally {
+    if (pngPath) {
+      try { unlinkSync(pngPath); } catch { /* ignore */ }
+    }
+  }
+}
+
+async function sendQuickPulseCheckinNow(chatId, linked) {
+  const mkBtn = (label, stateVal, score) => {
+    const aid = putAction('pulse_quick_log', {
+      outboxId: null,
+      tableName: undefined,
+      stateLabel: stateVal,
+      intensity: score
+    });
+    return { text: label, callback_data: `act:${aid}` };
+  };
+  const custAid = putAction('pulse_custom_prompt', { outboxId: null, tableName: undefined });
+  await tgSendRichMessage(
+    chatId,
+    `💭 <b>How are you feeling right now?</b>\n<i>Tap 1 chip — Vantage automatically links your recent workouts, nutrition, sleep &amp; sprints:</i>`,
+    'How are you feeling right now?',
+    {
+      inline_keyboard: [
+        [mkBtn('⚡ Energized · 8', 'Energized & sharp', 8), mkBtn('😌 Calm & Focused · 7', 'Calm & focused', 7)],
+        [mkBtn('🙂 Good & Steady · 7', 'Good & steady', 7), mkBtn('😐 Neutral · 5', 'Neutral', 5)],
+        [mkBtn('😮‍💨 Tired / Drained · 4', 'Tired & drained', 4), mkBtn('😤 Stressed / Tense · 7', 'Stressed / tense', 7)],
+        [mkBtn('😔 Low / Heavy · 4', 'Low / a little sad', 4), { text: '✍️ Custom + Context', callback_data: `act:${custAid}` }]
+      ]
+    }
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Update Router (Messages + Callback Buttons)
 // ---------------------------------------------------------------------------
@@ -2945,6 +3080,40 @@ async function handleCallbackQuery(cb) {
     return;
   }
 
+  if (data === 'ui:pulse_card') {
+    await sendTyping(chatId);
+    await showPulsePictureMessage(chatId, linked);
+    return;
+  }
+
+  if (data === 'ui:pulse_now') {
+    await sendQuickPulseCheckinNow(chatId, linked);
+    return;
+  }
+
+  if (data.startsWith('pls_freq:')) {
+    const cnt = Number.parseInt(data.split(':')[1] || '4', 10) || 4;
+    const tz = linked.timeZone || DEFAULT_TZ;
+    const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/pulse/schedule`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${linked.token}`,
+        'content-type': 'application/json',
+        origin: VANTAGE_LOCAL_URL
+      },
+      body: JSON.stringify({ timesPerDay: cnt, enabled: true, timeZone: tz }),
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null);
+    const res = r && r.ok ? await r.json().catch(() => null) : null;
+    const slotsTxt = (res?.schedule?.timesOfDay || []).map(formatTime12hTg).join(', ');
+    await tgSendRichMessage(
+      chatId,
+      `✅ <b>Feelings check-ins set to ${cnt}x/day!</b>\nSchedule: <code>${escapeTgHtml(slotsTxt || `${cnt}x daily`)}</code>`,
+      `Feelings check-ins set to ${cnt}x/day (${slotsTxt})`
+    );
+    return;
+  }
+
   if (data.startsWith('qrl:')) {
     const [, action, challengeId] = data.split(':');
     const msgId = cb.message?.message_id;
@@ -3066,6 +3235,77 @@ async function handleCallbackQuery(cb) {
     const rec = actionCache.get(data.slice(4));
     if (!rec) {
       await tgCall('sendMessage', { chat_id: chatId, text: 'That button expired — tap Quick Log or Align for fresh options.' });
+      return;
+    }
+    if (rec.kind === 'pulse_quick_log') {
+      const tz = linked.timeZone || DEFAULT_TZ;
+      if (rec.payload.outboxId) {
+        await vantageActOutbox(linked.token, rec.payload.outboxId, 'done', 30).catch(() => null);
+      }
+      const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/pulse/log`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({
+          ...(rec.payload.tableName ? { tableName: rec.payload.tableName } : {}),
+          stateLabel: rec.payload.stateLabel,
+          intensity: rec.payload.intensity,
+          timeZone: tz
+        }),
+        signal: AbortSignal.timeout(10_000)
+      }).catch(() => null);
+      const res = r && r.ok ? await r.json().catch(() => null) : null;
+      const msgId = cb.message?.message_id;
+      if (res?.ok) {
+        const ctxAid = putAction('pulse_add_context', { entryId: res.entryId, tableName: res.tableName });
+        const linkedNote = res.autoLinkedActivities?.length
+          ? `\n🔗 <i>Auto-linked with: ${escapeTgHtml(res.autoLinkedActivities.join(' · '))}</i>`
+          : '';
+        const okHtml = `✅ <b>Logged in ${escapeTgHtml(res.tableName)}:</b> ${escapeTgHtml(rec.payload.stateLabel)} <code>(${rec.payload.intensity}/10 · ${escapeTgHtml(res.atTime)})</code>${linkedNote}`;
+        const kb = {
+          inline_keyboard: [
+            [
+              { text: '➕ Add What Triggered This', callback_data: `act:${ctxAid}` },
+              { text: '📊 Feelings Picture', callback_data: 'ui:pulse_card' }
+            ]
+          ]
+        };
+        if (msgId) await tgEditRichMessage(chatId, msgId, okHtml, `Logged: ${rec.payload.stateLabel}`, kb);
+        else await tgSendRichMessage(chatId, okHtml, `Logged: ${rec.payload.stateLabel}`, kb);
+      }
+      return;
+    }
+    if (rec.kind === 'pulse_custom_prompt') {
+      if (rec.payload.outboxId) {
+        await vantageActOutbox(linked.token, rec.payload.outboxId, 'done', 30).catch(() => null);
+      }
+      const tbl = rec.payload.tableName || 'Feelings';
+      pendingPrompts.set(chatId, {
+        expiresAt: Date.now() + 15 * 60_000,
+        buildCommand: txt => `Log in ${tbl}: ${txt}`
+      });
+      await tgCall('sendMessage', {
+        chat_id: chatId,
+        text: 'How are you feeling right now, intensity (1–10), and what triggered it? (e.g. "Focused and calm 8/10 after gym session")',
+        reply_markup: { force_reply: true, selective: true }
+      });
+      return;
+    }
+    if (rec.kind === 'pulse_add_context') {
+      pendingPrompts.set(chatId, {
+        expiresAt: Date.now() + 15 * 60_000,
+        kind: 'pulse_context_reply',
+        entryId: rec.payload.entryId,
+        tableName: rec.payload.tableName
+      });
+      await tgCall('sendMessage', {
+        chat_id: chatId,
+        text: 'In a few words, what were you doing or what triggered this feeling?',
+        reply_markup: { force_reply: true, selective: true }
+      });
       return;
     }
     if (rec.kind === 'save_structured_scan') {
@@ -3475,6 +3715,11 @@ async function handleMessage(msg) {
       await showDailyWisdomMessage(chatId, linked, false);
       return;
     }
+    if (cmd === '/feelings' || cmd === '/feeling' || cmd === '/mood' || cmd === '/pulse') {
+      await reactSeen(chatId, msg.message_id);
+      await showPulsePictureMessage(chatId, linked);
+      return;
+    }
     if (cmd === '/web' || cmd === '/browser' || cmd === '/login') {
       await reactSeen(chatId, msg.message_id);
       const rel = extractVantageRelPathFromRawUrl(arg) || (arg.startsWith('/') ? arg : '/personal-dashboard');
@@ -3535,6 +3780,29 @@ async function handleMessage(msg) {
   if (promptState && text) {
     pendingPrompts.delete(chatId);
     if (Date.now() < promptState.expiresAt) {
+      if (promptState.kind === 'pulse_context_reply' && promptState.entryId) {
+        await fetch(`${VANTAGE_LOCAL_URL}/api/v1/pulse/context`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: VANTAGE_LOCAL_URL
+          },
+          body: JSON.stringify({
+            entryId: promptState.entryId,
+            ...(promptState.tableName ? { tableName: promptState.tableName } : {}),
+            contextText: text
+          }),
+          signal: AbortSignal.timeout(8_000)
+        }).catch(() => null);
+        await tgSendRichMessage(
+          chatId,
+          `💭 <b>Context saved:</b> <i>"${escapeTgHtml(text)}"</i>`,
+          `Context saved: "${text}"`,
+          { inline_keyboard: [[{ text: '📊 View Updated Feelings Picture', callback_data: 'ui:pulse_card' }]] }
+        );
+        return;
+      }
       if (promptState.kind === 'wisdom_reflection_reply' && promptState.wisdomId) {
         await fetch(`${VANTAGE_LOCAL_URL}/api/v1/wisdom/feedback`, {
           method: 'POST',
@@ -3682,6 +3950,7 @@ async function startPollingLoop() {
     {
       commands: [
         { command: 'status', description: 'Visual progress card for today' },
+        { command: 'feelings', description: 'Feelings & activity correlation picture + 3-6x check-ins' },
         { command: 'solve', description: '1-tap Remaining-Target Solver (₹0 AI cost)' },
         { command: 'sprint', description: '25-minute anti-stall Micro-Sprint for goals' },
         { command: 'wisdom', description: 'Daily behavioural analysis & Wisdom Mentor' },

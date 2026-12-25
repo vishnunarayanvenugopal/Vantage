@@ -152,6 +152,12 @@ import {
   sendDailyWisdomNotification
 } from './daily-wisdom.js';
 import {
+  appendPulseContext,
+  buildStateCorrelationPicture,
+  configureDailyPulseSchedule,
+  recordPulseEntry
+} from './state-pulse-correlations.js';
+import {
   dailyAuditDecideInputSchema,
   dailyAuditSettingsPatchSchema,
   decideDailyAuditItem,
@@ -2338,6 +2344,61 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         generateFn: genFn
       });
       return json(200, { ok: true, reflection });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/pulse') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const tableName = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const daysRaw = Number.parseInt(url.searchParams.get('days') ?? '30', 10);
+      const picture = await buildStateCorrelationPicture(pool, session.workspace, session.username, {
+        tableName,
+        windowDays: Number.isFinite(daysRaw) ? daysRaw : 30,
+        timeZone: tz
+      });
+      return json(200, picture);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/pulse/schedule') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().max(80).optional(),
+        timesPerDay: z.number().int().min(3).max(6).optional(),
+        timesOfDay: z.array(z.string().trim().regex(/^\d{1,2}:\d{2}$/)).min(2).max(8).optional(),
+        enabled: z.boolean().optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid pulse schedule payload' });
+      try {
+        const schedule = await configureDailyPulseSchedule(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, schedule });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to configure pulse check-in schedule' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/pulse/log') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().max(80).optional(),
+        stateLabel: z.string().trim().min(1).max(120),
+        intensity: z.number().finite().min(1).max(10).nullable().optional(),
+        contextText: z.string().trim().max(240).optional(),
+        notesText: z.string().trim().max(400).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 8192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid pulse entry payload' });
+      try {
+        const logged = await recordPulseEntry(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, ...logged });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to record pulse entry' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/pulse/context') {
+      const parsed = z.strictObject({
+        entryId: z.string().trim().min(1).max(80),
+        tableName: z.string().trim().max(80).optional(),
+        contextText: z.string().trim().min(1).max(240),
+        notesText: z.string().trim().max(400).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid pulse context payload' });
+      const ok = await appendPulseContext(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok });
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/reminders') {
       const [preferences, reminders, trackers] = await Promise.all([

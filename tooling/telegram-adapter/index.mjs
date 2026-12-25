@@ -1558,6 +1558,7 @@ async function sendCapabilitiesGuide(chatId, linked, statusMsgId = null) {
         { text: '⚡ Quick Log', callback_data: 'ui:tables' }
       ],
       [
+        { text: '📲 iPhone Auto-Sync (/ios)', callback_data: 'ui:ios_setup' },
         { text: '📊 Visual Card', callback_data: 'ui:card' }
       ]
     ]
@@ -2764,6 +2765,137 @@ async function sendQuickPulseCheckinNow(chatId, linked) {
   );
 }
 
+async function showIosShortcutSetupMessage(chatId, linked) {
+  const [tokRes, locRes] = await Promise.all([
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/connectors/token`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${linked.token}`,
+        'content-type': 'application/json',
+        origin: VANTAGE_LOCAL_URL
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/location`, {
+      headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+      signal: AbortSignal.timeout(8_000)
+    }).catch(() => null)
+  ]);
+
+  const tokData = tokRes && tokRes.ok ? await tokRes.json().catch(() => ({})) : {};
+  const locData = locRes && locRes.ok ? await locRes.json().catch(() => ({})) : {};
+  const syncToken = tokData.token || linked.token;
+  const serverUrl = String(VANTAGE_PUBLIC_URL || '').replace(/\/+$/, '');
+  const healthShortcutUrl = `${serverUrl}/Vantage-Health-Sync.shortcut`;
+  const captureShortcutUrl = `${serverUrl}/Vantage-Quick-Capture.shortcut`;
+  const voiceShortcutUrl = `${serverUrl}/Vantage.shortcut`;
+
+  const myLoc = locData?.myLocation;
+  const lastLocLine =
+    myLoc && myLoc.placeText
+      ? `📍 <b>Latest GPS on file:</b> ${escapeTgHtml(myLoc.placeText)} <i>(via ${escapeTgHtml(myLoc.source || 'phone')})</i>`
+      : `📍 <i>No iPhone GPS sync yet — run Step 3 once to activate live family text location.</i>`;
+
+  const hLines = [
+    `📲 <b>iPhone Auto-Sync Setup · Option A (₹0 · Remote · Never Expires)</b>`,
+    `Account: <b>${escapeTgHtml(linked.username)}</b>`,
+    lastLocLine,
+    '',
+    `<b>1️⃣ Tap to Copy Server URL (Question 1):</b>`,
+    `<code>${escapeTgHtml(serverUrl)}</code>`,
+    '',
+    `<b>2️⃣ Tap to Copy Your Personal Sync Token (Question 2):</b>`,
+    `<code>${escapeTgHtml(syncToken)}</code>`,
+    '',
+    `<b>⚡ 60-Second Install &amp; Test on iPhone:</b>`,
+    `1. Tap <b>📲 1. Install Health + GPS + Reminder Shortcut</b> below (if Telegram opens a preview, tap the Safari compass icon in bottom-right → <b>Add Shortcut</b>).`,
+    `2. Paste <b>Server URL</b> in Q1, <b>Sync Token</b> in Q2, and keep <code>1</code> in Q3 for <b>GPS Family Location Sharing</b> (or <code>0</code> for Health only).`,
+    `3. Tap <b>Vantage Health Sync</b> once inside the Shortcuts app → tap <b>Turn On All → Allow</b> for Apple Health, and <b>Allow</b> for Location + Notifications.`,
+    `4. You will immediately get a native iPhone banner (<b>Readiness Score + Location + Due Reminders</b>) AND a visual sync card right here!`,
+    '',
+    `<b>🤖 Zero-Tap iPhone Personal Automations (Shortcuts → Automation → +):</b>`,
+    `• <b>Wake-Up Alarm / Time of Day (7:30 AM):</b> <i>Run Immediately</i> → syncs Watch sleep/HRV/burn, Readiness Score &amp; morning location.`,
+    `• <b>Arrive / Leave Location (Gym / Home / Office):</b> <i>Run Immediately</i> → silently updates plain-text location for family queries.`,
+    `• <b>Bluetooth (Bike Helmet / Car):</b> <i>Run Immediately</i> → auto-logs ride start location.`,
+    `• <b>Message (contains "debited" / "UPI" / "Rs."):</b> <i>Run Immediately</i> → run <b>Vantage Quick Capture</b> to auto-log expenses!`
+  ];
+
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3900), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3900), {
+    inline_keyboard: [
+      [{ text: '📲 1. Install Health + GPS + Reminder Shortcut', url: healthShortcutUrl }],
+      [{ text: '⚡ 2. Optional: UPI / SMS Quick-Capture Shortcut', url: captureShortcutUrl }],
+      [{ text: '🎙 3. Optional: Hands-Free Siri Voice Shortcut', url: voiceShortcutUrl }],
+      [
+        { text: '🧪 Test Cloud Sync Endpoint', callback_data: 'ui:ios_test_ping' },
+        { text: '📍 Family Location Menu', callback_data: 'ui:location_menu' }
+      ]
+    ]
+  });
+}
+
+async function runIosTestPingMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const [pingRes, mapRes, locRes] = await Promise.all([
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/connectors/apple-health/shortcut`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${linked.token}`,
+        'content-type': 'application/json',
+        origin: VANTAGE_LOCAL_URL
+      },
+      body: JSON.stringify({
+        timeZone: tz,
+        triggerContext: 'telegram_test_ping',
+        metrics: {}
+      }),
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/connectors/mappings`, {
+      headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+      signal: AbortSignal.timeout(8_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/location`, {
+      headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+      signal: AbortSignal.timeout(8_000)
+    }).catch(() => null)
+  ]);
+
+  const ping = pingRes && pingRes.ok ? await pingRes.json().catch(() => null) : null;
+  const mapData = mapRes && mapRes.ok ? await mapRes.json().catch(() => ({})) : {};
+  const locData = locRes && locRes.ok ? await locRes.json().catch(() => ({})) : {};
+  if (!ping?.ok) {
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text: '⚠️ Cloud sync ping did not succeed — run /ios to mint a fresh sync token.'
+    });
+    return;
+  }
+
+  const mappingsCount = Array.isArray(mapData.mappings) ? mapData.mappings.length : 0;
+  const myLoc = locData?.myLocation;
+  const locSummary =
+    myLoc && myLoc.placeText
+      ? `${myLoc.placeText} (${myLoc.source || 'synced'})`
+      : 'Waiting for first iPhone GPS run';
+
+  const hLines = [
+    `✅ <b>iPhone Cloud Sync Endpoint Verified!</b>`,
+    `Account: <b>${escapeTgHtml(linked.username)}</b>`,
+    `Configured metric bindings: <b>${mappingsCount}</b> <i>(auto-provisions on first HealthKit run if 0)</i>`,
+    `Latest location on file: <b>${escapeTgHtml(locSummary)}</b>`,
+    '',
+    `<b>📱 Sample iPhone Banner Payload Returned:</b>`,
+    `• Title: <code>${escapeTgHtml(ping.notificationTitle || 'Vantage Connected')}</code>`,
+    `• Body: <code>${escapeTgHtml(ping.notificationBody || 'Cloud sync & token verified.')}</code>`,
+    ...(ping.dueReminderTitle ? [`• Active Reminder Cue: <b>${escapeTgHtml(ping.dueReminderTitle)}</b>`] : []),
+    ...(ping.activeSprintTitle ? [`• Active Sprint Cue: <b>${escapeTgHtml(ping.activeSprintTitle)}</b>`] : []),
+    '',
+    `<i>Now tap <b>Vantage Health Sync</b> once in your iPhone Shortcuts app to push live HealthKit + GPS data!</i>`
+  ];
+  await tgSendRichMessage(chatId, hLines.join('\n'), hLines.join('\n').replace(/<[^>]+>/g, ''));
+}
+
 // ---------------------------------------------------------------------------
 // Update Router (Messages + Callback Buttons)
 // ---------------------------------------------------------------------------
@@ -3088,6 +3220,23 @@ async function handleCallbackQuery(cb) {
 
   if (data === 'ui:pulse_now') {
     await sendQuickPulseCheckinNow(chatId, linked);
+    return;
+  }
+
+  if (data === 'ui:ios_setup') {
+    await sendTyping(chatId);
+    await showIosShortcutSetupMessage(chatId, linked);
+    return;
+  }
+
+  if (data === 'ui:ios_test_ping') {
+    await sendTyping(chatId);
+    await runIosTestPingMessage(chatId, linked);
+    return;
+  }
+
+  if (data === 'ui:location_menu') {
+    await showLocationMenu(chatId, linked);
     return;
   }
 
@@ -3720,6 +3869,11 @@ async function handleMessage(msg) {
       await showPulsePictureMessage(chatId, linked);
       return;
     }
+    if (cmd === '/ios' || cmd === '/iphone' || cmd === '/healthsync' || cmd === '/shortcut' || cmd === '/shortcuts') {
+      await reactSeen(chatId, msg.message_id);
+      await showIosShortcutSetupMessage(chatId, linked);
+      return;
+    }
     if (cmd === '/web' || cmd === '/browser' || cmd === '/login') {
       await reactSeen(chatId, msg.message_id);
       const rel = extractVantageRelPathFromRawUrl(arg) || (arg.startsWith('/') ? arg : '/personal-dashboard');
@@ -3950,6 +4104,7 @@ async function startPollingLoop() {
     {
       commands: [
         { command: 'status', description: 'Visual progress card for today' },
+        { command: 'ios', description: '1-tap iPhone Health + GPS + Reminder Shortcut setup & test' },
         { command: 'feelings', description: 'Feelings & activity correlation picture + 3-6x check-ins' },
         { command: 'solve', description: '1-tap Remaining-Target Solver (₹0 AI cost)' },
         { command: 'sprint', description: '25-minute anti-stall Micro-Sprint for goals' },

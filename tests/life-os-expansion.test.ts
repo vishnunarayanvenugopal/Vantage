@@ -19,7 +19,12 @@ import {
   haversineKm,
   validateGooglePhotosAlbumUrl
 } from '../apps/health-web/src/journey-logbook.js';
-import { enrichSamplesFromCatalog, parseShortcutMetricPayload } from '../apps/health-web/src/connector-sync.js';
+import {
+  connectorShortcutBatchSchema,
+  enrichSamplesFromCatalog,
+  parseShortcutCoordinates,
+  parseShortcutMetricPayload
+} from '../apps/health-web/src/connector-sync.js';
 import { defaultPulseSlotsForCount, detectPulseTableShapes } from '../apps/health-web/src/state-pulse-correlations.js';
 
 describe('bidirectional QR scan-to-login & website session bridge', () => {
@@ -192,5 +197,30 @@ describe('multi-window qualitative pulse check-in & shape detection', () => {
     expect(defaultPulseSlotsForCount(3)).toHaveLength(3);
     expect(defaultPulseSlotsForCount(4)).toHaveLength(4);
     expect(defaultPulseSlotsForCount(6)).toHaveLength(6);
+  });
+});
+
+describe('iOS Shortcut GPS coordinates, quick-capture & notification batch parsing', () => {
+  it('parses combined "lat,lon" coordinates and separate latitude/longitude while rejecting disabled/zero GPS', () => {
+    const c1 = parseShortcutCoordinates(
+      connectorShortcutBatchSchema.parse({
+        coordinates: '12.9121, 77.6446',
+        triggerContext: 'shortcut_sync'
+      })
+    );
+    expect(c1).toEqual({ latitude: 12.9121, longitude: 77.6446 });
+
+    const c2 = parseShortcutCoordinates(
+      connectorShortcutBatchSchema.parse({
+        latitude: '12.9716',
+        longitude: '77.5946',
+        accuracyMeters: '14.5'
+      })
+    );
+    expect(c2).toEqual({ latitude: 12.9716, longitude: 77.5946, accuracyMeters: 14.5 });
+
+    // Disabled GPS ("" or "0,0") returns null so location is never overwritten with (0, 0)
+    expect(parseShortcutCoordinates(connectorShortcutBatchSchema.parse({ coordinates: '' }))).toBeNull();
+    expect(parseShortcutCoordinates(connectorShortcutBatchSchema.parse({ coordinates: '0,0' }))).toBeNull();
   });
 });

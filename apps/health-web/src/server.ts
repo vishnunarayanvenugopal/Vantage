@@ -40,6 +40,7 @@ import {
   connectorSyncRequestSchema,
   listConnectorMappings,
   parseConnectorExportPayload,
+  parseShortcutCoordinates,
   parseShortcutMetricPayload,
   readConnectorCatalog,
   removeConnectorMapping,
@@ -460,6 +461,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     ['/document-import.js', ['document-import.js', 'text/javascript; charset=utf-8']],
     ['/Vantage.shortcut', ['Vantage.shortcut', 'application/x-shortcut']],
     ['/Vantage-Health-Sync.shortcut', ['Vantage-Health-Sync.shortcut', 'application/x-shortcut']],
+    ['/Vantage-Quick-Capture.shortcut', ['Vantage-Quick-Capture.shortcut', 'application/x-shortcut']],
     ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
     ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
     ['/auth0-google.js', ['auth0-google.js', 'text/javascript; charset=utf-8']],
@@ -594,10 +596,10 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     const asset = paths.get(url.pathname);
     if (asset && req.method === 'GET') {
       const file = join('apps/health-web/public', asset[0]!);
-      if (url.pathname === '/Vantage.shortcut' || url.pathname === '/Vantage-Health-Sync.shortcut') {
+      if (url.pathname.endsWith('.shortcut')) {
         res.setHeader('content-disposition', `inline; filename="${asset[0]!}"`);
       }
-      const cacheable = !asset[1]!.startsWith('text/html') && url.pathname !== '/sw.js' && url.pathname !== '/Vantage.shortcut' && url.pathname !== '/Vantage-Health-Sync.shortcut';
+      const cacheable = !asset[1]!.startsWith('text/html') && url.pathname !== '/sw.js' && !url.pathname.endsWith('.shortcut');
       return serveStatic(file, asset[1]!, cacheable);
     }
 
@@ -1207,11 +1209,15 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const origin = `${proto}://${reqHost}`;
       return json(200, {
         token,
+        origin,
         setupKey: `${origin}|${token}`,
         syncEndpoint: `${origin}/api/v1/connectors/sync`,
         importEndpoint: `${origin}/api/v1/connectors/import-health`,
         appleHealthShortcutUrl: `${origin}/Vantage-Health-Sync.shortcut`,
         appleHealthWebhookUrl: `${origin}/api/v1/connectors/apple-health/shortcut`,
+        quickCaptureShortcutUrl: `${origin}/Vantage-Quick-Capture.shortcut`,
+        siriVoiceShortcutUrl: `${origin}/Vantage.shortcut`,
+        quickCaptureEndpoint: `${origin}/api/v1/connectors/quick-capture`,
         expiresDays: 30
       });
     }
@@ -1220,9 +1226,130 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       if (!parsed.success) return json(400, { error: 'Invalid Apple Health Shortcut payload' });
       try {
         const samples = parseShortcutMetricPayload(parsed.data);
-        if (!samples.length) return json(200, { parsedSamples: 0, synced: 0, updated: 0, skipped: 0 });
-        const result = await syncConnectorSamples(pool, session.workspace, session.username, samples, { autoProvision: true });
-        return json(200, { parsedSamples: samples.length, ...result });
+        const syncResult = samples.length
+          ? await syncConnectorSamples(pool, session.workspace, session.username, samples, { autoProvision: true })
+          : { synced: 0, updated: 0, skipped: 0, readinessScore: undefined as number | undefined };
+
+        let locationUpdated = false;
+        let placeText = '';
+        let notifiedViewers = 0;
+        const coords = parseShortcutCoordinates(parsed.data);
+        if (coords) {
+          const cleanTrigger = parsed.data.triggerContext
+            ? `ios_${parsed.data.triggerContext.replace(/[^a-z0-9_-]/gi, '').slice(0, 22)}`
+            : 'ios_shortcut';
+          const locRes = await recordUserLocation(pool, session.workspace, session.username, {
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            ...(coords.accuracyMeters !== undefined ? { accuracyMeters: coords.accuracyMeters } : {}),
+            source: cleanTrigger || 'ios_shortcut',
+            timeZone: parsed.data.timeZone
+          }).catch(() => null);
+          if (locRes?.location) {
+            locationUpdated = true;
+            placeText = locRes.location.placeText;
+            notifiedViewers = locRes.notifiedViewers;
+          }
+        }
+
+        let capturedSaved = false;
+        let capturedSummary = '';
+        if (parsed.data.capturedText && parsed.data.capturedText.trim()) {
+          const capRes = await recordQuickTransactionCapture(pool, session.workspace, session.username, {
+            text: parsed.data.capturedText.trim(),
+            timeZone: parsed.data.timeZone
+          }).catch(() => null);
+          if (capRes?.ok) {
+            capturedSaved = true;
+            capturedSummary = `${capRes.counterparty} (${capRes.amount}) -> ${capRes.tableName}`;
+          }
+        }
+
+        const [recentReminderRes, openFollowups, sprintOverview] = await Promise.all([
+          pool
+            .query<{ title: string }>(
+              `SELECT title FROM reminder_outbox
+                WHERE workspace = $1 AND lower(owner) = lower($2)
+                  AND status IN ('pending', 'sent')
+                  AND scheduled_for >= now() - interval '90 minutes'
+                ORDER BY scheduled_for DESC LIMIT 1`,
+              [session.workspace, session.username]
+            )
+            .catch(() => ({ rows: [] as Array<{ title: string }> })),
+          listOpenTurnFollowups(pool, session.workspace, session.username).catch(() => []),
+          getMicroSprintOverview(pool, session.workspace, session.username, parsed.data.timeZone).catch(() => null)
+        ]);
+
+        const dueReminderTitle = recentReminderRes.rows[0]?.title?.trim() || '';
+        const pendingQuestion = openFollowups[0]?.assistantPrompt?.trim() || '';
+        const activeSprintTitle = sprintOverview?.activeSession?.sprintTitle?.trim() || '';
+        const topStalledTitle = !activeSprintTitle ? sprintOverview?.candidates?.[0]?.title?.trim() || '' : '';
+
+        const totalTouched = syncResult.synced + syncResult.updated;
+        const readinessTxt =
+          typeof syncResult.readinessScore === 'number' ? ` · Readiness ${syncResult.readinessScore}/100` : '';
+        const notificationTitle =
+          totalTouched > 0
+            ? `Vantage Synced${readinessTxt}`
+            : capturedSaved
+              ? 'Vantage Quick-Capture Saved'
+              : locationUpdated
+                ? 'Vantage Location Updated'
+                : dueReminderTitle
+                  ? `Vantage Reminder: ${dueReminderTitle}`
+                  : 'Vantage Connected';
+
+        const bodyParts: string[] = [];
+        if (totalTouched > 0) bodyParts.push(`${totalTouched} metrics saved`);
+        if (locationUpdated && placeText) bodyParts.push(`📍 ${placeText}`);
+        if (capturedSaved && capturedSummary) bodyParts.push(`⚡ ${capturedSummary}`);
+        if (dueReminderTitle) bodyParts.push(`⏰ Due: ${dueReminderTitle}`);
+        else if (pendingQuestion) bodyParts.push(`💬 Open reply needed: ${pendingQuestion.slice(0, 70)}`);
+        else if (activeSprintTitle) bodyParts.push(`⏱ Active sprint: ${activeSprintTitle}`);
+        else if (topStalledTitle && parsed.data.triggerContext === 'focus_guard') {
+          bodyParts.push(`🎯 25m Sprint ready: ${topStalledTitle}`);
+        }
+        if (bodyParts.length === 0) {
+          bodyParts.push('Cloud sync & token verified.');
+        }
+
+        const quietRequested =
+          parsed.data.notifyOnDevice === false ||
+          parsed.data.notifyOnDevice === 0 ||
+          parsed.data.notifyOnDevice === '0';
+        const shouldNotify =
+          !quietRequested &&
+          (totalTouched > 0 ||
+            locationUpdated ||
+            capturedSaved ||
+            Boolean(dueReminderTitle) ||
+            Boolean(parsed.data.triggerContext));
+
+        const trigLower = (parsed.data.triggerContext ?? '').toLowerCase();
+        const suggestedFocusMode = activeSprintTitle || trigLower === 'focus_guard'
+          ? 'Work'
+          : trigLower.includes('gym') || trigLower.includes('workout')
+            ? 'Fitness'
+            : '';
+
+        return json(200, {
+          ok: true,
+          parsedSamples: samples.length,
+          ...syncResult,
+          locationUpdated,
+          placeText,
+          notifiedViewers,
+          capturedSaved,
+          capturedSummary,
+          hasDueReminder: dueReminderTitle ? 1 : 0,
+          dueReminderTitle,
+          activeSprintTitle,
+          suggestedFocusMode,
+          hasNotification: shouldNotify ? 1 : 0,
+          notifyFlag: shouldNotify ? 'yes' : 'no',
+          notificationTitle,
+          notificationBody: bodyParts.join(' · ')
+        });
       } catch (error) {
         return json(400, { error: error instanceof Error ? error.message : 'Apple Health Shortcut sync failed' });
       }

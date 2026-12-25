@@ -48,9 +48,50 @@ export const connectorShortcutBatchSchema = z.object({
   onDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   atTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   timeZone: z.string().trim().min(1).max(64).default('Asia/Kolkata'),
+  coordinates: z.string().trim().max(120).optional(),
+  latitude: z.union([z.number(), z.string()]).optional(),
+  longitude: z.union([z.number(), z.string()]).optional(),
+  accuracyMeters: z.union([z.number(), z.string()]).optional(),
+  triggerContext: z.string().trim().max(80).optional(),
+  capturedText: z.string().trim().max(1000).optional(),
+  notifyOnDevice: z.union([z.boolean(), z.number(), z.string()]).optional(),
   metrics: z.record(z.string(), z.unknown()).optional(),
   data: z.record(z.string(), z.unknown()).optional()
 });
+
+export function parseShortcutCoordinates(
+  body: z.infer<typeof connectorShortcutBatchSchema>
+): { latitude: number; longitude: number; accuracyMeters?: number } | null {
+  let lat: number | null = null;
+  let lon: number | null = null;
+
+  if (typeof body.coordinates === 'string' && body.coordinates.includes(',')) {
+    const [rawLat, rawLon] = body.coordinates.split(',', 2);
+    lat = parseLooseNumber(rawLat);
+    lon = parseLooseNumber(rawLon);
+  }
+  if (lat === null || lon === null) {
+    lat = parseLooseNumber(body.latitude);
+    lon = parseLooseNumber(body.longitude);
+  }
+  if (
+    lat === null ||
+    lon === null ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180 ||
+    (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001)
+  ) {
+    return null;
+  }
+  const acc = parseLooseNumber(body.accuracyMeters);
+  return {
+    latitude: lat,
+    longitude: lon,
+    ...(acc !== null && acc > 0 ? { accuracyMeters: acc } : {})
+  };
+}
 
 function parseLooseNumber(raw: unknown): number | null {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;

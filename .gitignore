@@ -46,3 +46,4 @@ logs/
 __pycache__/
 *.pyc
 apps/health-web/public/Vantage-Health-Sync.shortcut
+apps/health-web/public/Vantage-Quick-Capture.shortcut

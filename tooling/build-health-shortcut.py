@@ -457,7 +457,8 @@ def build_health_shortcut() -> dict:
     metric_specs = [
         ("active_energy_burned", "Active Calories", "kcal", "Sum", "Active Calories", "today"),
         ("basal_energy_burned", "Resting Calories", "kcal", "Sum", "Resting Calories", "today"),
-        ("step_count", "Steps", "count", "Sum", "Steps", "today"),
+        # Use Maximum on Group-by-Day so simultaneous iPhone + Apple Watch step sources are not double-counted
+        ("step_count", "Steps", "count", "Maximum", "Steps", "today"),
         ("workout_minutes", "Exercise Time", "min", "Sum", "Exercise Time", "today"),
         ("resting_heart_rate", "Resting Heart Rate", "count/min", "Average", "Resting HR", "last24h"),
         ("hrv_ms", "Heart Rate Variability", "ms", "Average", "HRV SDNN", "last24h"),

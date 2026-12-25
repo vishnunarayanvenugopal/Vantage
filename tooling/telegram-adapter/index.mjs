@@ -2814,6 +2814,7 @@ async function showIosShortcutSetupMessage(chatId, linked) {
   const locData = locRes && locRes.ok ? await locRes.json().catch(() => ({})) : {};
   const syncToken = tokData.token || linked.token;
   const serverUrl = String(VANTAGE_PUBLIC_URL || '').replace(/\/+$/, '');
+  const setupKey = `${serverUrl}|${syncToken}`;
   const healthShortcutUrl = `${serverUrl}/Vantage-Health-Sync.shortcut`;
   const captureShortcutUrl = `${serverUrl}/Vantage-Quick-Capture.shortcut`;
   const voiceShortcutUrl = `${serverUrl}/Vantage.shortcut`;
@@ -2829,17 +2830,14 @@ async function showIosShortcutSetupMessage(chatId, linked) {
     `Account: <b>${escapeTgHtml(linked.username)}</b>`,
     lastLocLine,
     '',
-    `<b>1️⃣ Tap to Copy Server URL (Question 1):</b>`,
-    `<code>${escapeTgHtml(serverUrl)}</code>`,
+    `<b>1️⃣ Tap Once to Copy Your 1-Paste Setup Key:</b>`,
+    `<code>${escapeTgHtml(setupKey)}</code>`,
     '',
-    `<b>2️⃣ Tap to Copy Your Personal Sync Token (Question 2):</b>`,
-    `<code>${escapeTgHtml(syncToken)}</code>`,
-    '',
-    `<b>⚡ 60-Second Install &amp; Test on iPhone:</b>`,
-    `1. Tap <b>📲 1. Install Health + GPS + Reminder Shortcut</b> below (if Telegram opens a preview, tap the Safari compass icon in bottom-right → <b>Add Shortcut</b>).`,
-    `2. Paste <b>Server URL</b> in Q1, <b>Sync Token</b> in Q2, and keep <code>1</code> in Q3 for <b>GPS Family Location Sharing</b> (or <code>0</code> for Health only).`,
+    `<b>⚡ 30-Second Install &amp; Test on iPhone:</b>`,
+    `1. Tap the <code>Setup Key</code> box above once to copy it.`,
+    `2. Tap <b>📲 1. Install Health + GPS + Reminder Shortcut</b> below (if Telegram opens a preview, tap the Safari compass icon in bottom-right) → tap <b>Paste → Add Shortcut</b>.`,
     `3. Tap <b>Vantage Health Sync</b> once inside the Shortcuts app → tap <b>Turn On All → Allow</b> for Apple Health, and <b>Allow</b> for Location + Notifications.`,
-    `4. You will immediately get a native iPhone banner (<b>Readiness Score + Location + Due Reminders</b>) AND a visual sync card right here!`,
+    `4. You will immediately see a native iPhone banner (<b>Readiness Score + Location + Due Reminders</b>) AND get your visual sync card right here!`,
     '',
     `<b>🤖 Zero-Tap iPhone Personal Automations (Shortcuts → Automation → +):</b>`,
     `• <b>Wake-Up Alarm / Time of Day (7:30 AM):</b> <i>Run Immediately</i> → syncs Watch sleep/HRV/burn, Readiness Score &amp; morning location.`,

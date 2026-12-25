@@ -1658,7 +1658,9 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.token) throw new Error(data.error || 'Unable to generate sync token.');
       lastConnectorToken = String(data.token);
-      lastConnectorSyncEndpoint = String(data.syncEndpoint || `${globalThis.location.origin}/api/v1/connectors/sync`);
+      const cleanOrigin = String(data.origin || globalThis.location.origin).replace(/\/+$/, '');
+      globalThis.__lastConnectorSetupKey = String(data.setupKey || `${cleanOrigin}|${lastConnectorToken}`);
+      lastConnectorSyncEndpoint = String(data.syncEndpoint || `${cleanOrigin}/api/v1/connectors/sync`);
       lastConnectorImportEndpoint = String(data.importEndpoint || `${globalThis.location.origin}/api/v1/connectors/import-health`);
       const box = document.getElementById('connectors-token-box');
       const metaEl = document.getElementById('connectors-token-meta');
@@ -1709,20 +1711,23 @@
   }
 
   async function installAppleHealthShortcutOneTap() {
-    setConnectorsStatus('Preparing your Apple Health Auto-Sync Shortcut…');
+    setConnectorsStatus('Preparing your Apple Health + GPS Auto-Sync Shortcut…');
     const siriStatus = document.getElementById('siri-status');
     try {
-      if (!lastConnectorToken) {
+      if (!lastConnectorToken || !globalThis.__lastConnectorSetupKey) {
         await generateConnectorToken();
       }
       if (!lastConnectorToken) return;
+      const setupKey =
+        globalThis.__lastConnectorSetupKey ||
+        `${String(globalThis.location.origin).replace(/\/+$/, '')}|${lastConnectorToken}`;
       try {
-        await globalThis.navigator.clipboard.writeText(lastConnectorToken);
+        await globalThis.navigator.clipboard.writeText(setupKey);
       } catch {
         // User can tap Copy token inside the panel
       }
       const msg =
-        'Token copied! Opening Apple Shortcuts — Paste → Add Shortcut. Then open Shortcuts → Automation → + → Run Immediately → choose Vantage Health Sync (e.g. When Workout Ends or Daily at 9 PM).';
+        '1-Tap Setup Key copied! Opening Apple Shortcuts — just tap Paste → Add Shortcut, then tap "Vantage Health Sync" once in Shortcuts to grant Apple Health & Location permissions!';
       setConnectorsStatus(msg);
       if (siriStatus) siriStatus.textContent = msg;
       globalThis.location.assign('/Vantage-Health-Sync.shortcut');

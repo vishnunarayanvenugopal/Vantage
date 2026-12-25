@@ -880,7 +880,7 @@ import { formatValue } from '/legos/format.js';
       if (ch.done) break;
       buf += decoder.decode(ch.value, { stream: true });
       let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
+      while ((idx = buf.indexOf('\\n')) >= 0) {
         const line = buf.slice(0, idx).trim();
         buf = buf.slice(idx + 1);
         if (!line.startsWith('data:')) continue;

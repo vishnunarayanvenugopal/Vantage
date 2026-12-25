@@ -342,36 +342,64 @@ def health_find_and_guarded_stat(
     return endif_uuid, label
 
 
-def build_health_shortcut() -> dict:
-    actions: list[dict] = []
-
-    # 0. Setup question 1: Vantage Server URL (no trailing slash)
+def append_setup_key_extractors(actions: list[dict]) -> tuple[str, str, str]:
+    """
+    Action 0: Single 1-Paste SetupKey ("https://your-vantage-host|<token>").
+    Action 1: ServerURL via regex replace `/?\\|.*$` -> ``.
+    Action 2: Token via regex replace `^.*\\|` -> ``.
+    """
+    setup_uuid = str(uuid.uuid4()).upper()
     server_uuid = str(uuid.uuid4()).upper()
+    token_uuid = str(uuid.uuid4()).upper()
+
     actions.append(
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+            "WFWorkflowActionParameters": {
+                "UUID": setup_uuid,
+                "CustomOutputName": "SetupKey",
+                "WFTextActionText": "",
+            },
+        }
+    )
+    actions.append(
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.text.replace",
             "WFWorkflowActionParameters": {
                 "UUID": server_uuid,
                 "CustomOutputName": "ServerURL",
-                "WFTextActionText": "",
+                "WFReplaceTextFind": r"/?\|.*$",
+                "WFReplaceTextReplace": "",
+                "WFReplaceTextRegularExpression": True,
+                "WFReplaceTextCaseSensitive": False,
+                "WFInput": var_ref(setup_uuid, "SetupKey"),
             },
         }
     )
-
-    # 1. Setup question 2: Vantage Bearer Token
-    token_uuid = str(uuid.uuid4()).upper()
     actions.append(
         {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+            "WFWorkflowActionIdentifier": "is.workflow.actions.text.replace",
             "WFWorkflowActionParameters": {
                 "UUID": token_uuid,
                 "CustomOutputName": "Token",
-                "WFTextActionText": "",
+                "WFReplaceTextFind": r"^.*\|",
+                "WFReplaceTextReplace": "",
+                "WFReplaceTextRegularExpression": True,
+                "WFReplaceTextCaseSensitive": False,
+                "WFInput": var_ref(setup_uuid, "SetupKey"),
             },
         }
     )
+    return setup_uuid, server_uuid, token_uuid
 
-    # 2. Setup question 3: Enable GPS Location Sync (1 = Yes, 0 = Health Only)
+
+def build_health_shortcut() -> dict:
+    actions: list[dict] = []
+
+    # 0..2. Single 1-Paste Setup Key ("https://host|token") -> ServerURL & Token
+    _, server_uuid, token_uuid = append_setup_key_extractors(actions)
+
+    # 3. GPS toggle defaults to 1 (ON for Family Location Sharing; editable inside Shortcut)
     gps_opt_uuid = str(uuid.uuid4()).upper()
     actions.append(
         {
@@ -614,21 +642,7 @@ def build_health_shortcut() -> dict:
                 "Category": "Parameter",
                 "DefaultValue": "",
                 "ParameterKey": "WFTextActionText",
-                "Text": "1/3 — Paste your Vantage Server URL (from /ios in Telegram, no trailing slash):",
-            },
-            {
-                "ActionIndex": 1,
-                "Category": "Parameter",
-                "DefaultValue": "",
-                "ParameterKey": "WFTextActionText",
-                "Text": "2/3 — Paste your Vantage Sync Token (from /ios in Telegram):",
-            },
-            {
-                "ActionIndex": 2,
-                "Category": "Parameter",
-                "DefaultValue": "1",
-                "ParameterKey": "WFNumberActionNumber",
-                "Text": "3/3 — Enable GPS Location Sync for Family Sharing? (1 = Yes, 0 = Health Only):",
+                "Text": "Paste your 1-Tap Vantage Setup Key (already copied from Vantage Settings or Telegram /ios):",
             },
         ],
         "WFWorkflowInputContentItemClasses": [],
@@ -642,29 +656,7 @@ def build_health_shortcut() -> dict:
 def build_quick_capture_shortcut() -> dict:
     actions: list[dict] = []
 
-    server_uuid = str(uuid.uuid4()).upper()
-    actions.append(
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-            "WFWorkflowActionParameters": {
-                "UUID": server_uuid,
-                "CustomOutputName": "ServerURL",
-                "WFTextActionText": "",
-            },
-        }
-    )
-
-    token_uuid = str(uuid.uuid4()).upper()
-    actions.append(
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-            "WFWorkflowActionParameters": {
-                "UUID": token_uuid,
-                "CustomOutputName": "Token",
-                "WFTextActionText": "",
-            },
-        }
-    )
+    _, server_uuid, token_uuid = append_setup_key_extractors(actions)
 
     # Check if triggered by an iOS Message / Transaction automation with Shortcut Input
     ext_input_attachment = {
@@ -802,14 +794,7 @@ def build_quick_capture_shortcut() -> dict:
                 "Category": "Parameter",
                 "DefaultValue": "",
                 "ParameterKey": "WFTextActionText",
-                "Text": "1/2 — Paste your Vantage Server URL (from /ios in Telegram, no trailing slash):",
-            },
-            {
-                "ActionIndex": 1,
-                "Category": "Parameter",
-                "DefaultValue": "",
-                "ParameterKey": "WFTextActionText",
-                "Text": "2/2 — Paste your Vantage Sync Token (from /ios in Telegram):",
+                "Text": "Paste your 1-Tap Vantage Setup Key (already copied from Vantage Settings or Telegram /ios):",
             },
         ],
         "WFWorkflowInputContentItemClasses": ["WFStringContentItem"],

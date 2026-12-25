@@ -223,4 +223,26 @@ describe('iOS Shortcut GPS coordinates, quick-capture & notification batch parsi
     expect(parseShortcutCoordinates(connectorShortcutBatchSchema.parse({ coordinates: '' }))).toBeNull();
     expect(parseShortcutCoordinates(connectorShortcutBatchSchema.parse({ coordinates: '0,0' }))).toBeNull();
   });
+
+  it('renders valid browser JavaScript inside the Telegram Mini App HTML shell without template-literal escape breaks', async () => {
+    const mod = await import('../tooling/telegram-adapter/miniapp.mjs');
+    const srv = mod.startTelegramMiniAppServer({
+      port: 0,
+      botToken: 'test-token',
+      vantageLocalUrl: 'http://127.0.0.1:4180',
+      vantagePublicUrl: 'http://127.0.0.1:4180',
+      getLinkedUser: () => null
+    });
+    try {
+      await new Promise(resolve => setTimeout(resolve, 60));
+      const addr = srv.address() as { port: number };
+      const html = await (await fetch(`http://127.0.0.1:${addr.port}/`)).text();
+      const match = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+      expect(match).not.toBeNull();
+      const strippedImports = match![1]!.replace(/^import\s+.*$/gm, '');
+      expect(() => new Function(strippedImports)).not.toThrow();
+    } finally {
+      srv.close();
+    }
+  });
 });

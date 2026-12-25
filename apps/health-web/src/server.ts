@@ -114,6 +114,44 @@ import {
   upsertFamilyCareShare
 } from './family-care.js';
 import {
+  listOpenTurnFollowups,
+  resolveTurnFollowupById,
+  runUnresolvedFollowupWatchdog,
+  syncTurnFollowupAfterChat
+} from './unresolved-followup.js';
+import {
+  approveQrLoginChallenge,
+  consumeApprovedQrLoginChallenge,
+  createQrLoginChallenge,
+  denyQrLoginChallenge,
+  sanitizeNextPath
+} from './qr-login.js';
+import { executeSolvedOption, solveRemainingDailyTargets } from './remaining-solver.js';
+import {
+  completeMicroSprint,
+  getMicroSprintOverview,
+  splitIntoStarterSprint,
+  startMicroSprint
+} from './micro-sprint.js';
+import {
+  computeSinkingFundAndNetWorth,
+  recordQuickTransactionCapture
+} from './sinking-fund.js';
+import {
+  addJourneyStop,
+  createGooglePhotosPickerSession,
+  listJourneysAndWatchdogs,
+  startOrUpdateJourney,
+  updateOdometerReading,
+  upsertOdometerWatchdog
+} from './journey-logbook.js';
+import {
+  generateOrReadDailyWisdom,
+  listRecentWisdomReflections,
+  recordWisdomFeedback,
+  sendDailyWisdomNotification
+} from './daily-wisdom.js';
+import {
   dailyAuditDecideInputSchema,
   dailyAuditSettingsPatchSchema,
   decideDailyAuditItem,
@@ -592,9 +630,64 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const auth0ClientId = process.env.AUTH0_CLIENT_ID?.trim() || '';
       return json(200, {
         auth0Enabled: Boolean(auth0Domain && auth0ClientId),
+        qrLoginEnabled: mode === 'personal',
         domain: auth0Domain || null,
         clientId: auth0ClientId || null
       });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/auth/qr/create') {
+      const parsed = z.strictObject({
+        nextPath: z.string().trim().max(400).optional()
+      }).safeParse(await body(req, 2048).catch(() => ({})));
+      const reqHost = req.headers.host || process.env.LIFE_OS_PUBLIC_HOST?.trim() || 'localhost';
+      const origin = `${proto}://${reqHost}`;
+      const challenge = createQrLoginChallenge({
+        publicOrigin: origin,
+        nextPath: parsed.success ? parsed.data.nextPath : undefined,
+        userAgent: String(req.headers['user-agent'] ?? '')
+      });
+      return json(200, {
+        challengeId: challenge.challengeId,
+        qrUrl: challenge.qrUrl,
+        rawCode: challenge.rawCode,
+        svg: challenge.svg,
+        nextPath: challenge.nextPath,
+        expiresAt: challenge.expiresAt
+      });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/auth/qr/poll') {
+      const challengeId = (url.searchParams.get('id') ?? '').trim();
+      if (!challengeId) return json(400, { error: 'Missing challenge id' });
+      const outcome = consumeApprovedQrLoginChallenge(challengeId);
+      if (outcome.status === 'approved' && outcome.approvedBy) {
+        allowWorkspace(outcome.approvedBy.workspace);
+        const cookieTok = randomBytes(32).toString('hex');
+        const cookieDigest = tokenDigest(cookieTok);
+        await pool.query(
+          'INSERT INTO device_logins(token_hash, username, workspace) VALUES ($1,$2,$3)',
+          [cookieDigest, outcome.approvedBy.username, outcome.approvedBy.workspace]
+        );
+        sessions.set(cookieDigest, {
+          username: outcome.approvedBy.username,
+          workspace: outcome.approvedBy.workspace,
+          expiresAt: Date.now() + sessionLifetime
+        });
+        void recordTelemetry(outcome.approvedBy.workspace, outcome.approvedBy.username, 'auth_login', {
+          method: 'qr_scan'
+        });
+        const secureFlag = proto === 'https' ? '; Secure' : '';
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'set-cookie': `health_session=${cookieTok}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(sessionLifetime / 1000)}${secureFlag}`
+        });
+        res.end(JSON.stringify({
+          status: 'approved',
+          nextPath: outcome.nextPath || '/personal-dashboard'
+        }));
+        return;
+      }
+      return json(200, { status: outcome.status });
     }
     if (req.method === 'POST' && url.pathname === '/api/v1/auth/auth0') {
       const auth0Domain = process.env.AUTH0_DOMAIN?.trim();
@@ -1037,10 +1130,11 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         workspace: consumed.workspace,
         expiresAt: Date.now() + sessionLifetime
       });
+      const nextDest = sanitizeNextPath(url.searchParams.get('next'));
       const secureFlag = proto === 'https' ? '; Secure' : '';
       res.writeHead(302, {
         'set-cookie': `health_session=${cookieTok}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(sessionLifetime / 1000)}${secureFlag}`,
-        location: '/personal-dashboard'
+        location: nextDest
       });
       res.end();
       return;
@@ -1107,6 +1201,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const origin = `${proto}://${reqHost}`;
       return json(200, {
         token,
+        setupKey: `${origin}|${token}`,
         syncEndpoint: `${origin}/api/v1/connectors/sync`,
         importEndpoint: `${origin}/api/v1/connectors/import-health`,
         appleHealthShortcutUrl: `${origin}/Vantage-Health-Sync.shortcut`,
@@ -1120,7 +1215,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       try {
         const samples = parseShortcutMetricPayload(parsed.data);
         if (!samples.length) return json(200, { parsedSamples: 0, synced: 0, updated: 0, skipped: 0 });
-        const result = await syncConnectorSamples(pool, session.workspace, session.username, samples);
+        const result = await syncConnectorSamples(pool, session.workspace, session.username, samples, { autoProvision: true });
         return json(200, { parsedSamples: samples.length, ...result });
       } catch (error) {
         return json(400, { error: error instanceof Error ? error.message : 'Apple Health Shortcut sync failed' });
@@ -1938,6 +2033,312 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       if (!removed) return json(404, { error: 'Family share not found' });
       return json(200, { ok: true });
     }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/auth/qr/approve') {
+      const parsed = z.strictObject({ challengeId: z.string().trim().min(8).max(80) }).safeParse(
+        await body(req, 2048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid QR challenge id' });
+      const resApprove = approveQrLoginChallenge(parsed.data.challengeId, {
+        username: session.username,
+        workspace: session.workspace
+      });
+      if (!resApprove.ok) return json(400, { error: resApprove.error || 'Unable to approve QR sign-in' });
+      return json(200, {
+        ok: true,
+        nextPath: resApprove.challenge?.nextPath || '/personal-dashboard',
+        userAgentHint: resApprove.challenge?.userAgentHint || 'Browser'
+      });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/auth/qr/deny') {
+      const parsed = z.strictObject({ challengeId: z.string().trim().min(8).max(80) }).safeParse(
+        await body(req, 2048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid QR challenge id' });
+      const ok = denyQrLoginChallenge(parsed.data.challengeId);
+      return json(200, { ok });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/quick-structured') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        values: z.record(z.string(), z.unknown()).optional(),
+        rows: z.array(z.record(z.string(), z.unknown())).max(30).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 65_536).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid structured row payload' });
+      const tz = parsed.data.timeZone || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const trackers = await listTrackers(pool, session.workspace, session.username);
+      const tr = trackers.find(t => t.name.toLowerCase() === parsed.data.tableName.toLowerCase());
+      if (!tr) return json(404, { error: `Table "${parsed.data.tableName}" not found` });
+      const batch = parsed.data.rows?.length ? parsed.data.rows : parsed.data.values ? [parsed.data.values] : [];
+      if (!batch.length) return json(400, { error: 'Provide values or rows to save' });
+      const savedIds: string[] = [];
+      for (const item of batch) {
+        const merged: Record<string, unknown> = { [tr.timeField]: localDate, ...item };
+        const saved = await saveEntry(
+          pool,
+          session.workspace,
+          session.username,
+          session.username,
+          tr.id,
+          merged,
+          new Date().toISOString(),
+          tz,
+          `quick-structured:${randomBytes(12).toString('hex')}`
+        );
+        savedIds.push(saved.id);
+      }
+      return json(200, { ok: true, tableName: tr.name, insertedCount: savedIds.length, entryIds: savedIds });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/followups') {
+      const items = await listOpenTurnFollowups(pool, session.workspace, session.username);
+      return json(200, { items });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/followups/resolve') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(80),
+        action: z.enum(['resolved', 'dismissed']).default('resolved')
+      }).safeParse(await body(req, 2048).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid follow-up resolution payload' });
+      const item = await resolveTurnFollowupById(pool, session.workspace, session.username, parsed.data.id, parsed.data.action);
+      return json(200, { ok: Boolean(item), item });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/solver') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const tableName = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const localDate = (url.searchParams.get('date') ?? '').trim() || dateInZone(new Date().toISOString(), tz);
+      const report = await solveRemainingDailyTargets(pool, session.workspace, session.username, {
+        localDate,
+        tableName
+      });
+      return json(200, report);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/solver/execute') {
+      const parsed = z.strictObject({
+        optionId: z.string().trim().min(1).max(80),
+        tableName: z.string().trim().max(80).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid solver option payload' });
+      try {
+        const out = await executeSolvedOption(pool, session.workspace, session.username, parsed.data);
+        return json(200, out);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to log solved option' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/sprints') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const overview = await getMicroSprintOverview(pool, session.workspace, session.username, localDate);
+      return json(200, overview);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/sprints/start') {
+      const parsed = z.strictObject({
+        sprintTitle: z.string().trim().min(1).max(200),
+        goalTitle: z.string().trim().max(120).optional(),
+        sourceTable: z.string().trim().max(80).optional(),
+        sourceEntryId: z.string().trim().max(80).nullable().optional(),
+        plannedMinutes: z.number().int().min(5).max(120).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid micro-sprint payload' });
+      const sprint = await startMicroSprint(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok: true, sprint });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/sprints/complete') {
+      const parsed = z.strictObject({
+        sprintId: z.string().trim().max(80).optional(),
+        sourceEntryId: z.string().trim().max(80).optional(),
+        sourceTable: z.string().trim().max(80).optional(),
+        sprintTitle: z.string().trim().max(200).optional(),
+        completedMinutes: z.number().int().min(1).max(180).optional(),
+        markSourceDone: z.boolean().optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid sprint completion payload' });
+      const done = await completeMicroSprint(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok: true, ...done });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/sprints/split') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        originalTitle: z.string().trim().min(1).max(200),
+        parentGoal: z.string().trim().max(120).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid starter split payload' });
+      const sprint = await splitIntoStarterSprint(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok: true, sprint });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/sinking-fund') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const report = await computeSinkingFundAndNetWorth(pool, session.workspace, session.username, localDate);
+      return json(200, report);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/quick-capture') {
+      const parsed = z.strictObject({
+        text: z.string().trim().min(2).max(1000),
+        tableName: z.string().trim().max(80).optional(),
+        category: z.string().trim().max(80).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 8192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid quick-capture payload' });
+      try {
+        const resCap = await recordQuickTransactionCapture(pool, session.workspace, session.username, parsed.data);
+        return json(200, resCap);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to capture transaction' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/journeys') {
+      const data = await listJourneysAndWatchdogs(pool, session.workspace, session.username);
+      return json(200, data);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys') {
+      const parsed = z.strictObject({
+        id: z.string().trim().max(80).optional(),
+        title: z.string().trim().min(1).max(160),
+        assetName: z.string().trim().max(100).optional(),
+        startOdometerKm: z.number().finite().nonnegative().nullable().optional(),
+        endOdometerKm: z.number().finite().nonnegative().nullable().optional(),
+        googlePhotosAlbumUrl: z.string().trim().max(600).nullable().optional(),
+        status: z.enum(['active', 'completed']).optional(),
+        notes: z.string().trim().max(1000).optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid journey payload' });
+      try {
+        const journey = await startOrUpdateJourney(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, journey });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save journey' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys/stop') {
+      const parsed = z.strictObject({
+        journeyId: z.string().trim().min(1).max(80),
+        title: z.string().trim().max(140).optional(),
+        notes: z.string().trim().max(1000).optional(),
+        shotTags: z.array(z.string().trim().max(40)).max(20).optional(),
+        latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+        longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+        placeText: z.string().trim().max(200).optional(),
+        odometerKm: z.number().finite().nonnegative().nullable().optional(),
+        expenseAmount: z.number().finite().nonnegative().nullable().optional(),
+        photoBase64: z.string().max(5_000_000).optional()
+      }).safeParse(await body(req, 5_500_000).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid journey stop payload' });
+      try {
+        const photoBuffer = parsed.data.photoBase64
+          ? Buffer.from(parsed.data.photoBase64.replace(/^data:[^;]+;base64,/i, ''), 'base64')
+          : undefined;
+        const stop = await addJourneyStop(pool, session.workspace, session.username, {
+          ...parsed.data,
+          ...(photoBuffer ? { photoBuffer } : {})
+        });
+        return json(200, { ok: true, stop });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to add journey stop' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys/odometer') {
+      const parsed = z.strictObject({
+        id: z.string().trim().max(80).optional(),
+        assetName: z.string().trim().min(1).max(100),
+        serviceLabel: z.string().trim().max(100).optional(),
+        intervalKm: z.number().finite().positive().optional(),
+        lastServiceKm: z.number().finite().nonnegative().optional(),
+        currentKm: z.number().finite().nonnegative(),
+        warnWithinKm: z.number().finite().positive().optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid odometer payload' });
+      if (parsed.data.serviceLabel && parsed.data.intervalKm) {
+        const watchdog = await upsertOdometerWatchdog(pool, session.workspace, session.username, {
+          id: parsed.data.id,
+          assetName: parsed.data.assetName,
+          serviceLabel: parsed.data.serviceLabel,
+          intervalKm: parsed.data.intervalKm,
+          lastServiceKm: parsed.data.lastServiceKm ?? 0,
+          currentKm: parsed.data.currentKm,
+          warnWithinKm: parsed.data.warnWithinKm
+        });
+        return json(200, { ok: true, watchdog });
+      }
+      const alertsSent = await updateOdometerReading(
+        pool,
+        session.workspace,
+        session.username,
+        parsed.data.assetName,
+        parsed.data.currentKm
+      );
+      return json(200, { ok: true, alertsSent });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys/google-photos-picker') {
+      const parsed = z.strictObject({ accessToken: z.string().trim().min(10).max(4096) }).safeParse(
+        await body(req, 8192).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Provide a Google Photos Picker OAuth access token' });
+      try {
+        const pickerSession = await createGooglePhotosPickerSession(parsed.data.accessToken);
+        return json(200, { ok: true, ...pickerSession });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to start Google Photos Picker session' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/wisdom') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = (url.searchParams.get('date') ?? '').trim() || dateInZone(new Date().toISOString(), tz);
+      const genFn = adaptiveChat?.generate
+        ? async (promptText: string) => {
+            const out = await adaptiveChat.generate!([{ role: 'user', content: promptText }], 42);
+            return out.text;
+          }
+        : undefined;
+      const [today, history] = await Promise.all([
+        generateOrReadDailyWisdom(pool, session.workspace, session.username, localDate, { generateFn: genFn }),
+        listRecentWisdomReflections(pool, session.workspace, session.username, 10)
+      ]);
+      return json(200, { today, history });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/wisdom/refresh') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const genFn = adaptiveChat?.generate
+        ? async (promptText: string) => {
+            const out = await adaptiveChat.generate!([{ role: 'user', content: promptText }], Date.now() % 10000);
+            return out.text;
+          }
+        : undefined;
+      const today = await generateOrReadDailyWisdom(pool, session.workspace, session.username, localDate, {
+        forceRefresh: true,
+        generateFn: genFn
+      });
+      return json(200, { ok: true, today });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/wisdom/feedback') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(80),
+        feedback: z.string().trim().max(40).optional(),
+        userReflection: z.string().trim().max(1000).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid wisdom feedback payload' });
+      const updated = await recordWisdomFeedback(pool, session.workspace, session.username, parsed.data);
+      if (!updated) return json(404, { error: 'Wisdom entry not found' });
+      return json(200, { ok: true, reflection: updated });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/wisdom/send') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const genFn = adaptiveChat?.generate
+        ? async (promptText: string) => {
+            const out = await adaptiveChat.generate!([{ role: 'user', content: promptText }], 42);
+            return out.text;
+          }
+        : undefined;
+      const reflection = await sendDailyWisdomNotification(pool, session.workspace, session.username, localDate, {
+        generateFn: genFn
+      });
+      return json(200, { ok: true, reflection });
+    }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/reminders') {
       const [preferences, reminders, trackers] = await Promise.all([
         readNotificationPreferences(pool, session.workspace, session.username),
@@ -2344,6 +2745,312 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const removed = await revokeFamilyCareShare(pool, session.workspace, session.username, parsed.data.id);
       if (!removed) return json(404, { error: 'Family share not found' });
       return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/auth/qr/approve') {
+      const parsed = z.strictObject({ challengeId: z.string().trim().min(8).max(80) }).safeParse(
+        await body(req, 2048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid QR challenge id' });
+      const resApprove = approveQrLoginChallenge(parsed.data.challengeId, {
+        username: session.username,
+        workspace: session.workspace
+      });
+      if (!resApprove.ok) return json(400, { error: resApprove.error || 'Unable to approve QR sign-in' });
+      return json(200, {
+        ok: true,
+        nextPath: resApprove.challenge?.nextPath || '/personal-dashboard',
+        userAgentHint: resApprove.challenge?.userAgentHint || 'Browser'
+      });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/auth/qr/deny') {
+      const parsed = z.strictObject({ challengeId: z.string().trim().min(8).max(80) }).safeParse(
+        await body(req, 2048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Invalid QR challenge id' });
+      const ok = denyQrLoginChallenge(parsed.data.challengeId);
+      return json(200, { ok });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/quick-structured') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        values: z.record(z.string(), z.unknown()).optional(),
+        rows: z.array(z.record(z.string(), z.unknown())).max(30).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 65_536).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid structured row payload' });
+      const tz = parsed.data.timeZone || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const trackers = await listTrackers(pool, session.workspace, session.username);
+      const tr = trackers.find(t => t.name.toLowerCase() === parsed.data.tableName.toLowerCase());
+      if (!tr) return json(404, { error: `Table "${parsed.data.tableName}" not found` });
+      const batch = parsed.data.rows?.length ? parsed.data.rows : parsed.data.values ? [parsed.data.values] : [];
+      if (!batch.length) return json(400, { error: 'Provide values or rows to save' });
+      const savedIds: string[] = [];
+      for (const item of batch) {
+        const merged: Record<string, unknown> = { [tr.timeField]: localDate, ...item };
+        const saved = await saveEntry(
+          pool,
+          session.workspace,
+          session.username,
+          session.username,
+          tr.id,
+          merged,
+          new Date().toISOString(),
+          tz,
+          `quick-structured:${randomBytes(12).toString('hex')}`
+        );
+        savedIds.push(saved.id);
+      }
+      return json(200, { ok: true, tableName: tr.name, insertedCount: savedIds.length, entryIds: savedIds });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/followups') {
+      const items = await listOpenTurnFollowups(pool, session.workspace, session.username);
+      return json(200, { items });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/followups/resolve') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(80),
+        action: z.enum(['resolved', 'dismissed']).default('resolved')
+      }).safeParse(await body(req, 2048).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid follow-up resolution payload' });
+      const item = await resolveTurnFollowupById(pool, session.workspace, session.username, parsed.data.id, parsed.data.action);
+      return json(200, { ok: Boolean(item), item });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/solver') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const tableName = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const localDate = (url.searchParams.get('date') ?? '').trim() || dateInZone(new Date().toISOString(), tz);
+      const report = await solveRemainingDailyTargets(pool, session.workspace, session.username, {
+        localDate,
+        tableName
+      });
+      return json(200, report);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/solver/execute') {
+      const parsed = z.strictObject({
+        optionId: z.string().trim().min(1).max(80),
+        tableName: z.string().trim().max(80).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid solver option payload' });
+      try {
+        const out = await executeSolvedOption(pool, session.workspace, session.username, parsed.data);
+        return json(200, out);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to log solved option' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/sprints') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const overview = await getMicroSprintOverview(pool, session.workspace, session.username, localDate);
+      return json(200, overview);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/sprints/start') {
+      const parsed = z.strictObject({
+        sprintTitle: z.string().trim().min(1).max(200),
+        goalTitle: z.string().trim().max(120).optional(),
+        sourceTable: z.string().trim().max(80).optional(),
+        sourceEntryId: z.string().trim().max(80).nullable().optional(),
+        plannedMinutes: z.number().int().min(5).max(120).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid micro-sprint payload' });
+      const sprint = await startMicroSprint(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok: true, sprint });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/sprints/complete') {
+      const parsed = z.strictObject({
+        sprintId: z.string().trim().max(80).optional(),
+        sourceEntryId: z.string().trim().max(80).optional(),
+        sourceTable: z.string().trim().max(80).optional(),
+        sprintTitle: z.string().trim().max(200).optional(),
+        completedMinutes: z.number().int().min(1).max(180).optional(),
+        markSourceDone: z.boolean().optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid sprint completion payload' });
+      const done = await completeMicroSprint(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok: true, ...done });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/sprints/split') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        originalTitle: z.string().trim().min(1).max(200),
+        parentGoal: z.string().trim().max(120).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid starter split payload' });
+      const sprint = await splitIntoStarterSprint(pool, session.workspace, session.username, parsed.data);
+      return json(200, { ok: true, sprint });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/sinking-fund') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const report = await computeSinkingFundAndNetWorth(pool, session.workspace, session.username, localDate);
+      return json(200, report);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/connectors/quick-capture') {
+      const parsed = z.strictObject({
+        text: z.string().trim().min(2).max(1000),
+        tableName: z.string().trim().max(80).optional(),
+        category: z.string().trim().max(80).optional(),
+        timeZone: z.string().trim().max(64).optional()
+      }).safeParse(await body(req, 8192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid quick-capture payload' });
+      try {
+        const resCap = await recordQuickTransactionCapture(pool, session.workspace, session.username, parsed.data);
+        return json(200, resCap);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to capture transaction' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/journeys') {
+      const data = await listJourneysAndWatchdogs(pool, session.workspace, session.username);
+      return json(200, data);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys') {
+      const parsed = z.strictObject({
+        id: z.string().trim().max(80).optional(),
+        title: z.string().trim().min(1).max(160),
+        assetName: z.string().trim().max(100).optional(),
+        startOdometerKm: z.number().finite().nonnegative().nullable().optional(),
+        endOdometerKm: z.number().finite().nonnegative().nullable().optional(),
+        googlePhotosAlbumUrl: z.string().trim().max(600).nullable().optional(),
+        status: z.enum(['active', 'completed']).optional(),
+        notes: z.string().trim().max(1000).optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid journey payload' });
+      try {
+        const journey = await startOrUpdateJourney(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, journey });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save journey' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys/stop') {
+      const parsed = z.strictObject({
+        journeyId: z.string().trim().min(1).max(80),
+        title: z.string().trim().max(140).optional(),
+        notes: z.string().trim().max(1000).optional(),
+        shotTags: z.array(z.string().trim().max(40)).max(20).optional(),
+        latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+        longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+        placeText: z.string().trim().max(200).optional(),
+        odometerKm: z.number().finite().nonnegative().nullable().optional(),
+        expenseAmount: z.number().finite().nonnegative().nullable().optional(),
+        photoBase64: z.string().max(5_000_000).optional()
+      }).safeParse(await body(req, 5_500_000).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid journey stop payload' });
+      try {
+        const photoBuffer = parsed.data.photoBase64
+          ? Buffer.from(parsed.data.photoBase64.replace(/^data:[^;]+;base64,/i, ''), 'base64')
+          : undefined;
+        const stop = await addJourneyStop(pool, session.workspace, session.username, {
+          ...parsed.data,
+          ...(photoBuffer ? { photoBuffer } : {})
+        });
+        return json(200, { ok: true, stop });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to add journey stop' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys/odometer') {
+      const parsed = z.strictObject({
+        id: z.string().trim().max(80).optional(),
+        assetName: z.string().trim().min(1).max(100),
+        serviceLabel: z.string().trim().max(100).optional(),
+        intervalKm: z.number().finite().positive().optional(),
+        lastServiceKm: z.number().finite().nonnegative().optional(),
+        currentKm: z.number().finite().nonnegative(),
+        warnWithinKm: z.number().finite().positive().optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid odometer payload' });
+      if (parsed.data.serviceLabel && parsed.data.intervalKm) {
+        const watchdog = await upsertOdometerWatchdog(pool, session.workspace, session.username, {
+          id: parsed.data.id,
+          assetName: parsed.data.assetName,
+          serviceLabel: parsed.data.serviceLabel,
+          intervalKm: parsed.data.intervalKm,
+          lastServiceKm: parsed.data.lastServiceKm ?? 0,
+          currentKm: parsed.data.currentKm,
+          warnWithinKm: parsed.data.warnWithinKm
+        });
+        return json(200, { ok: true, watchdog });
+      }
+      const alertsSent = await updateOdometerReading(
+        pool,
+        session.workspace,
+        session.username,
+        parsed.data.assetName,
+        parsed.data.currentKm
+      );
+      return json(200, { ok: true, alertsSent });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/journeys/google-photos-picker') {
+      const parsed = z.strictObject({ accessToken: z.string().trim().min(10).max(4096) }).safeParse(
+        await body(req, 8192).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Provide a Google Photos Picker OAuth access token' });
+      try {
+        const pickerSession = await createGooglePhotosPickerSession(parsed.data.accessToken);
+        return json(200, { ok: true, ...pickerSession });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to start Google Photos Picker session' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/wisdom') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = (url.searchParams.get('date') ?? '').trim() || dateInZone(new Date().toISOString(), tz);
+      const genFn = adaptiveChat?.generate
+        ? async (promptText: string) => {
+            const out = await adaptiveChat.generate!([{ role: 'user', content: promptText }], 42);
+            return out.text;
+          }
+        : undefined;
+      const [today, history] = await Promise.all([
+        generateOrReadDailyWisdom(pool, session.workspace, session.username, localDate, { generateFn: genFn }),
+        listRecentWisdomReflections(pool, session.workspace, session.username, 10)
+      ]);
+      return json(200, { today, history });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/wisdom/refresh') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const genFn = adaptiveChat?.generate
+        ? async (promptText: string) => {
+            const out = await adaptiveChat.generate!([{ role: 'user', content: promptText }], Date.now() % 10000);
+            return out.text;
+          }
+        : undefined;
+      const today = await generateOrReadDailyWisdom(pool, session.workspace, session.username, localDate, {
+        forceRefresh: true,
+        generateFn: genFn
+      });
+      return json(200, { ok: true, today });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/wisdom/feedback') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(80),
+        feedback: z.string().trim().max(40).optional(),
+        userReflection: z.string().trim().max(1000).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid wisdom feedback payload' });
+      const updated = await recordWisdomFeedback(pool, session.workspace, session.username, parsed.data);
+      if (!updated) return json(404, { error: 'Wisdom entry not found' });
+      return json(200, { ok: true, reflection: updated });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/wisdom/send') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const genFn = adaptiveChat?.generate
+        ? async (promptText: string) => {
+            const out = await adaptiveChat.generate!([{ role: 'user', content: promptText }], 42);
+            return out.text;
+          }
+        : undefined;
+      const reflection = await sendDailyWisdomNotification(pool, session.workspace, session.username, localDate, {
+        generateFn: genFn
+      });
+      return json(200, { ok: true, reflection });
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/targets/status') {
       const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
@@ -2871,6 +3578,16 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         };
         try {
           const turn = await conversationTurn({ ...turnInput, onProgress: send });
+          void syncTurnFollowupAfterChat(pool, {
+            workspace: session.workspace,
+            owner: session.username,
+            threadId: resolvedThread,
+            userMessage: input.message,
+            assistantReply: turn.reply,
+            hasPending: Boolean(turn.pending),
+            pendingSummary: turn.pending?.summary ?? null,
+            hadSavedRows: Boolean(turn.undo || turn.meta?.tools?.some(t => /record|save|correct/i.test(t)))
+          }).catch(() => null);
           send({ type: 'done', turn });
         } finally {
           req.off('close', markClosed);
@@ -2880,6 +3597,16 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return;
       }
       const turn = await conversationTurn(turnInput);
+      void syncTurnFollowupAfterChat(pool, {
+        workspace: session.workspace,
+        owner: session.username,
+        threadId: resolvedThread,
+        userMessage: input.message,
+        assistantReply: turn.reply,
+        hasPending: Boolean(turn.pending),
+        pendingSummary: turn.pending?.summary ?? null,
+        hadSavedRows: Boolean(turn.undo || turn.meta?.tools?.some(t => /record|save|correct/i.test(t)))
+      }).catch(() => null);
       return json(200, turn);
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/chat/signal') {
@@ -3771,6 +4498,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     startReminderNotifications(pool);
     const digestTimer = setInterval(() => {
       void runScheduledDigestsAndWatchdog(pool).catch(() => null);
+      void runUnresolvedFollowupWatchdog(pool).catch(() => null);
     }, 60 * 1000);
     digestTimer.unref();
     const valuationTimer = setInterval(() => {

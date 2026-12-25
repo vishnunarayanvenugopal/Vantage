@@ -29,9 +29,12 @@ export type PhotoTableSchemaHint = {
 };
 
 const GENERIC_PHOTO_PROMPT =
-  'Read the items, quantities, units, labels, or numbers visible in this image and return JSON {"matchedTable": string | null, "summary": string}. ' +
-  'If one of the user tables listed below fits what is shown, set matchedTable to that exact table name and format summary as "Log in <matchedTable>: <concise values with units>". ' +
-  'Otherwise set matchedTable to null and format summary as one concise plain-text logging line. Never invent unseen numbers.';
+  'Read the items, quantities, units, labels, digital 7-segment LCD meter screens, stacked display readings, or tabular rows visible in this image and return JSON ' +
+  '{"matchedTable": string | null, "summary": string, "structuredValues": Record<string, number | string> | null, "structuredRows": Array<Record<string, number | string>> | null}. ' +
+  'If one of the user tables listed below fits what is shown, set matchedTable to that exact table name, populate structuredValues using the exact field keys of that table (or structuredRows if multiple rows are visible), ' +
+  'and format summary as "Log in <matchedTable>: <concise values with units>". ' +
+  'For digital LCD monitors with stacked numeric readings, map top-to-bottom readings to the matching numeric fields by label and unit. ' +
+  'Otherwise set matchedTable to null, structuredValues to null, structuredRows to null, and format summary as one concise plain-text logging line. Never invent unseen numbers.';
 
 const SUPPORTED_MIME_PATTERN = /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/i;
 const DATA_URL_PREFIX_PATTERN = /^data:image\/[a-z0-9.+-]+;base64,/i;
@@ -84,8 +87,8 @@ function buildSchemaAwarePrompt(hint?: string, tables?: ReadonlyArray<PhotoTable
   if (tables && tables.length > 0) {
     const compactTables = tables.slice(0, 20).map(t => {
       const cols = t.fields
-        .slice(0, 10)
-        .map(f => `${f.label} (${f.type}${f.unit ? `, ${f.unit}` : ''})`)
+        .slice(0, 12)
+        .map(f => `${f.name}="${f.label}" (${f.type}${f.unit ? `, ${f.unit}` : ''})`)
         .join(', ');
       return `- ${t.name}: ${cols}`;
     });
@@ -97,10 +100,34 @@ function buildSchemaAwarePrompt(hint?: string, tables?: ReadonlyArray<PhotoTable
   return lines.join('\n\n');
 }
 
+function sanitizeStructuredRecord(raw: unknown): Record<string, number | string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, number | string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[key] = v;
+    } else if (typeof v === 'string' && v.trim()) {
+      const trimmed = v.trim();
+      const asNum = Number(trimmed);
+      out[key] = /^-?\d+(?:\.\d+)?$/.test(trimmed) && Number.isFinite(asNum) ? asNum : trimmed;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export type ExtractedPhotoNote = {
+  summary: string;
+  matchedTable?: string | null;
+  structuredValues?: Record<string, number | string> | null;
+  structuredRows?: Array<Record<string, number | string>> | null;
+};
+
 function parseVisionResponseText(
   rawText: string,
   knownTableNames: Set<string>
-): { summary: string; matchedTable: string | null } | null {
+): ExtractedPhotoNote | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
   const cleanedJson = trimmed
@@ -108,16 +135,36 @@ function parseVisionResponseText(
     .replace(/\s*```$/i, '')
     .trim();
   try {
-    const parsed = JSON.parse(cleanedJson) as { summary?: unknown; matchedTable?: unknown };
+    const parsed = JSON.parse(cleanedJson) as {
+      summary?: unknown;
+      matchedTable?: unknown;
+      structuredValues?: unknown;
+      structuredRows?: unknown;
+    };
     const summary = typeof parsed.summary === 'string' ? parsed.summary.replace(/\s+/g, ' ').trim() : '';
     const rawTable = typeof parsed.matchedTable === 'string' ? parsed.matchedTable.trim() : '';
     const matchedTable = rawTable && (knownTableNames.size === 0 || knownTableNames.has(rawTable)) ? rawTable : null;
-    if (summary) return { summary, matchedTable };
+    const structuredValues = matchedTable ? sanitizeStructuredRecord(parsed.structuredValues) : null;
+    const structuredRows =
+      matchedTable && Array.isArray(parsed.structuredRows)
+        ? parsed.structuredRows
+            .map(item => sanitizeStructuredRecord(item))
+            .filter((item): item is Record<string, number | string> => item !== null)
+            .slice(0, 30)
+        : null;
+    if (summary) {
+      return {
+        summary,
+        matchedTable,
+        structuredValues,
+        structuredRows: structuredRows && structuredRows.length > 0 ? structuredRows : null
+      };
+    }
   } catch {
     // Fall back to plain text response if model returned non-JSON text.
   }
   const plain = trimmed.replace(/\s+/g, ' ').trim();
-  return plain ? { summary: plain, matchedTable: null } : null;
+  return plain ? { summary: plain, matchedTable: null, structuredValues: null, structuredRows: null } : null;
 }
 
 export async function extractPhotoNote(
@@ -125,7 +172,7 @@ export async function extractPhotoNote(
   mimeType: string,
   hint?: string,
   tables?: ReadonlyArray<PhotoTableSchemaHint>
-): Promise<{ summary: string; matchedTable?: string | null }> {
+): Promise<ExtractedPhotoNote> {
   const { data, mimeType: normalizedMime } = normalizeImageInput(imageBase64, mimeType);
   const prompt = buildSchemaAwarePrompt(hint, tables);
   const knownTableNames = new Set((tables ?? []).map(t => t.name));

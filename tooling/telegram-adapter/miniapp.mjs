@@ -845,6 +845,57 @@ import { formatValue } from '/legos/format.js';
   }
   window.__launchStudio = launchFullStudio;
 
+  window.__launchWebsitePath = async function(relPath) {
+    try {
+      const d = await api('/api/launch?next=' + encodeURIComponent(relPath || '/personal-dashboard'), { method: 'POST', body: '{}' });
+      if (d && d.launchUrl) {
+        window.location.href = d.launchUrl;
+      }
+    } catch (e) {
+      alert(e.message || 'Unable to open website with session');
+    }
+  };
+
+  window.__approveBrowserQr = async function(challengeId) {
+    state.scanOverlay = { mode: 'loading', message: 'Approving browser sign-in…' };
+    render();
+    try {
+      const r = await api('/api/qr/approve', {
+        method: 'POST',
+        body: JSON.stringify({ challengeId })
+      });
+      state.scanOverlay = {
+        mode: 'qr_done',
+        message: '✅ Browser signed in! Your desktop/browser window is opening ' + (r.nextPath || '/personal-dashboard') + '.'
+      };
+    } catch (e) {
+      state.scanOverlay = { mode: 'error', message: e.message || 'QR login approval failed' };
+    }
+    render();
+  };
+
+  window.__saveStructuredScan = async function() {
+    const item = state.scanOverlay && state.scanOverlay.item;
+    if (!item || !item.table) return;
+    const rows = Array.isArray(item.multiRows) && item.multiRows.length
+      ? item.multiRows
+      : (item.fieldValues ? [item.fieldValues] : []);
+    if (!rows.length) return;
+    state.scanOverlay = { mode: 'loading', message: 'Saving reading to ' + item.table + '…' };
+    render();
+    try {
+      await api('/api/quick-structured', {
+        method: 'POST',
+        body: JSON.stringify({ tableName: item.table, rows })
+      });
+      state.scanOverlay = null;
+      await refreshHome();
+    } catch (e) {
+      state.scanOverlay = { mode: 'error', message: e.message || 'Unable to save scanned reading' };
+      render();
+    }
+  };
+
   window.__openTracker = async function(name, tab) {
     const t = (state.home.tables || []).find(x => x.name.toLowerCase() === String(name || '').toLowerCase());
     if (!t) return;
@@ -1315,8 +1366,12 @@ import { formatValue } from '/legos/format.js';
     let html = '<div class="top">' +
       '<div><div class="brand">⚡ Vantage</div><div class="sub">' + esc(h.username) + ' · ' + esc(h.localDate) + ' · Choose a dashboard</div></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button class="pill" type="button" onclick="__openSolverView()">🧩 Solve Day</button>' +
+        '<button class="pill" type="button" onclick="__openSprintView()">🚀 25m Sprint</button>' +
+        '<button class="pill" type="button" onclick="__openWisdomView()">🧠 Wisdom</button>' +
+        '<button class="pill" type="button" onclick="__openJourneysView()">🏍 Journeys</button>' +
         '<button class="pill" type="button" onclick="__openSessionView()">▶ Session</button>' +
-        '<button class="pill" type="button" onclick="__openInsightsView(\\'etas\\')">🔮 ETAs & Care</button>' +
+        '<button class="pill" type="button" onclick="__openInsightsView(\\'etas\\')">🔮 ETAs & Wealth</button>' +
         '<button class="pill" type="button" onclick="__openScanMenu()">📷 Scan QR</button>' +
         '<button class="pill" type="button" onclick="__openLocationView()">📍 Location</button>' +
         '<button class="pill" type="button" onclick="__openRemindersView()">🔔 Reminders</button>' +
@@ -1705,9 +1760,39 @@ import { formatValue } from '/legos/format.js';
         '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
         '<div class="muted" style="margin:6px 0 10px">' + esc(ov.message || 'Try again') + '</div>' +
         '<button class="btn-ghost" type="button" onclick="__triggerPhotoScan()">🖼 Snap Product Label Photo Instead</button>';
+    } else if (ov.mode === 'qr_done') {
+      card.innerHTML =
+        '<div class="row-between"><span class="card-title" style="color:var(--green)">🔐 Browser Sign-In</span>' +
+        '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+        '<div style="font-size:13px;margin-top:6px">' + esc(ov.message || 'Signed in!') + '</div>';
     } else if (ov.mode === 'result') {
       const item = ov.item;
-      if (!item || item.mode === 'unknown_code') {
+      if (item && item.mode === 'qr_login' && item.challengeId) {
+        const cid = JSON.stringify(item.challengeId).replace(/"/g, '&quot;');
+        card.innerHTML =
+          '<div class="row-between"><span class="card-title">🔐 Approve Browser Sign-In?</span>' +
+          '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+          '<div class="muted" style="margin:6px 0 10px">Sign in on the scanned browser window as <b>' + esc((state.home && state.home.username) || 'your account') + '</b>?</div>' +
+          '<div style="display:flex;gap:8px">' +
+            '<button class="btn" type="button" onclick="__approveBrowserQr(' + cid + ')">✅ Approve Browser Sign-In</button>' +
+            '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">Cancel</button>' +
+          '</div>';
+      } else if (item && item.mode === 'website_launch' && item.relativePath) {
+        const rp = JSON.stringify(item.relativePath).replace(/"/g, '&quot;');
+        card.innerHTML =
+          '<div class="row-between"><span class="card-title">🌐 Vantage Website Detected</span>' +
+          '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+          '<div class="muted" style="margin:6px 0 10px">Open <code>' + esc(item.relativePath) + '</code> signed into your active session?</div>' +
+          '<button class="btn" type="button" onclick="__launchWebsitePath(' + rp + ')">🌐 Open Website Signed In ↗</button>';
+      } else if (item && item.mode === 'direct_structured' && item.table) {
+        const fvPairs = Object.entries(item.fieldValues || {}).map(([k, v]) => esc(k) + ': <b>' + esc(v) + '</b>').join(' · ');
+        const rowCnt = Array.isArray(item.multiRows) && item.multiRows.length ? item.multiRows.length : 1;
+        card.innerHTML =
+          '<div class="row-between"><span class="card-title">📷 ' + esc(item.table) + (item.itemName ? (' · ' + esc(item.itemName)) : '') + '</span>' +
+          '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
+          '<div style="font-size:13px;margin:8px 0 10px">' + (fvPairs || esc(item.summaryForUser || (rowCnt + ' rows extracted'))) + '</div>' +
+          '<button class="btn" type="button" style="width:100%" onclick="__saveStructuredScan()">⚡ Instant Save to ' + esc(item.table) + '</button>';
+      } else if (!item || item.mode === 'unknown_code') {
         card.innerHTML =
           '<div class="row-between"><span class="card-title">📷 Code Read: ' + esc(ov.rawCode || 'Unknown') + '</span>' +
           '<button class="btn-ghost" type="button" onclick="__closeScanOverlay()">✕</button></div>' +
@@ -2878,16 +2963,18 @@ import { formatValue } from '/legos/format.js';
     state.insNotice = '';
     render();
     try {
-      const [ins, vals, care] = await Promise.all([
+      const [ins, vals, care, sf] = await Promise.all([
         api('/api/insights').catch(() => ({})),
         api('/api/valuations').catch(() => ({ bindings: [] })),
-        api('/api/family-care').catch(() => null)
+        api('/api/family-care').catch(() => null),
+        api('/api/sinking-fund').catch(() => null)
       ]);
       state.insForecasts = ins.forecasts || [];
       state.insCorrelations = ins.correlations || [];
       state.insUpcoming = ins.upcomingDates || [];
       state.valBindings = vals.bindings || [];
       state.careStatus = care;
+      state.sinkingFund = sf;
     } catch (e) {
       state.insNotice = e.message || 'Unable to load insights';
     } finally {
@@ -3007,7 +3094,8 @@ import { formatValue } from '/legos/format.js';
 
     html += '<div class="chips" style="margin-bottom:12px">' +
       '<button class="' + (state.insTab === 'etas' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'etas\\';__openInsightsView(\\'etas\\')">🎯 ETAs & Correlations</button>' +
-      '<button class="' + (state.insTab === 'wealth' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'wealth\\';__openInsightsView(\\'wealth\\')">🛡 Safe Valuations</button>' +
+      '<button class="' + (state.insTab === 'runway' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'runway\\';__openInsightsView(\\'runway\\')">🛡 Runway & Cashflow</button>' +
+      '<button class="' + (state.insTab === 'wealth' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'wealth\\';__openInsightsView(\\'wealth\\')">💰 Safe Valuations</button>' +
       '<button class="' + (state.insTab === 'care' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'care\\';__openInsightsView(\\'care\\')">👨‍👩‍👦 Family Care</button>' +
     '</div>';
 
@@ -3060,6 +3148,46 @@ import { formatValue } from '/legos/format.js';
             '<div class="row-between"><b style="font-size:13px">' + esc(u.title) + '</b><span class="badge badge-blue">' + esc(u.targetDate) + ' (' + esc(u.daysAwayLabel) + ')</span></div>' +
             '<div class="muted" style="font-size:12px;margin-top:3px">' + esc(u.tableName) + ' · ' + esc(u.fieldLabel) + (u.details ? (' · ' + esc(u.details)) : '') + '</div>' +
           '</div>';
+        }
+      }
+    } else if (state.insTab === 'runway') {
+      const sf = state.sinkingFund || {};
+      const inr = v => '₹' + Math.round(Number(v || 0)).toLocaleString('en-IN');
+      html += '<div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.45)">' +
+        '<div class="row-between"><div><div class="muted" style="font-size:11.5px">Tracked Assets / Net Worth</div><div style="font-size:21px;font-weight:800">' + inr(sf.totalAssetValue) + '</div></div>' +
+        '<div style="text-align:right"><div class="muted" style="font-size:11.5px">Liquid Cash</div><div style="font-size:17px;font-weight:700;color:var(--green)">' + inr(sf.liquidAssetValue) + '</div></div></div>' +
+        '<div style="display:flex;gap:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);font-size:12px">' +
+          '<div>12m Obligations: <b>' + inr(sf.totalUpcomingObligations) + '</b></div>' +
+          '<div>Sinking Reserve: <b>' + inr(sf.monthlySinkingReserveNeeded) + '/mo</b> (' + inr(sf.dailySinkingReserveNeeded) + '/d)</div>' +
+        '</div>' +
+      '</div>';
+
+      html += '<div class="card" style="margin-bottom:12px">' +
+        '<div class="card-title" style="font-size:13.5px;margin-bottom:6px">⚡ Zero-Friction UPI / SMS Quick-Capture</div>' +
+        '<div style="display:flex;gap:6px">' +
+          '<input id="ma-upi-text" type="text" placeholder="Paste UPI/bank SMS or e.g. Paid Rs 240 to Chai Point" style="flex:1;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;font-size:12.5px">' +
+          '<button class="btn" type="button" onclick="__captureQuickTxn()">Log</button>' +
+        '</div>' +
+      '</div>';
+
+      const obs = Array.isArray(sf.upcomingObligations) ? sf.upcomingObligations : [];
+      html += '<div class="sec-title">📅 Upcoming Obligations & Sinking-Fund Pace (' + obs.length + ')</div>';
+      if (!obs.length) {
+        html += '<div class="card"><div class="muted">No upcoming renewal obligations detected in the next 12 months.</div></div>';
+      } else {
+        for (const o of obs) {
+          html += '<div class="card" style="margin-bottom:8px">' +
+            '<div class="row-between"><b style="font-size:13.5px">' + esc(o.title) + '</b><span class="badge badge-blue">' + esc(o.dueDate) + ' (' + Number(o.daysRemaining) + 'd)</span></div>' +
+            '<div style="font-size:12.5px;margin-top:4px">Due: <b>' + inr(o.amount) + '</b> · Set aside <b>' + inr(o.monthlyReserve) + '/mo</b> (' + inr(o.dailyReserve) + '/day)</div>' +
+          '</div>';
+        }
+      }
+
+      const breakdowns = Array.isArray(sf.assetBreakdown) ? sf.assetBreakdown : [];
+      if (breakdowns.length) {
+        html += '<div class="sec-title" style="margin-top:12px">💼 Asset Table Breakdown</div>';
+        for (const a of breakdowns) {
+          html += '<div class="card" style="margin-bottom:7px"><div class="row-between"><span>' + esc(a.tableName) + (a.isLiquid ? ' <span class="badge">Liquid</span>' : '') + '</span><b>' + inr(a.totalValue) + '</b></div></div>';
         }
       }
     } else if (state.insTab === 'wealth') {
@@ -3150,6 +3278,552 @@ import { formatValue } from '/legos/format.js';
     appEl.innerHTML = html;
   }
 
+  window.__captureQuickTxn = async function() {
+    const el = document.getElementById('ma-upi-text');
+    const txt = el ? el.value.trim() : '';
+    if (!txt) return;
+    state.insNotice = 'Capturing transaction…';
+    render();
+    try {
+      const r = await api('/api/quick-capture', { method: 'POST', body: JSON.stringify({ text: txt }) });
+      if (el) el.value = '';
+      state.sinkingFund = await api('/api/sinking-fund').catch(() => state.sinkingFund);
+      state.insNotice = '✅ Logged ₹' + r.amount + ' (' + r.counterparty + ') to ' + r.tableName + '!';
+    } catch (e) {
+      state.insNotice = '⚠️ ' + (e.message || 'Quick-capture failed');
+    }
+    render();
+  };
+
+  // --- Remaining-Target Solver View ---
+  window.__openSolverView = async function(tbl) {
+    state.viewMode = 'solver';
+    state.solverLoading = true;
+    state.solverNotice = '';
+    render();
+    try {
+      const q = tbl ? ('?table=' + encodeURIComponent(tbl)) : '';
+      state.solverData = await api('/api/solver' + q);
+    } catch (e) {
+      state.solverNotice = e.message || 'Unable to load solver';
+    } finally {
+      state.solverLoading = false;
+      render();
+    }
+  };
+
+  window.__execSolverOpt = async function(optionId, tableName) {
+    state.solverNotice = 'Logging combination…';
+    render();
+    try {
+      const r = await api('/api/solver/execute', {
+        method: 'POST',
+        body: JSON.stringify({ optionId, tableName })
+      });
+      state.solverData = r.updatedReport || await api('/api/solver');
+      state.solverNotice = '✅ ' + (r.headline || 'Logged!');
+    } catch (e) {
+      state.solverNotice = '⚠️ ' + (e.message || 'Failed to log option');
+    }
+    render();
+  };
+
+  function renderSolverView() {
+    const d = state.solverData || {};
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">🧩 Remaining-Target Solver</div>' +
+      '<div class="sub">₹0 AI cost · Pure math from your own logged staples</div></div>' +
+    '</div>';
+    if (state.solverNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--green);font-size:12.5px">' + esc(state.solverNotice) + '</div>';
+    }
+    if (state.solverLoading) {
+      appEl.innerHTML = html + '<div class="center">Solving exact combinations…</div>';
+      return;
+    }
+    if (Array.isArray(d.availableGoalTables) && d.availableGoalTables.length > 1) {
+      html += '<div class="chips" style="margin-bottom:10px">';
+      for (const tn of d.availableGoalTables) {
+        const tq = JSON.stringify(tn).replace(/"/g, '&quot;');
+        html += '<button class="' + (tn === d.tableName ? 'btn' : 'chip') + '" type="button" onclick="__openSolverView(' + tq + ')">' + esc(tn) + '</button>';
+      }
+      html += '</div>';
+    }
+    if (!d.tableName) {
+      appEl.innerHTML = html + '<div class="card"><div class="muted">No daily numeric goals configured yet.</div></div>';
+      return;
+    }
+    html += '<div class="sec-title">📊 Remaining Today on ' + esc(d.tableName) + '</div><div class="grid" style="margin-bottom:12px">';
+    for (const g of (d.gaps || [])) {
+      const u = g.unit ? (' ' + g.unit) : '';
+      const rem = g.remainingToFloor > 0
+        ? ('Need +' + fmt(g.remainingToFloor) + u)
+        : (g.headroomToCeiling != null ? (fmt(g.headroomToCeiling) + u + ' headroom') : 'Met ✓');
+      html += '<div class="card"><div class="row-between"><b style="font-size:13px">' + esc(g.label) + '</b>' +
+        '<span class="badge ' + (g.met ? '' : 'badge-blue') + '">' + esc(rem) + '</span></div>' +
+        '<div class="muted" style="font-size:12px;margin-top:4px">Current: <b>' + fmt(g.actual) + esc(u) + '</b></div></div>';
+    }
+    html += '</div>';
+
+    if (d.allAlreadyMet) {
+      html += '<div class="card" style="border-color:rgba(34,197,94,0.45)"><b>🎉 All daily targets on ' + esc(d.tableName) + ' are met for today!</b></div>';
+    } else if (Array.isArray(d.options) && d.options.length) {
+      html += '<div class="sec-title">⚡ 1-Tap Exact Combinations</div>';
+      for (const opt of d.options) {
+        const oid = JSON.stringify(opt.optionId).replace(/"/g, '&quot;');
+        const tn = JSON.stringify(d.tableName).replace(/"/g, '&quot;');
+        html += '<div class="card" style="margin-bottom:9px">' +
+          '<div style="font-weight:700;font-size:13.5px">' + esc(opt.title) + '</div>' +
+          '<div class="muted" style="font-size:12px;margin:4px 0 8px">' + esc(opt.totalsLine || opt.fitSummary || '') + '</div>' +
+          '<button class="btn" type="button" style="width:100%" onclick="__execSolverOpt(' + oid + ',' + tn + ')">✅ Log This Combination</button>' +
+        '</div>';
+      }
+    } else {
+      html += '<div class="card"><div class="muted">Log a few staple entries first so the solver has building blocks to combine.</div></div>';
+    }
+    appEl.innerHTML = html;
+  }
+
+  // --- 25-Minute Micro-Sprint Runner View ---
+  let sprintTickTimer = null;
+  function ensureSprintTicker() {
+    if (sprintTickTimer) clearInterval(sprintTickTimer);
+    sprintTickTimer = setInterval(() => {
+      if (state.viewMode !== 'sprints' || !state.sprintData || !state.sprintData.activeSprint) return;
+      const el = document.getElementById('ma-sprint-clock');
+      if (!el) return;
+      const sp = state.sprintData.activeSprint;
+      const endMs = new Date(sp.startedAt).getTime() + Number(sp.plannedMinutes || 25) * 60000;
+      const remSec = Math.max(0, Math.floor((endMs - Date.now()) / 1000));
+      const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+      const ss = String(remSec % 60).padStart(2, '0');
+      el.textContent = remSec > 0 ? (mm + ':' + ss) : '00:00 · Ready to Complete!';
+    }, 1000);
+  }
+
+  window.__openSprintView = async function() {
+    state.viewMode = 'sprints';
+    state.sprintLoading = true;
+    state.sprintNotice = '';
+    render();
+    try {
+      state.sprintData = await api('/api/sprints');
+      ensureSprintTicker();
+    } catch (e) {
+      state.sprintNotice = e.message || 'Unable to load sprints';
+    } finally {
+      state.sprintLoading = false;
+      render();
+    }
+  };
+
+  window.__startMicroSprint = async function(title, goalTitle, sourceTable, sourceEntryId, mins) {
+    try {
+      await api('/api/sprints/start', {
+        method: 'POST',
+        body: JSON.stringify({ sprintTitle: title, goalTitle, sourceTable, sourceEntryId, plannedMinutes: mins || 25 })
+      });
+      state.sprintData = await api('/api/sprints');
+      state.sprintNotice = '⏱ 25-Minute Sprint live — focus on one small deliverable!';
+      ensureSprintTicker();
+    } catch (e) {
+      state.sprintNotice = '⚠️ ' + (e.message || 'Could not start sprint');
+    }
+    render();
+  };
+
+  window.__startCustomSprint = function() {
+    const el = document.getElementById('ma-custom-sprint');
+    const title = el ? el.value.trim() : '';
+    if (!title) return;
+    void window.__startMicroSprint(title, '', '', null, 25);
+  };
+
+  window.__splitMicroSprint = async function(tableName, originalTitle, parentGoal) {
+    try {
+      await api('/api/sprints/split', {
+        method: 'POST',
+        body: JSON.stringify({ tableName, originalTitle, parentGoal })
+      });
+      state.sprintData = await api('/api/sprints');
+      state.sprintNotice = '✂️ Created 10-minute starter step & started timer!';
+      ensureSprintTicker();
+    } catch (e) {
+      state.sprintNotice = '⚠️ ' + (e.message || 'Split failed');
+    }
+    render();
+  };
+
+  window.__completeActiveSprint = async function(sprintId, sprintTitle) {
+    try {
+      await api('/api/sprints/complete', {
+        method: 'POST',
+        body: JSON.stringify({ sprintId, sprintTitle, markSourceDone: true })
+      });
+      state.sprintData = await api('/api/sprints');
+      state.sprintNotice = '🎉 Completed sprint & updated action tracker!';
+    } catch (e) {
+      state.sprintNotice = '⚠️ ' + (e.message || 'Completion failed');
+    }
+    render();
+  };
+
+  function renderSprintView() {
+    const d = state.sprintData || {};
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">🚀 25m Anti-Stall Sprint</div>' +
+      '<div class="sub">Weekly focus: ' + Number(d.weeklyCompletedMinutes || 0) + 'm · Streak: ' + Number(d.streakDays || 0) + 'd</div></div>' +
+    '</div>';
+    if (state.sprintNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent);font-size:12.5px">' + esc(state.sprintNotice) + '</div>';
+    }
+    if (state.sprintLoading) {
+      appEl.innerHTML = html + '<div class="center">Loading stalled goals…</div>';
+      return;
+    }
+    if (d.activeSprint) {
+      const sp = d.activeSprint;
+      const sid = JSON.stringify(sp.id).replace(/"/g, '&quot;');
+      const stitle = JSON.stringify(sp.sprintTitle).replace(/"/g, '&quot;');
+      html += '<div class="card" style="margin-bottom:12px;border-color:rgba(34,197,94,0.55);text-align:center">' +
+        '<div class="muted" style="font-size:11.5px;text-transform:uppercase;letter-spacing:0.06em">Active Micro-Sprint</div>' +
+        '<div style="font-size:15px;font-weight:700;margin-top:4px">' + esc(sp.sprintTitle) + '</div>' +
+        '<div id="ma-sprint-clock" style="font-size:34px;font-weight:800;margin:10px 0;font-variant-numeric:tabular-nums;color:var(--green)">25:00</div>' +
+        '<button class="btn" type="button" style="width:100%" onclick="__completeActiveSprint(' + sid + ',' + stitle + ')">✅ Complete Sprint & Mark Done</button>' +
+      '</div>';
+    }
+
+    html += '<div class="card" style="margin-bottom:12px">' +
+      '<div style="display:flex;gap:6px">' +
+        '<input id="ma-custom-sprint" type="text" placeholder="Start custom 25m sprint (e.g. Edit 60s Himalayan reel)" style="flex:1;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;font-size:12.5px">' +
+        '<button class="btn" type="button" onclick="__startCustomSprint()">▶ 25m</button>' +
+      '</div>' +
+    '</div>';
+
+    const cands = Array.isArray(d.stalledCandidates) ? d.stalledCandidates : [];
+    html += '<div class="sec-title">🎯 Stalled Goals & Open Actions (' + cands.length + ')</div>';
+    for (const c of cands) {
+      const t = JSON.stringify(c.title).replace(/"/g, '&quot;');
+      const pg = JSON.stringify(c.parentGoal || '').replace(/"/g, '&quot;');
+      const tb = JSON.stringify(c.tableName).replace(/"/g, '&quot;');
+      const eid = JSON.stringify(c.entryId).replace(/"/g, '&quot;');
+      html += '<div class="card" style="margin-bottom:9px">' +
+        '<div class="row-between"><b style="font-size:13.5px">' + esc(c.title) + '</b><span class="badge badge-blue">' + Number(c.daysStalled) + 'd idle</span></div>' +
+        '<div class="muted" style="font-size:12px;margin:3px 0 8px">' + esc(c.tableName) + (c.parentGoal ? (' · ' + esc(c.parentGoal)) : '') + '</div>' +
+        '<div style="display:flex;gap:6px">' +
+          '<button class="btn" type="button" style="flex:1" onclick="__startMicroSprint(' + t + ',' + pg + ',' + tb + ',' + eid + ',25)">▶ Start 25m</button>' +
+          '<button class="btn-ghost" type="button" onclick="__splitMicroSprint(' + tb + ',' + t + ',' + pg + ')">✂️ 10m Starter</button>' +
+        '</div>' +
+      '</div>';
+    }
+    appEl.innerHTML = html;
+  }
+
+  // --- Himalayan 450 & Travel Journey + Google Maps + Google Photos View ---
+  window.__openJourneysView = async function() {
+    state.viewMode = 'journeys';
+    state.jrnLoading = true;
+    state.jrnNotice = '';
+    render();
+    try {
+      state.jrnData = await api('/api/journeys');
+    } catch (e) {
+      state.jrnNotice = e.message || 'Unable to load journeys';
+    } finally {
+      state.jrnLoading = false;
+      render();
+    }
+  };
+
+  window.__createOrUpdateJourney = async function(existingId) {
+    const title = ((document.getElementById('ma-jrn-title') || {}).value || '').trim();
+    const assetName = ((document.getElementById('ma-jrn-asset') || {}).value || '').trim();
+    const odoRaw = ((document.getElementById('ma-jrn-odo') || {}).value || '').trim();
+    const albumUrl = ((document.getElementById('ma-jrn-album') || {}).value || '').trim();
+    if (!title && !existingId) {
+      state.jrnNotice = 'Enter a journey or ride title.';
+      render();
+      return;
+    }
+    state.jrnNotice = albumUrl ? 'Syncing journey & linking Google Photos shared album…' : 'Saving journey…';
+    render();
+    try {
+      await api('/api/journeys', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(existingId ? { id: existingId } : {}),
+          title: title || 'Journey',
+          ...(assetName ? { assetName } : {}),
+          ...(odoRaw ? { startOdometerKm: Number(odoRaw) } : {}),
+          ...(albumUrl ? { googlePhotosAlbumUrl: albumUrl } : {})
+        })
+      });
+      state.jrnData = await api('/api/journeys');
+      state.jrnNotice = '✅ Journey saved' + (albumUrl ? ' & Google Photos album linked!' : '!');
+    } catch (e) {
+      state.jrnNotice = '⚠️ ' + (e.message || 'Could not save journey');
+    }
+    render();
+  };
+
+  window.__addJourneyWaypoint = async function(journeyId) {
+    const title = ((document.getElementById('ma-stop-title-' + journeyId) || {}).value || '').trim();
+    const notes = ((document.getElementById('ma-stop-notes-' + journeyId) || {}).value || '').trim();
+    const odoRaw = ((document.getElementById('ma-stop-odo-' + journeyId) || {}).value || '').trim();
+    const photoInput = document.getElementById('ma-stop-photo-' + journeyId);
+    state.jrnNotice = 'Capturing GPS / photo EXIF & pinning waypoint on Google Maps…';
+    render();
+    let coords = null;
+    try { coords = await captureDeviceGps(false); } catch { /* fallback to EXIF or stored GPS */ }
+    let photoBase64 = '';
+    if (photoInput && photoInput.files && photoInput.files[0]) {
+      photoBase64 = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(photoInput.files[0]);
+      });
+    }
+    try {
+      await api('/api/journeys/stop', {
+        method: 'POST',
+        body: JSON.stringify({
+          journeyId,
+          ...(title ? { title } : {}),
+          ...(notes ? { notes } : {}),
+          ...(odoRaw ? { odometerKm: Number(odoRaw) } : {}),
+          ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+          ...(photoBase64 ? { photoBase64 } : {})
+        })
+      });
+      state.jrnData = await api('/api/journeys');
+      state.jrnNotice = '📍 Waypoint pinned to Google Maps route!';
+    } catch (e) {
+      state.jrnNotice = '⚠️ ' + (e.message || 'Could not add waypoint');
+    }
+    render();
+  };
+
+  window.__updateOdometerNow = async function(assetName) {
+    const raw = prompt('Enter current odometer reading (km) for ' + assetName + ':');
+    if (!raw) return;
+    const km = Number(raw);
+    if (!Number.isFinite(km) || km <= 0) return;
+    try {
+      await api('/api/journeys/odometer', {
+        method: 'POST',
+        body: JSON.stringify({ assetName, currentKm: km })
+      });
+      state.jrnData = await api('/api/journeys');
+      state.jrnNotice = '🔧 Updated odometer to ' + km + ' km!';
+    } catch (e) {
+      state.jrnNotice = '⚠️ ' + (e.message || 'Update failed');
+    }
+    render();
+  };
+
+  function renderJourneysView() {
+    const d = state.jrnData || { journeys: [], watchdogs: [] };
+    const inp = 'background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;font-size:12.5px;';
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">🏍 Journey + Shoot Logbook</div>' +
+      '<div class="sub">Interactive Google Maps · Google Photos Album · Odometer</div></div>' +
+    '</div>';
+    if (state.jrnNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent);font-size:12.5px">' + esc(state.jrnNotice) + '</div>';
+    }
+    if (state.jrnLoading) {
+      appEl.innerHTML = html + '<div class="center">Loading journeys & odometer watchdogs…</div>';
+      return;
+    }
+
+    // Odometer Watchdogs
+    if (Array.isArray(d.watchdogs) && d.watchdogs.length) {
+      html += '<div class="sec-title">🔧 Odometer Maintenance Watchdogs</div>';
+      for (const w of d.watchdogs) {
+        const an = JSON.stringify(w.assetName).replace(/"/g, '&quot;');
+        const badgeCls = w.status === 'ok' ? 'badge' : 'badge badge-blue';
+        html += '<div class="card" style="margin-bottom:8px">' +
+          '<div class="row-between"><b style="font-size:13px">' + esc(w.assetName) + ' · ' + esc(w.serviceLabel) + '</b>' +
+          '<button class="btn-ghost" type="button" onclick="__updateOdometerNow(' + an + ')">Update km</button></div>' +
+          '<div class="row-between" style="margin-top:5px;font-size:12.5px"><span>Current: <b>' + fmt(w.currentKm) + ' km</b> / Next: <b>' + fmt(w.nextDueKm) + ' km</b></span>' +
+          '<span class="' + badgeCls + '">' + fmt(w.remainingKm) + ' km left</span></div>' +
+        '</div>';
+      }
+    }
+
+    // Start New Journey + Link Google Photos Album
+    html += '<div class="card" style="margin:12px 0">' +
+      '<div class="card-title" style="font-size:13.5px;margin-bottom:8px">+ Start Ride / Travel Shoot Logbook</div>' +
+      '<input id="ma-jrn-title" type="text" placeholder="Title (e.g. Nandi Hills Sunrise Shoot)" style="width:100%;margin-bottom:7px;' + inp + '">' +
+      '<div style="display:flex;gap:6px;margin-bottom:7px">' +
+        '<input id="ma-jrn-asset" type="text" value="Royal Enfield Himalayan 450" placeholder="Vehicle / Gear" style="flex:1;' + inp + '">' +
+        '<input id="ma-jrn-odo" type="number" step="any" placeholder="Start Odo (km)" style="width:120px;' + inp + '">' +
+      '</div>' +
+      '<input id="ma-jrn-album" type="url" placeholder="Google Photos Shared Album URL (https://photos.app.goo.gl/...)" style="width:100%;margin-bottom:8px;' + inp + '">' +
+      '<button class="btn" type="button" style="width:100%" onclick="__createOrUpdateJourney()">🏍 Start Journey & Sync Google Photos</button>' +
+    '</div>';
+
+    const journeys = Array.isArray(d.journeys) ? d.journeys : [];
+    for (const j of journeys) {
+      const jid = esc(j.id);
+      const jidJs = JSON.stringify(j.id).replace(/"/g, '&quot;');
+      const stops = Array.isArray(j.stops) ? j.stops : [];
+      const latestStopWithGps = stops.slice().reverse().find(s => s.googleMapsEmbedUrl);
+      const media = Array.isArray(j.linkedMedia) ? j.linkedMedia : [];
+
+      html += '<div class="card" style="margin-bottom:12px;border-color:rgba(56,189,248,0.4)">' +
+        '<div class="row-between"><span class="card-title">' + esc(j.title) + '</span>' +
+        '<span class="badge">' + stops.length + ' stops' + (j.distanceKm ? (' · ' + fmt(j.distanceKm) + ' km') : '') + '</span></div>' +
+        (j.assetName ? ('<div class="muted" style="font-size:12px;margin-top:2px">' + esc(j.assetName) + '</div>') : '');
+
+      // Interactive non-blind Google Maps embed + full multi-stop Google Maps Route button
+      if (latestStopWithGps && latestStopWithGps.googleMapsEmbedUrl) {
+        html += '<div style="margin-top:9px;border-radius:11px;overflow:hidden;border:1px solid var(--border)">' +
+          '<iframe src="' + esc(latestStopWithGps.googleMapsEmbedUrl) + '" style="width:100%;height:185px;border:0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>' +
+        '</div>';
+      }
+      html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+        (j.googleMapsRouteUrl ? ('<a class="btn" style="text-decoration:none;font-size:12px" target="_blank" rel="noopener" href="' + esc(j.googleMapsRouteUrl) + '">🗺 Open Full Route in Google Maps ↗</a>') : '') +
+        (j.googlePhotosAlbumUrl ? ('<a class="btn-ghost" style="text-decoration:none;font-size:12px" target="_blank" rel="noopener" href="' + esc(j.googlePhotosAlbumUrl) + '">📸 Open Google Photos Album (' + media.length + ') ↗</a>') : '') +
+      '</div>';
+
+      // Google Photos synced visual thumbnail strip
+      if (media.length > 0) {
+        html += '<div style="display:flex;gap:6px;overflow-x:auto;margin-top:9px;padding-bottom:4px">';
+        for (const m of media.slice(0, 12)) {
+          html += '<a href="' + esc(j.googlePhotosAlbumUrl || m.url) + '" target="_blank" rel="noopener">' +
+            '<img src="' + esc(m.thumbnailUrl || m.url) + '" alt="Shoot photo" style="width:72px;height:72px;object-fit:cover;border-radius:9px;border:1px solid var(--border)" loading="lazy">' +
+          '</a>';
+        }
+        html += '</div>';
+      }
+
+      // Stops list
+      for (const s of stops) {
+        html += '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);font-size:12.5px">' +
+          '<div class="row-between"><b>📍 ' + esc(s.title) + '</b>' +
+          (s.googleMapsUrl ? ('<a href="' + esc(s.googleMapsUrl) + '" target="_blank" rel="noopener" style="color:var(--accent);font-size:11.5px">Maps Pin ↗</a>') : '') + '</div>' +
+          (s.placeText ? ('<div class="muted" style="font-size:11.5px">' + esc(s.placeText) + '</div>') : '') +
+          (s.notes ? ('<div style="margin-top:2px">' + esc(s.notes) + '</div>') : '') +
+        '</div>';
+      }
+
+      // Add Waypoint + EXIF Photo Match
+      html += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1)">' +
+        '<div style="display:flex;gap:6px;margin-bottom:6px">' +
+          '<input id="ma-stop-title-' + jid + '" type="text" placeholder="Stop / Shot location" style="flex:1;' + inp + '">' +
+          '<input id="ma-stop-odo-' + jid + '" type="number" step="any" placeholder="Odo km" style="width:92px;' + inp + '">' +
+        '</div>' +
+        '<input id="ma-stop-notes-' + jid + '" type="text" placeholder="Vlog / B-roll field note (e.g. Drone wide shot at ridge)" style="width:100%;margin-bottom:6px;' + inp + '">' +
+        '<div style="display:flex;gap:6px;align-items:center">' +
+          '<input id="ma-stop-photo-' + jid + '" type="file" accept="image/*" style="flex:1;font-size:11.5px;color:var(--muted)">' +
+          '<button class="btn" type="button" onclick="__addJourneyWaypoint(' + jidJs + ')">📍 Pin Stop</button>' +
+        '</div>' +
+      '</div></div>';
+    }
+    appEl.innerHTML = html;
+  }
+
+  // --- Daily Mental Analysis & Wisdom Mentor View ---
+  window.__openWisdomView = async function(refresh) {
+    state.viewMode = 'wisdom';
+    state.wisLoading = true;
+    state.wisNotice = '';
+    render();
+    try {
+      if (refresh) {
+        const r = await api('/api/wisdom/refresh', { method: 'POST', body: '{}' });
+        const full = await api('/api/wisdom');
+        state.wisData = { today: r.today || full.today, history: full.history || [] };
+      } else {
+        state.wisData = await api('/api/wisdom');
+      }
+    } catch (e) {
+      state.wisNotice = e.message || 'Unable to load daily wisdom';
+    } finally {
+      state.wisLoading = false;
+      render();
+    }
+  };
+
+  window.__sendWisdomFeedback = async function(id, fb) {
+    const noteEl = document.getElementById('ma-wis-note');
+    const userReflection = noteEl ? noteEl.value.trim() : '';
+    try {
+      await api('/api/wisdom/feedback', {
+        method: 'POST',
+        body: JSON.stringify({
+          id,
+          ...(fb ? { feedback: fb } : {}),
+          ...(userReflection ? { userReflection } : {})
+        })
+      });
+      state.wisData = await api('/api/wisdom');
+      state.wisNotice = userReflection
+        ? '🧠 Reflection saved — your mentor will build on this tomorrow.'
+        : '✨ Feedback noted!';
+    } catch (e) {
+      state.wisNotice = '⚠️ ' + (e.message || 'Could not save reflection');
+    }
+    render();
+  };
+
+  function renderWisdomView() {
+    const d = state.wisData || {};
+    const w = d.today;
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">🧠 Mind & Wisdom Mentor</div>' +
+      '<div class="sub">Behavioural signals → Practical daily wisdom</div></div>' +
+    '</div>';
+    if (state.wisNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent);font-size:12.5px">' + esc(state.wisNotice) + '</div>';
+    }
+    if (state.wisLoading) {
+      appEl.innerHTML = html + '<div class="center">Reading behavioural patterns & reflecting…</div>';
+      return;
+    }
+    if (!w) {
+      appEl.innerHTML = html + '<div class="card"><div class="muted">No reflection generated yet.</div></div>';
+      return;
+    }
+    const widJs = JSON.stringify(w.id).replace(/"/g, '&quot;');
+    const sig = w.signals || {};
+    html += '<div class="card" style="margin-bottom:12px;border-color:rgba(168,85,247,0.5)">' +
+      '<div class="row-between"><span class="badge">' + esc(w.localDate) + '</span>' +
+      '<button class="btn-ghost" type="button" onclick="__openWisdomView(true)">🔄 Fresh Lens</button></div>' +
+      '<div style="font-size:16px;font-weight:800;margin-top:8px">' + esc(w.theme) + '</div>' +
+      '<div class="muted" style="font-size:11.5px;margin-top:4px">14d Active Days: <b>' + Number(sig.activeLoggingDays14d || 0) + '/14</b> · Equanimity Bounce-Back: <b>' + Number(sig.bounceBackScore || 0) + '/100</b></div>' +
+      '<div style="margin-top:11px;font-size:13px;line-height:1.5"><b>🪞 What Your Actions Show:</b><br>' + esc(w.observation) + '</div>' +
+      '<div style="margin-top:10px;font-size:13px;line-height:1.5"><b>🧭 Wisdom Principle:</b><br>' + esc(w.wisdomPrinciple) + '</div>' +
+      '<div style="margin-top:10px;padding:10px;border-radius:10px;background:rgba(168,85,247,0.12);font-size:13px;line-height:1.45"><b>❓ Self-Inquiry Question:</b><br><i>' + esc(w.reflectionQuestion) + '</i></div>' +
+      '<div style="margin-top:10px;font-size:13px;line-height:1.45"><b>🌱 15-Minute Micro-Experiment:</b><br>' + esc(w.microExperiment) + '</div>' +
+      '<textarea id="ma-wis-note" rows="3" placeholder="Write 1–3 honest lines on today’s question…" style="width:100%;margin-top:10px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:9px;font-size:12.5px">' + esc(w.userReflection || '') + '</textarea>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+        '<button class="btn" type="button" onclick="__sendWisdomFeedback(' + widJs + ',\\'reflected\\')">💾 Save Reflection</button>' +
+        '<button class="chip" type="button" onclick="__sendWisdomFeedback(' + widJs + ',\\'resonated\\')">🎯 Resonated</button>' +
+        '<button class="chip" type="button" onclick="__sendWisdomFeedback(' + widJs + ',\\'practiced\\')">🌱 Practiced</button>' +
+      '</div>' +
+    '</div>';
+
+    const hist = (d.history || []).filter(h => h.id !== w.id);
+    if (hist.length) {
+      html += '<div class="sec-title">📜 Wisdom Arc (' + hist.length + ')</div>';
+      for (const h of hist.slice(0, 6)) {
+        html += '<div class="card" style="margin-bottom:8px">' +
+          '<div class="row-between"><b style="font-size:13px">' + esc(h.theme) + '</b><span class="muted" style="font-size:11.5px">' + esc(h.localDate) + '</span></div>' +
+          '<div class="muted" style="font-size:12px;margin-top:4px">' + esc(h.wisdomPrinciple) + '</div>' +
+          (h.userReflection ? ('<div style="font-size:12px;margin-top:5px;color:#d8b4fe">✍️ "' + esc(h.userReflection) + '"</div>') : '') +
+        '</div>';
+      }
+    }
+    appEl.innerHTML = html;
+  }
+
   function renderLocationView() {
     const st = state.locStatus || {};
     const myLoc = st.myLocation || null;
@@ -3234,10 +3908,14 @@ import { formatValue } from '/legos/format.js';
 
   function render() {
     if (!state.home) return;
-    formEl.hidden = state.viewMode === 'align' || state.viewMode === 'reminders' || state.viewMode === 'location';
+    formEl.hidden = ['align', 'reminders', 'location', 'solver', 'sprints', 'journeys', 'wisdom'].includes(state.viewMode);
     if (state.viewMode === 'align') renderAlignView();
     else if (state.viewMode === 'reminders') renderRemindersView();
     else if (state.viewMode === 'location') renderLocationView();
+    else if (state.viewMode === 'solver') renderSolverView();
+    else if (state.viewMode === 'sprints') renderSprintView();
+    else if (state.viewMode === 'journeys') renderJourneysView();
+    else if (state.viewMode === 'wisdom') renderWisdomView();
     else if (state.viewMode === 'session') renderSessionView();
     else if (state.viewMode === 'insights') renderInsightsView();
     else if (state.viewMode === 'tracker') renderTrackerView();
@@ -3297,7 +3975,23 @@ import { formatValue } from '/legos/format.js';
           return;
         }
         if (vMode === 'insights') {
-          await window.__openInsightsView('etas');
+          await window.__openInsightsView(qs.get('tab') || 'etas');
+          return;
+        }
+        if (vMode === 'solver') {
+          await window.__openSolverView(tName || '');
+          return;
+        }
+        if (vMode === 'sprints') {
+          await window.__openSprintView();
+          return;
+        }
+        if (vMode === 'journeys') {
+          await window.__openJourneysView();
+          return;
+        }
+        if (vMode === 'wisdom') {
+          await window.__openWisdomView(false);
           return;
         }
         if (vMode === 'scan') {
@@ -3980,6 +4674,7 @@ export function startTelegramMiniAppServer({
 
     if (req.method === 'POST' && url.pathname === '/api/launch') {
       const revRaw = url.searchParams.get('revision');
+      const nextRaw = (url.searchParams.get('next') || '').trim();
       const rev = revRaw != null && revRaw !== '' ? Number(revRaw) : undefined;
       const r = await fetch(`${vantageLocalUrl}/api/v1/devices/launch-ticket`, {
         method: 'POST',
@@ -3993,9 +4688,134 @@ export function startTelegramMiniAppServer({
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ticket) return sendJson(400, { error: data.error || 'Could not create launch ticket' });
+      const nextQs = nextRaw && nextRaw.startsWith('/') ? `&next=${encodeURIComponent(nextRaw)}` : '';
       return sendJson(200, {
-        launchUrl: `${vantagePublicUrl}/api/v1/devices/launch?ticket=${encodeURIComponent(data.ticket)}`
+        launchUrl: `${vantagePublicUrl}/api/v1/devices/launch?ticket=${encodeURIComponent(data.ticket)}${nextQs}`
       });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/qr/approve') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/auth/qr/approve`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/quick-structured') {
+      const body = await readJsonBody(req, 256_000).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/connectors/quick-structured`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ ...body, timeZone: tz }),
+        signal: AbortSignal.timeout(12_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/solver') {
+      const tbl = (url.searchParams.get('table') || '').trim();
+      const qs = `?zone=${encodeURIComponent(tz)}${tbl ? `&table=${encodeURIComponent(tbl)}` : ''}`;
+      const r = await fetch(`${vantageLocalUrl}/api/v1/solver${qs}`, {
+        headers: { authorization: `Bearer ${linked.token}`, origin: vantageLocalUrl },
+        signal: AbortSignal.timeout(12_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/solver/execute') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/solver/execute`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ ...body, timeZone: tz }),
+        signal: AbortSignal.timeout(12_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (url.pathname.startsWith('/api/sprints')) {
+      const sub = url.pathname.slice('/api/sprints'.length);
+      const r = await fetch(`${vantageLocalUrl}/api/v1/sprints${sub}?zone=${encodeURIComponent(tz)}`, {
+        method: req.method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(req.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(req.method === 'POST' ? { body: JSON.stringify(await readJsonBody(req).catch(() => ({}))) } : {}),
+        signal: AbortSignal.timeout(12_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/sinking-fund') {
+      const r = await fetch(`${vantageLocalUrl}/api/v1/sinking-fund?zone=${encodeURIComponent(tz)}`, {
+        headers: { authorization: `Bearer ${linked.token}`, origin: vantageLocalUrl },
+        signal: AbortSignal.timeout(12_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/quick-capture') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/connectors/quick-capture`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ ...body, timeZone: tz }),
+        signal: AbortSignal.timeout(12_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (url.pathname.startsWith('/api/journeys')) {
+      const sub = url.pathname.slice('/api/journeys'.length);
+      const maxB = sub === '/stop' ? 6 * 1024 * 1024 : 32_768;
+      const r = await fetch(`${vantageLocalUrl}/api/v1/journeys${sub}`, {
+        method: req.method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(req.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(req.method === 'POST' ? { body: JSON.stringify(await readJsonBody(req, maxB).catch(() => ({}))) } : {}),
+        signal: AbortSignal.timeout(20_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
+    }
+
+    if (url.pathname.startsWith('/api/wisdom')) {
+      const sub = url.pathname.slice('/api/wisdom'.length);
+      const r = await fetch(`${vantageLocalUrl}/api/v1/wisdom${sub}?zone=${encodeURIComponent(tz)}`, {
+        method: req.method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(req.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(req.method === 'POST' ? { body: JSON.stringify(await readJsonBody(req).catch(() => ({}))) } : {}),
+        signal: AbortSignal.timeout(25_000)
+      });
+      return sendJson(r.status, await r.json().catch(() => ({})));
     }
 
     if (req.method === 'POST' && url.pathname === '/api/turn') {

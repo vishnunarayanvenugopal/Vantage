@@ -773,7 +773,8 @@ export async function querySharedLocation(
   for (const row of targetRows) {
     const ownerWs = String(row.owner_workspace);
     const ownerUser = String(row.owner_username);
-    const displayName = String(row.owner_display_name || cleanDisplayNameFromUsername(ownerUser));
+    const aliasRaw = typeof row.owner_alias === 'string' ? row.owner_alias.trim() : '';
+    const displayName = String(aliasRaw || row.owner_display_name || cleanDisplayNameFromUsername(ownerUser));
     const relationLabel = String(row.relation_label || 'Trusted contact');
     const placeText = typeof row.place_text === 'string' ? row.place_text.trim() : '';
     const tz = typeof row.time_zone === 'string' && row.time_zone ? row.time_zone : 'Asia/Kolkata';
@@ -883,7 +884,9 @@ export async function querySharedLocation(
   }
 
   return {
-    summary: summaryLines.join('\n') + '\nReply in warm, clear plain text with the place/area name and how long ago it was updated.',
+    summary:
+      summaryLines.join('\n') +
+      `\nIMPORTANT: The viewer (${cleanDisplayNameFromUsername(viewerUsername)}) is asking about ANOTHER person (${matches.map(m => m.person).join(', ')}). Always answer in the THIRD PERSON using their name (e.g. "${matches[0]?.person ?? 'They'} is near …"), NEVER say "You are near …".`,
     matches
   };
 }

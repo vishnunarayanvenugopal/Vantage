@@ -122,7 +122,11 @@ export type OutboxKind =
   | 'eod_summary'
   | 'weekly_digest'
   | 'date_alert'
-  | 'care_alert';
+  | 'care_alert'
+  | 'unresolved_followup'
+  | 'sprint_nudge'
+  | 'odometer_alert'
+  | 'wisdom_reflection';
 
 export type OutboxNotification = {
   id: string;
@@ -1017,7 +1021,11 @@ function mapOutboxRow(row: Record<string, unknown>): OutboxNotification {
     row.kind === 'eod_summary' ||
     row.kind === 'weekly_digest' ||
     row.kind === 'date_alert' ||
-    row.kind === 'care_alert'
+    row.kind === 'care_alert' ||
+    row.kind === 'unresolved_followup' ||
+    row.kind === 'sprint_nudge' ||
+    row.kind === 'odometer_alert' ||
+    row.kind === 'wisdom_reflection'
       ? row.kind
       : 'reminder';
   const status =

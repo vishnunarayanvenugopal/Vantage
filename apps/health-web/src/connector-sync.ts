@@ -5,7 +5,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { readTableSettings, saveTableSettings, settingsConnector, type SettingsConnector } from './table-settings.js';
 import { notifySyncedTableEntry } from './reminder-notifications.js';
-import { listTrackers, saveEntry } from './trackers.js';
+import { listTrackers, reviseTracker, saveEntry, saveTracker, trackerContract, trackerField } from './trackers.js';
 
 /**
  * Generic optional connector sync engine.
@@ -104,7 +104,7 @@ export function parseShortcutMetricPayload(
       retryKey: `${source}:${metricKey}:${onDate}`
     });
   }
-  return samples;
+  return enrichSamplesFromCatalog(samples);
 }
 
 export const connectorExportImportSchema = z.strictObject({
@@ -114,10 +114,58 @@ export const connectorExportImportSchema = z.strictObject({
   timeZone: z.string().trim().min(1).max(64).default('UTC')
 });
 
+type DerivedMetricSpec =
+  | {
+      source: string;
+      outputKey: string;
+      unit?: string;
+      kind: 'sum';
+      inputs: string[];
+    }
+  | {
+      source: string;
+      outputKey: string;
+      unit?: string;
+      kind: 'weighted_score';
+      components: Array<{
+        inputKey: string;
+        floor?: number;
+        target: number;
+        ceiling?: number;
+        direction: 'higher_better' | 'lower_better';
+        share: number;
+      }>;
+    };
+
+type DefaultBindingSpec = {
+  source: string;
+  metricKey: string;
+  matchTableNames: string[];
+  matchFieldNames: string[];
+  fallbackTable?: string;
+  fallbackField?: string;
+  aggregate: 'sum' | 'latest';
+};
+
+type FallbackTableSpec = {
+  name: string;
+  timeField: string;
+  fields: Array<{
+    name: string;
+    label: string;
+    type: string;
+    unit?: string;
+    required?: boolean;
+  }>;
+};
+
 type ConnectorCatalogDoc = {
   version: number;
   disclaimer: string;
   externalAliases?: Record<string, string>;
+  derivedMetrics?: DerivedMetricSpec[];
+  fallbackTables?: Record<string, FallbackTableSpec>;
+  defaultBindings?: DefaultBindingSpec[];
   sources: Array<{
     id: string;
     label: string;
@@ -127,6 +175,84 @@ type ConnectorCatalogDoc = {
     metrics: Array<{ key: string; label: string; unit: string; aggregate: 'sum' | 'latest' }>;
   }>;
 };
+
+export function enrichSamplesFromCatalog(samples: readonly ConnectorSample[]): ConnectorSample[] {
+  if (!samples.length) return [];
+  const catalog = readConnectorCatalog();
+  const specs = catalog.derivedMetrics ?? [];
+  if (!specs.length) return [...samples];
+
+  const out: ConnectorSample[] = [...samples];
+  const bySourceDay = new Map<string, Map<string, ConnectorSample>>();
+  for (const s of samples) {
+    const k = `${s.source}|${s.onDate}`;
+    const m = bySourceDay.get(k) ?? new Map<string, ConnectorSample>();
+    m.set(s.metricKey, s);
+    bySourceDay.set(k, m);
+  }
+
+  for (const [k, dayMap] of bySourceDay.entries()) {
+    const [source, onDate] = k.split('|');
+    if (!source || !onDate) continue;
+    const anchor = [...dayMap.values()][0];
+    if (!anchor) continue;
+
+    for (const spec of specs) {
+      if (spec.source !== source || dayMap.has(spec.outputKey)) continue;
+      if (spec.kind === 'sum') {
+        if (!spec.inputs.every((inp) => dayMap.has(inp))) continue;
+        const total = spec.inputs.reduce((acc, inp) => acc + (dayMap.get(inp)?.value ?? 0), 0);
+        if (!Number.isFinite(total) || total <= 0) continue;
+        const derived: ConnectorSample = {
+          source,
+          metricKey: spec.outputKey,
+          onDate,
+          ...(anchor.atTime ? { atTime: anchor.atTime } : {}),
+          value: Math.round(total * 100) / 100,
+          ...(spec.unit ? { unit: spec.unit } : {}),
+          timeZone: anchor.timeZone,
+          retryKey: `${source}:${spec.outputKey}:${onDate}`
+        };
+        dayMap.set(spec.outputKey, derived);
+        out.push(derived);
+      } else if (spec.kind === 'weighted_score') {
+        let weightedSum = 0;
+        let totalShare = 0;
+        for (const comp of spec.components) {
+          const item = dayMap.get(comp.inputKey);
+          if (!item || !Number.isFinite(item.value) || comp.share <= 0) continue;
+          let ratio = 0;
+          if (comp.direction === 'higher_better') {
+            const floor = comp.floor ?? 0;
+            const span = Math.max(0.001, comp.target - floor);
+            ratio = Math.min(1, Math.max(0, (item.value - floor) / span));
+          } else {
+            const ceiling = comp.ceiling ?? comp.target * 1.5;
+            const span = Math.max(0.001, ceiling - comp.target);
+            ratio = Math.min(1, Math.max(0, (ceiling - item.value) / span));
+          }
+          weightedSum += ratio * comp.share;
+          totalShare += comp.share;
+        }
+        if (totalShare <= 0) continue;
+        const score = Math.max(1, Math.min(100, Math.round((weightedSum / totalShare) * 100)));
+        const derived: ConnectorSample = {
+          source,
+          metricKey: spec.outputKey,
+          onDate,
+          ...(anchor.atTime ? { atTime: anchor.atTime } : {}),
+          value: score,
+          ...(spec.unit ? { unit: spec.unit } : {}),
+          timeZone: anchor.timeZone,
+          retryKey: `${source}:${spec.outputKey}:${onDate}`
+        };
+        dayMap.set(spec.outputKey, derived);
+        out.push(derived);
+      }
+    }
+  }
+  return out;
+}
 
 export function readConnectorCatalog(): ConnectorCatalogDoc {
   return JSON.parse(readFileSync(join(here, 'connector-catalog.json'), 'utf8')) as ConnectorCatalogDoc;
@@ -282,7 +408,7 @@ export function parseConnectorExportPayload(
   if (samples.length === 0) {
     throw new Error('No valid numeric samples found in the import payload.');
   }
-  return samples.slice(0, 200);
+  return enrichSamplesFromCatalog(samples).slice(0, 200);
 }
 
 export async function listConnectorMappings(pool: Pool, workspace: string, owner: string) {
@@ -362,12 +488,89 @@ function localClockInZone(timeZone: string): string {
   }
 }
 
-export async function syncConnectorSamples(
+async function ensureDefaultConnectorMappings(
   pool: Pool,
   workspace: string,
   owner: string,
   samples: readonly ConnectorSample[]
-): Promise<{ synced: number; updated: number; skipped: number }> {
+): Promise<void> {
+  const catalog = readConnectorCatalog();
+  const bindings = catalog.defaultBindings ?? [];
+  const fallbackTables = catalog.fallbackTables ?? {};
+  if (!bindings.length) return;
+
+  let trackers = await listTrackers(pool, workspace, owner);
+  const mappedKeys = new Set<string>();
+  for (const tracker of trackers) {
+    const settings = await readTableSettings(pool, workspace, owner, tracker.id);
+    for (const c of settings.connectors ?? []) {
+      if (c.enabled) mappedKeys.add(`${c.source}:${c.metricKey}`);
+    }
+  }
+
+  for (const sample of samples) {
+    const key = `${sample.source}:${sample.metricKey}`;
+    if (mappedKeys.has(key)) continue;
+    const rule = bindings.find((b) => b.source === sample.source && b.metricKey === sample.metricKey);
+    if (!rule) continue;
+
+    let targetTracker = trackers.find((t) =>
+      rule.matchTableNames.some((n) => n.toLowerCase() === t.name.toLowerCase())
+    );
+    let targetField = targetTracker?.fields.find((f) =>
+      rule.matchFieldNames.some((fn) => fn.toLowerCase() === f.name.toLowerCase())
+    )?.name;
+
+    if ((!targetTracker || !targetField) && rule.fallbackTable && rule.fallbackField) {
+      const fbSpec = fallbackTables[rule.fallbackTable];
+      if (fbSpec) {
+        let fbTracker = trackers.find((t) => t.name.toLowerCase() === fbSpec.name.toLowerCase());
+        if (!fbTracker) {
+          const parsedContract = trackerContract.parse(fbSpec);
+          await saveTracker(pool, workspace, owner, parsedContract);
+          trackers = await listTrackers(pool, workspace, owner);
+          fbTracker = trackers.find((t) => t.name.toLowerCase() === fbSpec.name.toLowerCase());
+        } else if (!fbTracker.fields.some((f) => f.name === rule.fallbackField)) {
+          const fieldSpec = fbSpec.fields.find((f) => f.name === rule.fallbackField);
+          if (fieldSpec) {
+            await reviseTracker(pool, workspace, owner, fbTracker.name, { add: trackerField.parse(fieldSpec) });
+            trackers = await listTrackers(pool, workspace, owner);
+            fbTracker = trackers.find((t) => t.name.toLowerCase() === fbSpec.name.toLowerCase());
+          }
+        }
+        if (fbTracker && fbTracker.fields.some((f) => f.name === rule.fallbackField)) {
+          targetTracker = fbTracker;
+          targetField = rule.fallbackField;
+        }
+      }
+    }
+
+    if (targetTracker && targetField) {
+      await saveConnectorMapping(pool, workspace, owner, targetTracker.name, {
+        source: sample.source,
+        metricKey: sample.metricKey,
+        field: targetField,
+        aggregate: rule.aggregate,
+        enabled: true,
+        approvedAt: new Date().toISOString()
+      });
+      mappedKeys.add(key);
+    }
+  }
+}
+
+export async function syncConnectorSamples(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  rawSamples: readonly ConnectorSample[],
+  options?: { autoProvision?: boolean }
+): Promise<{ synced: number; updated: number; skipped: number; readinessScore?: number }> {
+  const samples = enrichSamplesFromCatalog(rawSamples);
+  if (options?.autoProvision) {
+    await ensureDefaultConnectorMappings(pool, workspace, owner, samples);
+  }
+
   const trackers = await listTrackers(pool, workspace, owner);
   const byKey = new Map<string, Array<{ tracker: (typeof trackers)[number]; connector: SettingsConnector }>>();
 
@@ -387,6 +590,19 @@ export async function syncConnectorSamples(
   let skipped = 0;
   const affectedTrackers = new Map<string, { entryId: string; source: string }>();
 
+  type PendingRowGroup = {
+    tracker: (typeof trackers)[number];
+    source: string;
+    onDate: string;
+    atTime?: string;
+    timeZone: string;
+    rowRetryKey: string;
+    legacyRetryKeys: string[];
+    fieldValues: Record<string, number>;
+    sampleCount: number;
+  };
+  const groupedRows = new Map<string, PendingRowGroup>();
+
   for (const sample of samples) {
     const targets = byKey.get(`${sample.source}:${sample.metricKey}`);
     if (!targets || targets.length === 0) {
@@ -394,25 +610,55 @@ export async function syncConnectorSamples(
       continue;
     }
     for (const { tracker, connector } of targets) {
-      const clockField = tracker.fields.find((f) => f.type === 'time');
-      const clockValue = clockField ? (sample.atTime ?? localClockInZone(sample.timeZone)) : undefined;
-      const values: Record<string, unknown> = {
-        [tracker.timeField]: sample.onDate,
-        ...(clockField && clockValue ? { [clockField.name]: clockValue } : {}),
-        [connector.field]: sample.value
-      };
-      const existing = await pool.query<{ id: string }>(
-        'SELECT id FROM tracker_entries WHERE workspace=$1 AND owner=$2 AND tracker_id=$3 AND retry_key=$4 LIMIT 1',
-        [workspace, owner, tracker.id, sample.retryKey]
-      );
-      if (existing.rows[0]) {
-        await pool.query(
-          'UPDATE tracker_entries SET values = values || $1::jsonb WHERE id=$2',
-          [JSON.stringify(values), existing.rows[0].id]
-        );
-        updated += 1;
-        affectedTrackers.set(tracker.id, { entryId: existing.rows[0].id, source: sample.source });
+      const marker = `:${sample.metricKey}:`;
+      const rowRetryKey = sample.retryKey.includes(marker)
+        ? sample.retryKey.replace(marker, `:${tracker.id}:`)
+        : `${sample.source}:${tracker.id}:${sample.onDate}`;
+      const existingGroup = groupedRows.get(rowRetryKey);
+      if (existingGroup) {
+        existingGroup.fieldValues[connector.field] = sample.value;
+        existingGroup.legacyRetryKeys.push(sample.retryKey);
+        if (!existingGroup.atTime && sample.atTime) existingGroup.atTime = sample.atTime;
+        existingGroup.sampleCount += 1;
       } else {
+        groupedRows.set(rowRetryKey, {
+          tracker,
+          source: sample.source,
+          onDate: sample.onDate,
+          ...(sample.atTime ? { atTime: sample.atTime } : {}),
+          timeZone: sample.timeZone,
+          rowRetryKey,
+          legacyRetryKeys: [sample.retryKey],
+          fieldValues: { [connector.field]: sample.value },
+          sampleCount: 1
+        });
+      }
+    }
+  }
+
+  for (const group of groupedRows.values()) {
+    const { tracker } = group;
+    const clockField = tracker.fields.find((f) => f.type === 'time');
+    const clockValue = clockField ? (group.atTime ?? localClockInZone(group.timeZone)) : undefined;
+    const values: Record<string, unknown> = {
+      [tracker.timeField]: group.onDate,
+      ...(clockField && clockValue ? { [clockField.name]: clockValue } : {}),
+      ...group.fieldValues
+    };
+    const candidateKeys = [group.rowRetryKey, ...group.legacyRetryKeys];
+    const existing = await pool.query<{ id: string }>(
+      'SELECT id FROM tracker_entries WHERE workspace=$1 AND owner=$2 AND tracker_id=$3 AND retry_key = ANY($4::text[]) ORDER BY occurred_at DESC LIMIT 1',
+      [workspace, owner, tracker.id, candidateKeys]
+    );
+    if (existing.rows[0]) {
+      await pool.query(
+        'UPDATE tracker_entries SET values = values || $1::jsonb, retry_key = $2 WHERE id=$3',
+        [JSON.stringify(values), group.rowRetryKey, existing.rows[0].id]
+      );
+      updated += group.sampleCount;
+      affectedTrackers.set(tracker.id, { entryId: existing.rows[0].id, source: group.source });
+    } else {
+      try {
         const saved = await saveEntry(
           pool,
           workspace,
@@ -420,12 +666,14 @@ export async function syncConnectorSamples(
           owner,
           tracker.id,
           values,
-          `${sample.onDate}T${sample.atTime ?? '12:00'}:00.000Z`,
-          sample.timeZone,
-          sample.retryKey
+          `${group.onDate}T${group.atTime ?? '12:00'}:00.000Z`,
+          group.timeZone,
+          group.rowRetryKey
         );
-        synced += 1;
-        affectedTrackers.set(tracker.id, { entryId: saved.id, source: sample.source });
+        synced += group.sampleCount;
+        affectedTrackers.set(tracker.id, { entryId: saved.id, source: group.source });
+      } catch {
+        skipped += group.sampleCount;
       }
     }
   }
@@ -439,5 +687,11 @@ export async function syncConnectorSamples(
     }).catch(() => undefined);
   }
 
-  return { synced, updated, skipped };
+  const readinessSample = samples.find((s) => s.metricKey === 'readiness_score');
+  return {
+    synced,
+    updated,
+    skipped,
+    ...(readinessSample ? { readinessScore: readinessSample.value } : {})
+  };
 }

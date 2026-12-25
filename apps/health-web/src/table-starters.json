@@ -65,13 +65,13 @@
       "timeField": "on_date",
       "fields": [
         { "name": "on_date", "label": "Date", "type": "date", "required": true },
-        { "name": "kind", "label": "Kind", "type": "choice", "required": true, "choices": ["expense", "income", "transfer", "investment"] },
-        { "name": "group", "label": "Group", "type": "text", "required": true },
-        { "name": "category", "label": "Category", "type": "text", "required": true },
+        { "name": "kind", "label": "Kind", "type": "choice", "required": false, "choices": ["expense", "income", "transfer", "investment"] },
+        { "name": "group", "label": "Group", "type": "text", "required": false },
+        { "name": "category", "label": "Category", "type": "text", "required": false },
         { "name": "description", "label": "Description", "type": "text", "required": true },
         { "name": "amount", "label": "Amount", "type": "number", "required": true },
-        { "name": "account", "label": "Account", "type": "text", "required": true },
-        { "name": "status", "label": "Status", "type": "choice", "required": true, "choices": ["posted", "pending", "void"] }
+        { "name": "account", "label": "Account", "type": "text", "required": false },
+        { "name": "status", "label": "Status", "type": "choice", "required": false, "choices": ["posted", "pending", "void"] }
       ],
       "import": {
         "source": { "store": "journal", "domain": "finance", "list": "transactions" },
@@ -194,11 +194,11 @@
       "timeField": "on_date",
       "fields": [
         { "name": "on_date", "label": "Date", "type": "date", "required": true },
-        { "name": "session", "label": "Session", "type": "text", "required": true },
+        { "name": "session", "label": "Session", "type": "text", "required": false },
         { "name": "exercise", "label": "Exercise", "type": "text", "required": true },
-        { "name": "set_n", "label": "Set", "type": "count", "required": true },
-        { "name": "reps", "label": "Reps", "type": "count", "required": true },
-        { "name": "load_kg", "label": "Load", "type": "number", "unit": "kg", "required": true },
+        { "name": "set_n", "label": "Set", "type": "count", "required": false },
+        { "name": "reps", "label": "Reps", "type": "count", "required": false },
+        { "name": "load_kg", "label": "Load", "type": "number", "unit": "kg", "required": false },
         { "name": "load_unit", "label": "Entered as", "type": "choice", "choices": ["kg", "lbs"] },
         { "name": "volume_kg", "label": "Volume", "type": "number", "unit": "kg" },
         { "name": "done", "label": "Done", "type": "boolean" },
@@ -211,7 +211,7 @@
           "Lats", "Traps", "Rhomboids", "Lower back",
           "Abs", "Obliques",
           "Quadriceps", "Hamstrings", "Glutes", "Calves", "Adductors"
-        ], "required": true },
+        ], "required": false },
         { "name": "involvement", "label": "Involvement", "type": "choice", "choices": ["direct", "indirect"] },
         { "name": "side", "label": "Side", "type": "choice", "choices": ["both", "left", "right"] },
         { "name": "notes", "label": "Notes", "type": "text" }

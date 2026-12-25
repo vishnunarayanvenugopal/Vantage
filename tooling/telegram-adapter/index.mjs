@@ -764,6 +764,61 @@ async function deliverPendingOutboxOnce() {
               ]
             ]
           };
+        } else if (item.kind === 'unresolved_followup') {
+          const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
+          const fid = String(vp.followupId || '');
+          const isPendingConfirm = vp.followupKind === 'pending_confirm';
+          html = `💬 <b>${escapeTgHtml(item.title)}</b>${timeBadge}\n\n${escapeTgHtml(item.body || item.title)}`;
+          plain = `💬 ${item.title}\n\n${item.body || item.title}`;
+          replyMarkup = isPendingConfirm
+            ? {
+                inline_keyboard: [
+                  [
+                    { text: '✅ Confirm & Save', callback_data: 'cmd:yes' },
+                    { text: '❌ Discard', callback_data: 'cmd:no' }
+                  ],
+                  ...(fid ? [[{ text: '⏭ Dismiss Follow-Up', callback_data: `fu:d:${fid}` }]] : [])
+                ]
+              }
+            : {
+                inline_keyboard: [
+                  [
+                    ...(fid ? [{ text: '✍️ Reply Answer', callback_data: `fu:r:${fid}` }] : [{ text: '✍️ Reply Answer', callback_data: 'ui:quick_reply' }]),
+                    ...(fid ? [{ text: '⏭ Dismiss', callback_data: `fu:d:${fid}` }] : [])
+                  ]
+                ]
+              };
+        } else if (item.kind === 'wisdom_reflection') {
+          const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
+          const wid = String(vp.wisdomId || '');
+          html = `🧠 <b>${escapeTgHtml(item.title)}</b>\n\n${escapeTgHtml(item.body || item.title)}`;
+          plain = `🧠 ${item.title}\n\n${item.body || item.title}`;
+          replyMarkup = {
+            inline_keyboard: [
+              ...(wid
+                ? [
+                    [
+                      { text: '🎯 Resonated', callback_data: `ws:f:${wid}:resonated` },
+                      { text: '🌱 Will Practice', callback_data: `ws:f:${wid}:practiced` },
+                      { text: '✍️ Reflect', callback_data: `ws:r:${wid}` }
+                    ]
+                  ]
+                : []),
+              [
+                { text: '🧠 Open Wisdom Mentor', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=wisdom` } }
+              ]
+            ]
+          };
+        } else if (item.kind === 'odometer_alert') {
+          html = `🏍 <b>${escapeTgHtml(item.title)}</b>\n\n${escapeTgHtml(item.body || item.title)}`;
+          plain = `🏍 ${item.title}\n\n${item.body || item.title}`;
+          replyMarkup = {
+            inline_keyboard: [
+              [
+                { text: '🏍 Open Journeys & Odometer', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=journeys` } }
+              ]
+            ]
+          };
         } else {
           const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
           const followBadge =
@@ -1082,6 +1137,37 @@ async function transcribeTelegramAudio(buffer, mimeType = 'audio/ogg') {
   return String(resp?.content ?? '').trim();
 }
 
+function extractQrChallengeFromRaw(rawText) {
+  const s = String(rawText || '').trim();
+  if (!s) return null;
+  const m = /(?:[?&]start=qrl_|[?&]qrl=|^qrl_|vantage-qr-login:)([0-9a-f]{16,64})\b/i.exec(s);
+  return m && m[1] ? m[1].toLowerCase() : null;
+}
+
+function extractVantageRelPathFromRawUrl(rawText) {
+  const s = String(rawText || '').trim();
+  if (!/^https?:\/\//i.test(s) || /\s/.test(s)) return null;
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return null;
+  }
+  for (const base of [VANTAGE_PUBLIC_URL, VANTAGE_LOCAL_URL]) {
+    if (!base) continue;
+    try {
+      const b = new URL(base);
+      if (b.host.toLowerCase() === parsed.host.toLowerCase()) {
+        if (parsed.pathname.startsWith('/api/v1/devices/launch')) return '/personal-dashboard';
+        return `${parsed.pathname || '/personal-dashboard'}${parsed.search || ''}${parsed.hash || ''}`;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return null;
+}
+
 async function analyzeTelegramPhoto(buffer, caption, snapshot, mimeType = 'image/jpeg') {
   const ext = mimeType.includes('png') ? 'png' : mimeType.includes('webp') ? 'webp' : 'jpg';
   const tmpImg = join(tmpdir(), `vantage-tg-img-${randomUUID()}.${ext}`);
@@ -1091,6 +1177,14 @@ async function analyzeTelegramPhoto(buffer, caption, snapshot, mimeType = 'image
   try {
     codes = await decodeBarcodesWithZbar(tmpImg);
     for (const c of codes) {
+      const qrl = extractQrChallengeFromRaw(c.value);
+      if (qrl) {
+        return { mode: 'qr_login', challengeId: qrl, summaryForUser: 'Vantage Browser Sign-In QR detected.' };
+      }
+      const relPath = extractVantageRelPathFromRawUrl(c.value);
+      if (relPath) {
+        return { mode: 'website_launch', relativePath: relPath, targetUrl: c.value, summaryForUser: `Vantage page detected (${relPath}).` };
+      }
       barcodeProduct = await lookupOpenFoodFacts(c.value);
       if (barcodeProduct) break;
     }
@@ -1108,10 +1202,11 @@ async function analyzeTelegramPhoto(buffer, caption, snapshot, mimeType = 'image
         role: 'system',
         content: [
           'You inspect an image sent by a user to their personal data-tracking assistant.',
-          'The image may be: (A) a product nutrition/specification table or packaged product label, (B) a QR code or barcode, or (C) a direct photo of items, a display reading, or notes.',
+          'The image may be: (A) a digital 7-segment LCD monitor (such as an Omron blood pressure cuff showing stacked SYS, DIA, PULSE integers) or a multi-row diagnostic/lab sheet, (B) a packaged product nutrition/specification label, (C) a QR code or barcode, or (D) a direct photo of items or notes.',
           'Match extracted field values strictly to the user workspace table schemas provided.',
+          'If the image is a digital meter display (e.g. stacked SYS/DIA/PULSE readings) or tabular report matching a table directly without portion scaling, set mode="direct_structured" and populate "fieldValues" (or "multiRows" if multiple rows) with exact field names from that table.',
           'Return JSON ONLY with shape:',
-          '{"mode":"structured_label"|"direct_turn","table":"matching table name or empty","itemName":"product or item name","basisAmount":number,"basisUnit":"g|ml|serving|scoop|piece|count","servingNote":"e.g. 1 scoop (33g) or per 100g","fieldValues":{"<tableFieldName>":number},"portionStatedInCaption":boolean,"naturalLogCommand":"complete plain-English command to log this item with exact field numbers","summaryForUser":"concise 2-line summary of what was read from the photo/QR/barcode"}'
+          '{"mode":"direct_structured"|"structured_label"|"direct_turn","table":"matching table name or empty","itemName":"reading or item title","basisAmount":number,"basisUnit":"g|ml|serving|scoop|piece|count|reading","servingNote":"optional note","fieldValues":{"<tableFieldName>":number|string},"multiRows":[{"<tableFieldName>":number|string}],"portionStatedInCaption":boolean,"naturalLogCommand":"complete plain-English command to log this reading with exact field numbers","summaryForUser":"concise 2-line summary of what was read"}'
         ].join('\n')
       },
       {
@@ -1140,6 +1235,14 @@ async function analyzeTelegramPhoto(buffer, caption, snapshot, mimeType = 'image
 async function analyzeScannedCode(rawCode, snapshot) {
   const cleanCode = String(rawCode ?? '').trim();
   if (!cleanCode) return null;
+  const qrl = extractQrChallengeFromRaw(cleanCode);
+  if (qrl) {
+    return { mode: 'qr_login', challengeId: qrl, scannedCode: cleanCode, summaryForUser: 'Approve sign-in on browser?' };
+  }
+  const relPath = extractVantageRelPathFromRawUrl(cleanCode);
+  if (relPath) {
+    return { mode: 'website_launch', relativePath: relPath, scannedCode: cleanCode, summaryForUser: `Open ${relPath} signed in` };
+  }
   const barcodeProduct = await lookupOpenFoodFacts(cleanCode);
 
   const codeRes = await spawnVertexJson({
@@ -1430,6 +1533,7 @@ function putAction(kind, payload) {
 function defaultActionKeyboard({
   saved = false,
   hasPending = false,
+  needsAnswer = false,
   clarifyOptions = [],
   exchangeId = '',
   previewId = '',
@@ -1447,6 +1551,8 @@ function defaultActionKeyboard({
         })
       );
     }
+  } else if (needsAnswer && !hasPending && !saved) {
+    extraClarifyRows.push([{ text: '✍️ Tap to Reply & Complete Entry', callback_data: 'ui:quick_reply' }]);
   }
 
   const previewRows = [];
@@ -1797,6 +1903,7 @@ async function runPipelineTurn(chatId, tgUserId, parts, inheritedMsgIdPromise = 
       const kb = defaultActionKeyboard({
         saved: Boolean(turn.saved),
         hasPending: Boolean(turn.hasPending),
+        needsAnswer: !turn.saved && !turn.hasPending && /\?\s*$/.test(rawReply),
         clarifyOptions,
         exchangeId: turn.exchangeId || '',
         previewId,
@@ -2131,6 +2238,51 @@ async function handleIncomingImageScan(chatId, tgUser, linked, fileId, mimeType,
       return;
     }
 
+    if (analyzed.mode === 'qr_login' && analyzed.challengeId) {
+      await promptQrLoginApproval(chatId, linked, analyzed.challengeId, scanMsgId);
+      return;
+    }
+
+    if (analyzed.mode === 'website_launch' && analyzed.relativePath) {
+      await sendWebsiteSessionLaunchButton(chatId, linked, analyzed.relativePath, scanMsgId);
+      return;
+    }
+
+    if (analyzed.mode === 'direct_structured' && analyzed.table && (analyzed.fieldValues || analyzed.multiRows)) {
+      const rowsBatch = Array.isArray(analyzed.multiRows) && analyzed.multiRows.length > 0
+        ? analyzed.multiRows
+        : analyzed.fieldValues && Object.keys(analyzed.fieldValues).length > 0
+          ? [analyzed.fieldValues]
+          : [];
+      if (rowsBatch.length > 0) {
+        const saveAid = putAction('save_structured_scan', {
+          tableName: analyzed.table,
+          rows: rowsBatch,
+          title: analyzed.itemName || analyzed.table
+        });
+        const previewLines = rowsBatch.slice(0, 6).map((r, idx) => {
+          const kv = Object.entries(r)
+            .map(([k, v]) => `${escapeTgHtml(k)}: <b>${escapeTgHtml(String(v))}</b>`)
+            .join(' · ');
+          return rowsBatch.length > 1 ? `${idx + 1}. ${kv}` : kv;
+        });
+        const htmlDirect = [
+          `📷 <b>Extracted for ${escapeTgHtml(analyzed.table)}</b>${analyzed.itemName ? ` · <i>${escapeTgHtml(analyzed.itemName)}</i>` : ''}`,
+          ...previewLines,
+          rowsBatch.length > 6 ? `<i>+${rowsBatch.length - 6} more rows ready</i>` : '',
+          '',
+          `Tap below to log ${rowsBatch.length > 1 ? `all ${rowsBatch.length} rows` : 'this reading'} in 1 tap:`
+        ].filter(Boolean).join('\n');
+        await tgEditRichMessage(chatId, scanMsgId, htmlDirect, htmlDirect.replace(/<[^>]+>/g, ''), {
+          inline_keyboard: [
+            [{ text: `⚡ Instant Save to ${analyzed.table}`, callback_data: `act:${saveAid}` }],
+            [{ text: '❌ Cancel', callback_data: 'ui:dismiss_msg' }]
+          ]
+        });
+        return;
+      }
+    }
+
     if (analyzed.mode === 'structured_label' && !analyzed.portionStatedInCaption && analyzed.itemName) {
       const bAmt = analyzed.basisAmount || 1;
       const bUnit = analyzed.basisUnit || 'serving';
@@ -2181,6 +2333,286 @@ async function handleIncomingImageScan(chatId, tgUser, linked, fileId, mimeType,
     const errText = `Image scan error: ${err instanceof Error ? err.message : 'Please try again.'}`;
     await tgEditRichMessage(chatId, scanMsgId, `⚠️ ${escapeTgHtml(errText)}`, errText);
   }
+}
+
+// ---------------------------------------------------------------------------
+// QR Scan-to-Login, Website Launch, Remaining-Target Solver, Micro-Sprint,
+// Sinking-Fund Runway, Journey Logbook & Daily Wisdom Mentor Flows
+// ---------------------------------------------------------------------------
+async function promptQrLoginApproval(chatId, linked, challengeId, editMsgId = null) {
+  const html = [
+    `🔐 <b>Approve Browser Sign-In?</b>`,
+    '',
+    `Sign in to Vantage on the browser as <b>${escapeTgHtml(linked.username)}</b>?`,
+    `<i>Only approve if you just opened this QR code on your computer or browser.</i>`
+  ].join('\n');
+  const plain = `🔐 Approve Browser Sign-In as ${linked.username}?`;
+  const kb = {
+    inline_keyboard: [
+      [
+        { text: `✅ Approve Sign-In (${linked.username})`, callback_data: `qrl:a:${challengeId}` },
+        { text: '❌ Deny', callback_data: `qrl:d:${challengeId}` }
+      ]
+    ]
+  };
+  if (editMsgId) {
+    await tgEditRichMessage(chatId, editMsgId, html, plain, kb);
+  } else {
+    await tgSendRichMessage(chatId, html, plain, kb);
+  }
+}
+
+async function sendWebsiteSessionLaunchButton(chatId, linked, relativePath = '/personal-dashboard', editMsgId = null) {
+  const cleanRel = String(relativePath || '/personal-dashboard').startsWith('/') ? String(relativePath) : '/personal-dashboard';
+  const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/devices/launch-ticket`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${linked.token}`,
+      'content-type': 'application/json',
+      origin: VANTAGE_LOCAL_URL
+    },
+    body: '{}',
+    signal: AbortSignal.timeout(10_000)
+  }).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => ({})) : {};
+  if (!d?.ticket) {
+    const errTxt = 'Could not mint website session link right now.';
+    if (editMsgId) await tgEditRichMessage(chatId, editMsgId, `⚠️ ${errTxt}`, errTxt);
+    else await tgCall('sendMessage', { chat_id: chatId, text: errTxt });
+    return;
+  }
+  const launchUrl = `${VANTAGE_PUBLIC_URL}/api/v1/devices/launch?ticket=${encodeURIComponent(d.ticket)}&next=${encodeURIComponent(cleanRel)}`;
+  const html = [
+    `🌐 <b>Ready to Open Signed In</b>`,
+    `Account: <b>${escapeTgHtml(linked.username)}</b>`,
+    `Destination: <code>${escapeTgHtml(cleanRel)}</code>`,
+    '',
+    `<i>Single-use session link (valid for 10 minutes):</i>`
+  ].join('\n');
+  const kb = {
+    inline_keyboard: [
+      [{ text: `🌐 Open Website Signed In`, url: launchUrl }]
+    ]
+  };
+  if (editMsgId) {
+    await tgEditRichMessage(chatId, editMsgId, html, `Open ${cleanRel} signed in`, kb);
+  } else {
+    await tgSendRichMessage(chatId, html, `Open ${cleanRel} signed in`, kb);
+  }
+}
+
+async function showRemainingSolverMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/solver?zone=${encodeURIComponent(tz)}`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(10_000)
+  }).catch(() => null);
+  const data = r && r.ok ? await r.json().catch(() => null) : null;
+  if (!data || !data.tableName) {
+    await tgSendRichMessage(
+      chatId,
+      `🧩 <b>Remaining-Target Solver</b>\n\nNo daily numeric goals found yet — set daily goals on a table or open the Mini App.`,
+      'No daily numeric goals found yet.',
+      { inline_keyboard: [[{ text: '🧩 Open Solver in Mini App', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=solver` } }]] }
+    );
+    return;
+  }
+  const hLines = [
+    `🧩 <b>Remaining Today Solver · ${escapeTgHtml(data.tableName)}</b> <i>(${escapeTgHtml(data.localDate)} · ₹0 AI cost)</i>`
+  ];
+  for (const g of (data.gaps || []).slice(0, 6)) {
+    const u = g.unit ? ` ${g.unit}` : '';
+    const statusIcon = g.met ? '✅' : g.overCeiling > 0 ? '⚠️' : '🎯';
+    const remTxt = g.remainingToFloor > 0
+      ? `need +${g.remainingToFloor}${u}`
+      : g.headroomToCeiling != null
+        ? `${g.headroomToCeiling}${u} headroom left`
+        : 'on track';
+    hLines.push(`${statusIcon} <b>${escapeTgHtml(g.label)}:</b> ${g.actual}${u} <i>(${escapeTgHtml(remTxt)})</i>`);
+  }
+  const kbRows = [];
+  if (data.allAlreadyMet) {
+    hLines.push('', '🎉 <b>All daily targets on this table are locked in for today!</b>');
+  } else if (Array.isArray(data.options) && data.options.length > 0) {
+    hLines.push('', '<b>⚡ Exact Combinations From Your Own Staples:</b>');
+    data.options.slice(0, 3).forEach((opt, idx) => {
+      hLines.push(`\n<b>#${idx + 1}. ${escapeTgHtml(opt.title)}</b>\n<code>${escapeTgHtml(opt.totalsLine || opt.fitSummary || '')}</code>`);
+      const aid = putAction('exec_solver_opt', { optionId: opt.optionId, tableName: data.tableName, title: opt.title });
+      kbRows.push([{ text: `✅ Log #${idx + 1}: ${opt.title.slice(0, 34)}`, callback_data: `act:${aid}` }]);
+    });
+  } else {
+    hLines.push('', '<i>Log a few staple items first so the solver can build personalized 1-tap combinations.</i>');
+  }
+  kbRows.push([{ text: '🧩 Open Interactive Solver in Mini App', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=solver` } }]);
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3800), {
+    inline_keyboard: kbRows
+  });
+}
+
+async function showMicroSprintMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/sprints?zone=${encodeURIComponent(tz)}`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(10_000)
+  }).catch(() => null);
+  const data = r && r.ok ? await r.json().catch(() => ({})) : {};
+  const hLines = [
+    `🚀 <b>25-Minute Anti-Stall Micro-Sprint</b>`,
+    `<i>Weekly focused minutes: ${Number(data.weeklyCompletedMinutes || 0)}m · Streak: ${Number(data.streakDays || 0)}d</i>`
+  ];
+  const kbRows = [];
+  if (data.activeSprint) {
+    const sp = data.activeSprint;
+    hLines.push('', `⏱ <b>Active Sprint (${sp.plannedMinutes}m):</b> ${escapeTgHtml(sp.sprintTitle)}`);
+    const doneAid = putAction('complete_sprint', { sprintId: sp.id, sprintTitle: sp.sprintTitle });
+    kbRows.push([{ text: '✅ Complete Sprint & Log Progress', callback_data: `act:${doneAid}` }]);
+  }
+  const cands = Array.isArray(data.stalledCandidates) ? data.stalledCandidates.slice(0, 4) : [];
+  if (cands.length > 0) {
+    hLines.push('', '<b>🎯 Ready to Unstick Today:</b>');
+    cands.forEach((c, idx) => {
+      const parentTxt = c.parentGoal ? ` (${c.parentGoal})` : '';
+      hLines.push(`${idx + 1}. <b>${escapeTgHtml(c.title)}</b><i>${escapeTgHtml(parentTxt)} · ${c.daysStalled}d idle</i>`);
+      const startAid = putAction('start_sprint', {
+        sprintTitle: c.title,
+        goalTitle: c.parentGoal || '',
+        sourceTable: c.tableName,
+        sourceEntryId: c.entryId,
+        plannedMinutes: 25
+      });
+      const splitAid = putAction('split_sprint', {
+        tableName: c.tableName,
+        originalTitle: c.title,
+        parentGoal: c.parentGoal || ''
+      });
+      kbRows.push([
+        { text: `▶ 25m: ${c.title.slice(0, 18)}`, callback_data: `act:${startAid}` },
+        { text: `✂️ 10m Starter`, callback_data: `act:${splitAid}` }
+      ]);
+    });
+  } else if (!data.activeSprint) {
+    hLines.push('', '<i>No stalled action items detected — start any custom 25m sprint in the Mini App!</i>');
+  }
+  kbRows.push([{ text: '🚀 Open Live 25m Sprint Timer', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=sprints` } }]);
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3800), {
+    inline_keyboard: kbRows
+  });
+}
+
+async function showSinkingFundMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/sinking-fund?zone=${encodeURIComponent(tz)}`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(10_000)
+  }).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => null) : null;
+  if (!d) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Unable to load sinking-fund report right now.' });
+    return;
+  }
+  const fmtInr = n => `₹${Math.round(Number(n || 0)).toLocaleString('en-IN')}`;
+  const hLines = [
+    `🛡 <b>Wealth, Liquid Runway &amp; Obligation Sinking Fund</b>`,
+    `• <b>Total Tracked Assets:</b> ${fmtInr(d.totalAssetValue)}`,
+    `• <b>Liquid Balance:</b> ${fmtInr(d.liquidAssetValue)}`,
+    `• <b>Upcoming 12m Obligations:</b> ${fmtInr(d.totalUpcomingObligations)}`,
+    `• <b>Target Sinking-Fund Reserve:</b> <code>${fmtInr(d.monthlySinkingReserveNeeded)}/mo</code> (${fmtInr(d.dailySinkingReserveNeeded)}/day)`
+  ];
+  const obs = Array.isArray(d.upcomingObligations) ? d.upcomingObligations.slice(0, 5) : [];
+  if (obs.length > 0) {
+    hLines.push('', '<b>📅 Upcoming Renewals &amp; Required Pace:</b>');
+    for (const o of obs) {
+      hLines.push(`• <b>${escapeTgHtml(o.title)}</b>: ${fmtInr(o.amount)} due <code>${escapeTgHtml(o.dueDate)}</code> (${o.daysRemaining}d) → <b>${fmtInr(o.monthlyReserve)}/mo</b>`);
+    }
+  }
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3800), {
+    inline_keyboard: [
+      [{ text: '🛡 Open Wealth, Valuations & Runway', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=insights&tab=runway` } }]
+    ]
+  });
+}
+
+async function showJourneysMessage(chatId, linked) {
+  const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/journeys`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(10_000)
+  }).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => ({})) : {};
+  const journeys = Array.isArray(d.journeys) ? d.journeys : [];
+  const watchdogs = Array.isArray(d.watchdogs) ? d.watchdogs : [];
+  const hLines = [`🏍 <b>Journey + Shoot Logbook (Google Maps &amp; Google Photos)</b>`];
+  const kbRows = [];
+  if (journeys.length > 0) {
+    for (const j of journeys.slice(0, 3)) {
+      const dist = j.distanceKm != null ? ` · ${j.distanceKm} km` : '';
+      const mediaCnt = Array.isArray(j.linkedMedia) ? j.linkedMedia.length : 0;
+      hLines.push(
+        '',
+        `• <b>${escapeTgHtml(j.title)}</b> <i>(${escapeTgHtml(j.status)}${escapeTgHtml(dist)} · ${(j.stops || []).length} stops · ${mediaCnt} Google Photos items)</i>`
+      );
+      if (j.googleMapsRouteUrl) {
+        kbRows.push([{ text: `🗺 Google Maps Route: ${j.title.slice(0, 22)}`, url: j.googleMapsRouteUrl }]);
+      }
+      if (j.googlePhotosAlbumUrl) {
+        kbRows.push([{ text: `📸 Google Photos Album: ${j.title.slice(0, 22)}`, url: j.googlePhotosAlbumUrl }]);
+      }
+    }
+  } else {
+    hLines.push('', '<i>No journeys started yet — start a Himalayan 450 ride or travel shoot logbook in the Mini App!</i>');
+  }
+  if (watchdogs.length > 0) {
+    hLines.push('', '<b>🔧 Odometer Maintenance Watchdogs:</b>');
+    for (const w of watchdogs.slice(0, 4)) {
+      const icon = w.status === 'overdue' ? '🚨' : w.status === 'due_soon' ? '⚠️' : '✅';
+      hLines.push(`${icon} <b>${escapeTgHtml(w.assetName)} · ${escapeTgHtml(w.serviceLabel)}:</b> ${w.currentKm} / ${w.nextDueKm} km <i>(${w.remainingKm} km left)</i>`);
+    }
+  }
+  kbRows.push([{ text: '🏍 Open Journeys, Maps & Google Photos', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=journeys` } }]);
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3800), {
+    inline_keyboard: kbRows
+  });
+}
+
+async function showDailyWisdomMessage(chatId, linked, forceRefresh = false) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const endpoint = forceRefresh
+    ? `${VANTAGE_LOCAL_URL}/api/v1/wisdom/refresh?zone=${encodeURIComponent(tz)}`
+    : `${VANTAGE_LOCAL_URL}/api/v1/wisdom?zone=${encodeURIComponent(tz)}`;
+  const r = await fetch(endpoint, {
+    method: forceRefresh ? 'POST' : 'GET',
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(25_000)
+  }).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => ({})) : {};
+  const w = d.today;
+  if (!w) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Could not generate daily wisdom reflection right now.' });
+    return;
+  }
+  const hLines = [
+    `🧠 <b>Daily Wisdom &amp; Mental Reflection · ${escapeTgHtml(w.theme)}</b>`,
+    '',
+    `🪞 <b>What Your Actions Show:</b>\n${escapeTgHtml(w.observation)}`,
+    '',
+    `🧭 <b>Wisdom Principle:</b>\n${escapeTgHtml(w.wisdomPrinciple)}`,
+    '',
+    `❓ <b>Question to Sit With Today:</b>\n<i>${escapeTgHtml(w.reflectionQuestion)}</i>`,
+    '',
+    `🌱 <b>Today's Micro-Experiment:</b>\n${escapeTgHtml(w.microExperiment)}`
+  ];
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), hLines.join('\n').replace(/<[^>]+>/g, '').slice(0, 3800), {
+    inline_keyboard: [
+      [
+        { text: '🎯 Resonated', callback_data: `ws:f:${w.id}:resonated` },
+        { text: '🌱 Practiced', callback_data: `ws:f:${w.id}:practiced` },
+        { text: '✍️ Reflect', callback_data: `ws:r:${w.id}` }
+      ],
+      [
+        { text: '🔄 Fresh Lens', callback_data: 'ui:wisdom_refresh' },
+        { text: '🧠 Open Wisdom Journal', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=wisdom` } }
+      ]
+    ]
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -2473,10 +2905,282 @@ async function handleCallbackQuery(cb) {
     return;
   }
 
+  if (data === 'ui:dismiss_msg') {
+    if (cb.message?.message_id) {
+      await tgDeleteMessage(chatId, cb.message.message_id).catch(() => null);
+    }
+    return;
+  }
+
+  if (data === 'ui:quick_reply') {
+    pendingPrompts.set(chatId, {
+      expiresAt: Date.now() + 15 * 60_000,
+      buildCommand: txt => txt
+    });
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text: 'Type your reply below to finish logging your entry:',
+      reply_markup: { force_reply: true, selective: true }
+    });
+    return;
+  }
+
+  if (data === 'ui:wisdom_refresh') {
+    await sendTyping(chatId);
+    await showDailyWisdomMessage(chatId, linked, true);
+    return;
+  }
+
+  if (data.startsWith('qrl:')) {
+    const [, action, challengeId] = data.split(':');
+    const msgId = cb.message?.message_id;
+    if (!challengeId) return;
+    if (action === 'd') {
+      await fetch(`${VANTAGE_LOCAL_URL}/api/v1/auth/qr/deny`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({ challengeId }),
+        signal: AbortSignal.timeout(8_000)
+      }).catch(() => null);
+      if (msgId) {
+        await tgEditRichMessage(chatId, msgId, '❌ <b>Declined browser sign-in request.</b>', 'Declined browser sign-in.', { inline_keyboard: [] });
+      }
+      return;
+    }
+    const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/auth/qr/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${linked.token}`,
+        'content-type': 'application/json',
+        origin: VANTAGE_LOCAL_URL
+      },
+      body: JSON.stringify({ challengeId }),
+      signal: AbortSignal.timeout(8_000)
+    }).catch(() => null);
+    const res = r ? await r.json().catch(() => ({})) : {};
+    if (r?.ok && res.ok) {
+      const okHtml = `✅ <b>Browser signed in as ${escapeTgHtml(linked.username)}!</b>\n<i>Your browser window is opening ${escapeTgHtml(res.nextPath || '/personal-dashboard')} automatically.</i>`;
+      if (msgId) await tgEditRichMessage(chatId, msgId, okHtml, `Browser signed in as ${linked.username}!`, { inline_keyboard: [] });
+      else await tgSendRichMessage(chatId, okHtml, `Browser signed in as ${linked.username}!`);
+    } else {
+      const errMsg = res.error || 'QR code expired — click Refresh QR on the browser.';
+      if (msgId) await tgEditRichMessage(chatId, msgId, `⚠️ ${escapeTgHtml(errMsg)}`, errMsg, { inline_keyboard: [] });
+      else await tgCall('sendMessage', { chat_id: chatId, text: errMsg });
+    }
+    return;
+  }
+
+  if (data.startsWith('fu:')) {
+    const [, action, fid] = data.split(':');
+    const msgId = cb.message?.message_id;
+    if (!fid) return;
+    if (action === 'd') {
+      await fetch(`${VANTAGE_LOCAL_URL}/api/v1/followups/resolve`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({ id: fid, action: 'dismissed' }),
+        signal: AbortSignal.timeout(8_000)
+      }).catch(() => null);
+      if (msgId) {
+        await tgEditRichMessage(chatId, msgId, '⏭ <i>Follow-up dismissed.</i>', 'Follow-up dismissed.', { inline_keyboard: [] });
+      }
+      return;
+    }
+    if (action === 'r') {
+      pendingPrompts.set(chatId, {
+        expiresAt: Date.now() + 15 * 60_000,
+        buildCommand: txt => txt
+      });
+      await tgCall('sendMessage', {
+        chat_id: chatId,
+        text: 'Reply with the missing detail below and Vantage will complete your entry:',
+        reply_markup: { force_reply: true, selective: true }
+      });
+      return;
+    }
+  }
+
+  if (data.startsWith('ws:')) {
+    const parts = data.split(':');
+    const mode = parts[1];
+    const wid = parts[2];
+    if (!wid) return;
+    if (mode === 'f') {
+      const fb = parts[3] || 'resonated';
+      await fetch(`${VANTAGE_LOCAL_URL}/api/v1/wisdom/feedback`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({ id: wid, feedback: fb }),
+        signal: AbortSignal.timeout(8_000)
+      }).catch(() => null);
+      await tgCall('sendMessage', {
+        chat_id: chatId,
+        text: fb === 'practiced'
+          ? '🌱 Logged as practiced! Your Wisdom Mentor will build on this tomorrow.'
+          : '🎯 Noted that this insight resonated — shaping future daily reflections around it.'
+      });
+      return;
+    }
+    if (mode === 'r') {
+      pendingPrompts.set(chatId, {
+        expiresAt: Date.now() + 20 * 60_000,
+        kind: 'wisdom_reflection_reply',
+        wisdomId: wid
+      });
+      await tgCall('sendMessage', {
+        chat_id: chatId,
+        text: 'Write 1–3 honest lines on today’s reflection question:',
+        reply_markup: { force_reply: true, selective: true }
+      });
+      return;
+    }
+  }
+
   if (data.startsWith('act:')) {
     const rec = actionCache.get(data.slice(4));
     if (!rec) {
       await tgCall('sendMessage', { chat_id: chatId, text: 'That button expired — tap Quick Log or Align for fresh options.' });
+      return;
+    }
+    if (rec.kind === 'save_structured_scan') {
+      const tz = linked.timeZone || DEFAULT_TZ;
+      const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/connectors/quick-structured`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({
+          tableName: rec.payload.tableName,
+          rows: rec.payload.rows,
+          timeZone: tz
+        }),
+        signal: AbortSignal.timeout(10_000)
+      }).catch(() => null);
+      const res = r && r.ok ? await r.json().catch(() => null) : null;
+      const msgId = cb.message?.message_id;
+      if (res?.ok) {
+        const txt = `✅ <b>Saved ${res.insertedCount} reading${res.insertedCount === 1 ? '' : 's'} to ${escapeTgHtml(res.tableName)}!</b>`;
+        if (msgId) await tgEditRichMessage(chatId, msgId, txt, `Saved to ${res.tableName}!`, defaultActionKeyboard({ saved: true }));
+        else await tgSendRichMessage(chatId, txt, `Saved to ${res.tableName}!`, defaultActionKeyboard({ saved: true }));
+      } else {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Could not instant-save — forwarding through chat assistant…' });
+        enqueueCoalescedTurn(chatId, tgUser.id, `Log in ${rec.payload.tableName}: ${JSON.stringify(rec.payload.rows)}`, { immediate: true });
+      }
+      return;
+    }
+    if (rec.kind === 'exec_solver_opt') {
+      const tz = linked.timeZone || DEFAULT_TZ;
+      const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/solver/execute`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({
+          optionId: rec.payload.optionId,
+          tableName: rec.payload.tableName,
+          timeZone: tz
+        }),
+        signal: AbortSignal.timeout(10_000)
+      }).catch(() => null);
+      const res = r && r.ok ? await r.json().catch(() => null) : null;
+      if (res?.ok) {
+        await tgSendRichMessage(
+          chatId,
+          `✅ <b>${escapeTgHtml(res.headline)}</b>`,
+          res.headline,
+          defaultActionKeyboard({ saved: true })
+        );
+      } else {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'Could not log that solver option — run /solve for fresh options.' });
+      }
+      return;
+    }
+    if (rec.kind === 'start_sprint') {
+      const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/sprints/start`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify(rec.payload),
+        signal: AbortSignal.timeout(8_000)
+      }).catch(() => null);
+      const res = r && r.ok ? await r.json().catch(() => null) : null;
+      if (res?.sprint) {
+        const doneAid = putAction('complete_sprint', { sprintId: res.sprint.id, sprintTitle: res.sprint.sprintTitle });
+        await tgSendRichMessage(
+          chatId,
+          `⏱ <b>25-Minute Sprint Started:</b> ${escapeTgHtml(res.sprint.sprintTitle)}\n<i>Zero perfectionism — just 25 focused minutes, then tap Complete below!</i>`,
+          `25m Sprint started: ${res.sprint.sprintTitle}`,
+          {
+            inline_keyboard: [
+              [{ text: '✅ Complete Sprint', callback_data: `act:${doneAid}` }],
+              [{ text: '🚀 Open Live Countdown Timer', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=sprints` } }]
+            ]
+          }
+        );
+      }
+      return;
+    }
+    if (rec.kind === 'split_sprint') {
+      const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/sprints/split`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({ ...rec.payload, timeZone: linked.timeZone || DEFAULT_TZ }),
+        signal: AbortSignal.timeout(8_000)
+      }).catch(() => null);
+      const res = r && r.ok ? await r.json().catch(() => null) : null;
+      if (res?.sprint) {
+        const doneAid = putAction('complete_sprint', { sprintId: res.sprint.id, sprintTitle: res.sprint.sprintTitle });
+        await tgSendRichMessage(
+          chatId,
+          `✂️ <b>10-Minute Starter Sprint Live:</b> ${escapeTgHtml(res.sprint.sprintTitle)}`,
+          `10m Starter Sprint: ${res.sprint.sprintTitle}`,
+          { inline_keyboard: [[{ text: '✅ Mark 10m Starter Done', callback_data: `act:${doneAid}` }]] }
+        );
+      }
+      return;
+    }
+    if (rec.kind === 'complete_sprint') {
+      const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/sprints/complete`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: VANTAGE_LOCAL_URL
+        },
+        body: JSON.stringify({ sprintId: rec.payload.sprintId, sprintTitle: rec.payload.sprintTitle, markSourceDone: true }),
+        signal: AbortSignal.timeout(8_000)
+      }).catch(() => null);
+      const res = r && r.ok ? await r.json().catch(() => null) : null;
+      if (res?.ok) {
+        await tgSendRichMessage(
+          chatId,
+          `🎉 <b>Sprint Completed:</b> ${escapeTgHtml(rec.payload.sprintTitle || 'Focused Sprint')}${res.updatedSourceRow ? '\n✅ <i>Source action marked Done!</i>' : ''}`,
+          `Sprint completed: ${rec.payload.sprintTitle || 'Focused Sprint'}`
+        );
+      }
       return;
     }
     if (rec.kind === 'run_target_eval') {
@@ -2631,6 +3335,19 @@ async function handleMessage(msg) {
     const arg = rest.join(' ').trim();
 
     if (cmd === '/start' || cmd === '/pair') {
+      const qrlId = extractQrChallengeFromRaw(arg);
+      if (qrlId) {
+        const linkedForQr = getLinkedUser(tgUser.id);
+        if (!linkedForQr) {
+          await tgCall('sendMessage', {
+            chat_id: chatId,
+            text: 'Link your Telegram account to Vantage first (/pair <6-digit-code>), then scan the browser QR code again to sign in.'
+          });
+          return;
+        }
+        await promptQrLoginApproval(chatId, linkedForQr, qrlId);
+        return;
+      }
       const cleanArg = arg.replace(/^link[_-]?/i, '');
       await handlePairingCommand(chatId, tgUser, cleanArg);
       return;
@@ -2719,6 +3436,37 @@ async function handleMessage(msg) {
       await showInsightsAndForecastsMessage(chatId, linked);
       return;
     }
+    if (cmd === '/solve' || cmd === '/solver') {
+      await reactSeen(chatId, msg.message_id);
+      await showRemainingSolverMessage(chatId, linked);
+      return;
+    }
+    if (cmd === '/sprint' || cmd === '/sprints') {
+      await reactSeen(chatId, msg.message_id);
+      await showMicroSprintMessage(chatId, linked);
+      return;
+    }
+    if (cmd === '/runway' || cmd === '/wealth' || cmd === '/sinking') {
+      await reactSeen(chatId, msg.message_id);
+      await showSinkingFundMessage(chatId, linked);
+      return;
+    }
+    if (cmd === '/journey' || cmd === '/journeys' || cmd === '/ride') {
+      await reactSeen(chatId, msg.message_id);
+      await showJourneysMessage(chatId, linked);
+      return;
+    }
+    if (cmd === '/wisdom' || cmd === '/mind' || cmd === '/reflect') {
+      await reactSeen(chatId, msg.message_id);
+      await showDailyWisdomMessage(chatId, linked, false);
+      return;
+    }
+    if (cmd === '/web' || cmd === '/browser' || cmd === '/login') {
+      await reactSeen(chatId, msg.message_id);
+      const rel = extractVantageRelPathFromRawUrl(arg) || (arg.startsWith('/') ? arg : '/personal-dashboard');
+      await sendWebsiteSessionLaunchButton(chatId, linked, rel);
+      return;
+    }
     if (cmd === '/undo') {
       await reactSeen(chatId, msg.message_id);
       enqueueCoalescedTurn(chatId, tgUser.id, 'undo', { immediate: true });
@@ -2773,6 +3521,24 @@ async function handleMessage(msg) {
   if (promptState && text) {
     pendingPrompts.delete(chatId);
     if (Date.now() < promptState.expiresAt) {
+      if (promptState.kind === 'wisdom_reflection_reply' && promptState.wisdomId) {
+        await fetch(`${VANTAGE_LOCAL_URL}/api/v1/wisdom/feedback`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: VANTAGE_LOCAL_URL
+          },
+          body: JSON.stringify({ id: promptState.wisdomId, feedback: 'reflected', userReflection: text }),
+          signal: AbortSignal.timeout(8_000)
+        }).catch(() => null);
+        await tgSendRichMessage(
+          chatId,
+          `🧠 <b>Saved to your Wisdom Journal.</b>\n<i>Your reflection will help tailor tomorrow's guidance.</i>`,
+          'Saved to your Wisdom Journal.'
+        );
+        return;
+      }
       if (promptState.kind === 'target_align_objective') {
         await runTelegramTargetAlignment(chatId, linked, text);
         return;
@@ -2841,8 +3607,18 @@ async function handleMessage(msg) {
     return;
   }
 
-  // Instant response for single-message capability inquiry, or rapid-fire coalescing for normal chat
+  // Instant response for QR login string, pasted Vantage website URL, single-message capability inquiry, or rapid-fire coalescing
   if (text) {
+    const pastedQrl = extractQrChallengeFromRaw(text);
+    if (pastedQrl) {
+      await promptQrLoginApproval(chatId, linked, pastedQrl);
+      return;
+    }
+    const pastedSitePath = extractVantageRelPathFromRawUrl(text);
+    if (pastedSitePath) {
+      await sendWebsiteSessionLaunchButton(chatId, linked, pastedSitePath);
+      return;
+    }
     const isShortInstant = /^(yes|no|cancel|undo)$/i.test(text) || isPureCapabilityInquiry(text);
     enqueueCoalescedTurn(chatId, tgUser.id, text, { immediate: isShortInstant });
   }
@@ -2892,15 +3668,18 @@ async function startPollingLoop() {
     {
       commands: [
         { command: 'status', description: 'Visual progress card for today' },
+        { command: 'solve', description: '1-tap Remaining-Target Solver (₹0 AI cost)' },
+        { command: 'sprint', description: '25-minute anti-stall Micro-Sprint for goals' },
+        { command: 'wisdom', description: 'Daily behavioural analysis & Wisdom Mentor' },
+        { command: 'journey', description: 'Journey + Shoot Logbook (Google Maps & Photos)' },
+        { command: 'runway', description: 'Net worth, liquid cash & obligation sinking fund' },
+        { command: 'web', description: 'Open Vantage website signed into your session' },
         { command: 'log', description: '1-tap guided logging & progression buttons' },
-        { command: 'reminders', description: 'View, test, pause or add scheduled reminders' },
+        { command: 'reminders', description: 'View, test, pause or add repeating reminders' },
         { command: 'location', description: 'Family location sharing & live GPS status' },
         { command: 'align', description: 'Evaluate & realign targets or change objective' },
         { command: 'help', description: 'QR/barcode scan, photo, voice & Mini App guide' },
-        { command: 'undo', description: 'Undo last saved entry' },
-        { command: 'pair', description: 'Link your Vantage account (/pair 123456)' },
-        { command: 'whoami', description: 'Show linked Vantage account' },
-        { command: 'unlink', description: 'Disconnect this Telegram account' }
+        { command: 'undo', description: 'Undo last saved entry' }
       ]
     },
     10_000

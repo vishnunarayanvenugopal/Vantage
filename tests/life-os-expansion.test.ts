@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import {
+  approveQrLoginChallenge,
+  consumeApprovedQrLoginChallenge,
+  createQrLoginChallenge,
+  denyQrLoginChallenge,
+  encodeQrMatrix,
+  extractQrChallengeId,
+  extractVantageRelativePathFromUrl,
+  renderQrSvg
+} from '../apps/health-web/src/qr-login.js';
+import { looksLikeClarifyingQuestion } from '../apps/health-web/src/unresolved-followup.js';
+import { extractQuickCaptureFields } from '../apps/health-web/src/sinking-fund.js';
+import {
+  buildGoogleMapsEmbedUrl,
+  buildGoogleMapsPinUrl,
+  buildGoogleMapsRouteUrl,
+  extractJpegExifMetadata,
+  haversineKm,
+  validateGooglePhotosAlbumUrl
+} from '../apps/health-web/src/journey-logbook.js';
+import { enrichSamplesFromCatalog, parseShortcutMetricPayload } from '../apps/health-web/src/connector-sync.js';
+
+describe('bidirectional QR scan-to-login & website session bridge', () => {
+  it('encodes scannable QR SVG and enforces single-use challenge lifecycle', () => {
+    const ch = createQrLoginChallenge({
+      botUsername: 'Vantage360bot',
+      publicOrigin: 'https://workspace.example.org',
+      nextPath: '/personal-dashboard#boards',
+      userAgent: 'Macintosh Safari'
+    });
+    expect(ch.svg).toContain('<svg');
+    expect(encodeQrMatrix(ch.qrUrl).length).toBeGreaterThanOrEqual(29);
+    expect(renderQrSvg('hello')).toContain('path d=');
+
+    expect(extractQrChallengeId(ch.qrUrl)).toBe(ch.challengeId);
+    expect(extractQrChallengeId(ch.rawCode)).toBe(ch.challengeId);
+
+    // Pending before approval
+    expect(consumeApprovedQrLoginChallenge(ch.challengeId).status).toBe('pending');
+
+    // Approve from linked device
+    const approved = approveQrLoginChallenge(ch.challengeId, {
+      username: 'reader_one',
+      workspace: 'personal-reader'
+    });
+    expect(approved.ok).toBe(true);
+
+    // First poll consumes atomically; second poll cannot replay
+    const firstPoll = consumeApprovedQrLoginChallenge(ch.challengeId);
+    expect(firstPoll.status).toBe('approved');
+    expect(firstPoll.approvedBy?.username).toBe('reader_one');
+    expect(firstPoll.nextPath).toBe('/personal-dashboard#boards');
+
+    const replayPoll = consumeApprovedQrLoginChallenge(ch.challengeId);
+    expect(replayPoll.status).toBe('consumed');
+  });
+
+  it('supports denying a QR login challenge and extracting safe relative website paths', () => {
+    const ch = createQrLoginChallenge({
+      publicOrigin: 'https://workspace.example.org',
+      nextPath: '//evil.example.com'
+    });
+    // Protocol-relative redirect attempts fall back to /personal-dashboard
+    expect(ch.nextPath).toBe('/personal-dashboard');
+    expect(denyQrLoginChallenge(ch.challengeId)).toBe(true);
+    expect(consumeApprovedQrLoginChallenge(ch.challengeId).status).toBe('denied');
+
+    const rel = extractVantageRelativePathFromUrl(
+      'https://workspace.example.org/personal-dashboard?tab=Reading#charts',
+      ['https://workspace.example.org']
+    );
+    expect(rel).toBe('/personal-dashboard?tab=Reading#charts');
+    expect(
+      extractVantageRelativePathFromUrl('https://other.example.org/page', ['https://workspace.example.org'])
+    ).toBeNull();
+  });
+});
+
+describe('unresolved clarifying question detector', () => {
+  it('flags unanswered clarifying prompts when no rows were saved and ignores saved confirmations', () => {
+    expect(
+      looksLikeClarifyingQuestion(
+        'Read 40 pages of Dune and 20 pages of Foundation',
+        'Which shelf should I file those two reading entries under?',
+        false
+      )
+    ).toBe(true);
+
+    expect(
+      looksLikeClarifyingQuestion(
+        'Read 40 pages of Dune on Sci-Fi shelf',
+        'Saved 40 pages to Reading. Anything else today?',
+        true
+      )
+    ).toBe(false);
+  });
+});
+
+describe('quick transaction text parser', () => {
+  it('extracts numeric amount, direction, and counterparty from SMS/UPI strings', () => {
+    const out = extractQuickCaptureFields('Paid Rs. 340.50 to Corner Bookshop via UPI ref 401922');
+    expect(out).not.toBeNull();
+    expect(out?.amount).toBe(340.5);
+    expect(out?.direction).toBe('outflow');
+    expect(out?.counterparty).toContain('Corner Bookshop');
+
+    const inflow = extractQuickCaptureFields('Credited INR 12,500 from Studio Client');
+    expect(inflow?.amount).toBe(12500);
+    expect(inflow?.direction).toBe('inflow');
+  });
+});
+
+describe('journey logbook Google Maps, Google Photos & binary JPEG EXIF parser', () => {
+  it('builds Google Maps pin, embed, and multi-stop route URLs and validates Google Photos albums', () => {
+    expect(buildGoogleMapsPinUrl(12.9716, 77.5946)).toContain('12.971600,77.594600');
+    expect(buildGoogleMapsEmbedUrl(12.9716, 77.5946)).toContain('output=embed');
+    const route = buildGoogleMapsRouteUrl([
+      { latitude: 12.9716, longitude: 77.5946 },
+      { latitude: 13.3702, longitude: 77.6835 }
+    ]);
+    expect(route).toContain('origin=12.971600%2C77.594600');
+    expect(route).toContain('destination=13.370200%2C77.683500');
+    expect(haversineKm(12.9716, 77.5946, 13.3702, 77.6835)).toBeGreaterThan(40);
+    expect(validateGooglePhotosAlbumUrl('https://photos.app.goo.gl/AbCdEf123456')).toBe(
+      'https://photos.app.goo.gl/AbCdEf123456'
+    );
+    expect(() => validateGooglePhotosAlbumUrl('https://evil.example.com/album')).toThrow();
+  });
+
+  it('gracefully returns null metadata on non-EXIF buffers', () => {
+    const meta = extractJpegExifMetadata(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    expect(meta.latitude).toBeNull();
+    expect(meta.longitude).toBeNull();
+  });
+});
+
+describe('catalog-driven derived metrics & morning readiness score', () => {
+  it('computes readiness_score and total_energy_burned from shortcut batch payloads', () => {
+    const samples = parseShortcutMetricPayload({
+      source: 'apple-health',
+      onDate: '2026-12-25',
+      atTime: '07:30',
+      timeZone: 'Asia/Kolkata',
+      metrics: {
+        active_energy: 800,
+        resting_energy: 1750,
+        sleep_hours: 7.75,
+        hrv: 60,
+        resting_heart_rate: 54
+      }
+    });
+    const byKey = new Map(samples.map(s => [s.metricKey, s.value]));
+    expect(byKey.get('total_energy_burned')).toBe(2550);
+    expect(byKey.get('readiness_score')).toBe(100);
+    // Idempotent when enriched again
+    expect(enrichSamplesFromCatalog(samples).length).toBe(samples.length);
+  });
+});

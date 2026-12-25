@@ -191,7 +191,7 @@ export async function loadPendingRow(pool: Pool, workspace: string): Promise<{ p
 
 /** Every waiting change of a workspace, oldest first. */
 export async function loadPendingRows(pool: Pool, workspace: string): Promise<Array<{ pending: Pending; tableKey: string; threadId?: string }>> {
-  const { rows } = await pool.query('SELECT kind, payload, table_key, thread_id FROM conversation_pending WHERE workspace=$1 AND updated_at > now() - interval \'20 minutes\' ORDER BY updated_at ASC', [workspace]);
+  const { rows } = await pool.query('SELECT kind, payload, table_key, thread_id FROM conversation_pending WHERE workspace=$1 AND updated_at > now() - interval \'180 minutes\' ORDER BY updated_at ASC', [workspace]);
   return rows.flatMap(row => {
     const pending = decodePendingRow(row.kind, row.payload);
     if (!pending) return [];
@@ -200,7 +200,7 @@ export async function loadPendingRows(pool: Pool, workspace: string): Promise<Ar
 }
 
 export async function loadPendingByKey(pool: Pool, workspace: string, tableKey: string): Promise<Pending | undefined> {
-  const { rows } = await pool.query('SELECT kind, payload FROM conversation_pending WHERE workspace=$1 AND table_key=$2 AND updated_at > now() - interval \'20 minutes\'', [workspace, tableKey]);
+  const { rows } = await pool.query('SELECT kind, payload FROM conversation_pending WHERE workspace=$1 AND table_key=$2 AND updated_at > now() - interval \'180 minutes\'', [workspace, tableKey]);
   const row = rows[0];
   if (!row) return undefined;
   return decodePendingRow(row.kind, row.payload);
@@ -236,8 +236,8 @@ export async function savePending(pool: Pool, workspace: string, owner: string, 
   );
 }
 
-/** A change nobody confirmed for 20 minutes is dropped, so a stray yes later cannot apply it. */
-export const pendingLifetimeMinutes = 20;
+/** A change nobody confirmed for 180 minutes is dropped, giving plenty of time for gym/meeting follow-up nudges. */
+export const pendingLifetimeMinutes = 180;
 
 export async function clearPending(pool: Pool, workspace: string, tableKey?: string) {
   if (tableKey) await pool.query('DELETE FROM conversation_pending WHERE workspace=$1 AND table_key=$2', [workspace, tableKey]);

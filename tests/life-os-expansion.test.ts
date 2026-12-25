@@ -9,6 +9,7 @@ import {
   extractVantageRelativePathFromUrl,
   renderQrSvg
 } from '../apps/health-web/src/qr-login.js';
+import { buildDailyRouteTimeline } from '../apps/health-web/src/location-sharing.js';
 import { looksLikeClarifyingQuestion } from '../apps/health-web/src/unresolved-followup.js';
 import { extractQuickCaptureFields } from '../apps/health-web/src/sinking-fund.js';
 import {
@@ -244,5 +245,57 @@ describe('iOS Shortcut GPS coordinates, quick-capture & notification batch parsi
     } finally {
       srv.close();
     }
+  });
+});
+
+describe('daily route timeline builder', () => {
+  const pt = (lat: number, lon: number, place: string, at: string) => ({
+    latitude: lat,
+    longitude: lon,
+    placeText: place,
+    areaText: place,
+    cityText: '',
+    recordedAt: at
+  });
+
+  it('groups nearby breadcrumbs into stops with dwell minutes', () => {
+    const tl = buildDailyRouteTimeline(
+      [
+        pt(10, 20, 'Alpha', '2026-01-05T03:00:00.000Z'),
+        pt(10.0001, 20.0001, 'Alpha', '2026-01-05T03:30:00.000Z'),
+        pt(10.02, 20, 'Beta', '2026-01-05T04:00:00.000Z'),
+        pt(10.02, 20, 'Beta', '2026-01-05T04:20:00.000Z')
+      ],
+      '2026-01-05'
+    );
+    expect(tl.localDate).toBe('2026-01-05');
+    expect(tl.pointsCount).toBe(4);
+    expect(tl.stopCount).toBe(2);
+    expect(tl.stops[0]!.placeText).toBe('Alpha');
+    expect(tl.stops[0]!.pointCount).toBe(2);
+    expect(tl.stops[0]!.dwellMinutes).toBe(60);
+    expect(tl.stops[1]!.dwellMinutes).toBe(20);
+  });
+
+  it('computes haversine distance (0.02 deg latitude is about 2.22 km)', () => {
+    const tl = buildDailyRouteTimeline([
+      pt(10, 20, 'A', '2026-01-05T03:00:00.000Z'),
+      pt(10.02, 20, 'B', '2026-01-05T04:00:00.000Z')
+    ]);
+    expect(tl.totalDistanceKm).toBeGreaterThan(2.2);
+    expect(tl.totalDistanceKm).toBeLessThan(2.25);
+  });
+
+  it('builds a Google Maps route URL, and null for no points', () => {
+    const tl = buildDailyRouteTimeline([
+      pt(10, 20, 'A', '2026-01-05T03:00:00.000Z'),
+      pt(10.02, 20, 'B', '2026-01-05T04:00:00.000Z'),
+      pt(10.04, 20, 'C', '2026-01-05T05:00:00.000Z')
+    ]);
+    expect(tl.mapsRouteUrl).toContain('https://www.google.com/maps/dir/?api=1');
+    expect(tl.mapsRouteUrl).toContain('origin=10.000000%2C20.000000');
+    expect(tl.mapsRouteUrl).toContain('waypoints=');
+    expect(buildDailyRouteTimeline([]).mapsRouteUrl).toBeNull();
+    expect(buildDailyRouteTimeline([]).stopCount).toBe(0);
   });
 });

@@ -2713,6 +2713,54 @@ async function showDailyWisdomMessage(chatId, linked, forceRefresh = false) {
   });
 }
 
+async function showRouteTimelineMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const headers = { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL };
+  const [rr, pr] = await Promise.all([
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/location/route?zone=${encodeURIComponent(tz)}`, {
+      headers,
+      signal: AbortSignal.timeout(12_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/pulse?zone=${encodeURIComponent(tz)}`, {
+      headers,
+      signal: AbortSignal.timeout(12_000)
+    }).catch(() => null)
+  ]);
+  const route = rr && rr.ok ? await rr.json().catch(() => null) : null;
+  const pic = pr && pr.ok ? await pr.json().catch(() => null) : null;
+  if (!route) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Unable to load your route timeline right now.' });
+    return;
+  }
+  const fmtTime = iso => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz });
+  const fmtDwell = m => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
+  const lines = [`📍 <b>Route Timeline — ${escapeTgHtml(route.localDate || '')}</b>`];
+  if (!route.stopCount) {
+    lines.push('', 'No location breadcrumbs recorded today yet. Share your location from the iOS Shortcut or Mini App to start the timeline.');
+  } else {
+    lines.push(`🚶 <b>${route.totalDistanceKm} km</b> traveled · ${route.stopCount} stop${route.stopCount === 1 ? '' : 's'}`, '');
+    for (const s of route.stops.slice(0, 15)) {
+      const label = s.areaText || s.placeText || 'Unknown place';
+      lines.push(`• <b>${escapeTgHtml(label)}</b> — ${fmtTime(s.arrivedAt)}–${fmtTime(s.departedAt)} (${fmtDwell(s.dwellMinutes)})`);
+    }
+    if (route.mapsRouteUrl) lines.push('', `🗺 <a href="${escapeTgHtml(route.mapsRouteUrl)}">Open route in Google Maps</a>`);
+  }
+  const insights = Array.isArray(pic?.placeInsights) ? pic.placeInsights.slice(0, 4) : [];
+  if (insights.length) {
+    lines.push('', '💭 <b>Place → State</b>');
+    for (const p of insights) {
+      const d = p.deltaFromBaseline;
+      lines.push(`• ${escapeTgHtml(p.place)}: avg ${p.avgIntensity}/10 (${d >= 0 ? '+' : ''}${d} vs baseline, ${p.count} check-ins)`);
+    }
+  }
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: lines.join('\n'),
+    parse_mode: 'HTML',
+    disable_web_page_preview: true
+  });
+}
+
 async function showPulsePictureMessage(chatId, linked) {
   const tz = linked.timeZone || DEFAULT_TZ;
   const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/pulse?zone=${encodeURIComponent(tz)}`, {
@@ -3825,6 +3873,11 @@ async function handleMessage(msg) {
       }
       return;
     }
+    if (cmd === '/route' || cmd === '/places' || cmd === '/timeline') {
+      await reactSeen(chatId, msg.message_id);
+      await showRouteTimelineMessage(chatId, linked);
+      return;
+    }
     if (cmd === '/help' || cmd === '/capabilities') {
       await reactSeen(chatId, msg.message_id);
       await sendCapabilitiesGuide(chatId, linked);
@@ -4139,6 +4192,7 @@ async function startPollingLoop() {
         { command: 'web', description: 'Open Vantage website signed into your session' },
         { command: 'log', description: '1-tap guided logging & progression buttons' },
         { command: 'reminders', description: 'View, test, pause or add repeating reminders' },
+        { command: 'route', description: "Today's places, dwell times, km traveled & place-to-state insights" },
         { command: 'location', description: 'Family location sharing & live GPS status' },
         { command: 'align', description: 'Evaluate & realign targets or change objective' },
         { command: 'help', description: 'QR/barcode scan, photo, voice & Mini App guide' },

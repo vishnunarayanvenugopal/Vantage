@@ -85,7 +85,8 @@ import {
   querySharedLocation,
   recordUserLocation,
   saveLocationAutoSharePreference,
-  upsertLocationRelationship
+  upsertLocationRelationship,
+  getDailyRouteTimeline
 } from './location-sharing.js';
 import { computeWorkspaceGoalForecasts } from './goal-forecast.js';
 import {
@@ -1931,6 +1932,12 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const status = await listLocationRelationships(pool, session.workspace, session.username);
       return json(200, status);
     }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/route') {
+      const zone = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const date = (url.searchParams.get('date') ?? '').trim();
+      const timeline = await getDailyRouteTimeline(pool, session.workspace, session.username, date, zone);
+      return json(200, timeline);
+    }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/update') {
       const parsed = z.strictObject({
         latitude: z.number().finite().min(-90).max(90),
@@ -2698,6 +2705,12 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/status') {
       const status = await listLocationRelationships(pool, session.workspace, session.username);
       return json(200, status);
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/location/route') {
+      const zone = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const date = (url.searchParams.get('date') ?? '').trim();
+      const timeline = await getDailyRouteTimeline(pool, session.workspace, session.username, date, zone);
+      return json(200, timeline);
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/location/update') {
       const parsed = z.strictObject({

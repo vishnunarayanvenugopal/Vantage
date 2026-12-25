@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { dateInZone } from '@life-os/health-contracts';
 import { dispatchNotificationToChannels, saveNotificationPreferences } from './reminder-notifications.js';
 
 /**
@@ -61,6 +62,7 @@ export async function ensureLocationTables(pool: Pool): Promise<void> {
   try {
     await pool.query('SELECT 1 FROM location_relationships LIMIT 0');
     await pool.query('SELECT 1 FROM user_locations LIMIT 0');
+    await pool.query('SELECT 1 FROM location_history LIMIT 0');
     checkedPools.add(pool);
     return;
   } catch {
@@ -100,6 +102,22 @@ export async function ensureLocationTables(pool: Pool): Promise<void> {
         updated_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (workspace, owner)
       );
+      CREATE TABLE IF NOT EXISTS location_history (
+        id uuid PRIMARY KEY,
+        workspace text NOT NULL,
+        owner text NOT NULL,
+        latitude double precision NOT NULL,
+        longitude double precision NOT NULL,
+        accuracy_meters double precision,
+        place_text text NOT NULL DEFAULT '',
+        area_text text NOT NULL DEFAULT '',
+        city_text text NOT NULL DEFAULT '',
+        source text NOT NULL DEFAULT 'ios_shortcut',
+        local_date text NOT NULL,
+        recorded_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS location_history_owner_day_idx
+        ON location_history (workspace, lower(owner), local_date, recorded_at DESC);
     `);
     checkedPools.add(pool);
   } catch {
@@ -526,6 +544,210 @@ export async function saveLocationAutoSharePreference(
   );
 }
 
+const BREADCRUMB_MIN_MOVE_METERS = 150;
+const BREADCRUMB_MAX_GAP_MS = 30 * 60 * 1000;
+const STOP_RADIUS_METERS = 150;
+
+export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+async function appendLocationBreadcrumb(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  pt: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+    placeText: string;
+    areaText: string;
+    cityText: string;
+    source: string;
+  },
+  timeZone: string,
+  now: Date
+): Promise<boolean> {
+  const localDate = dateInZone(now.toISOString(), timeZone);
+  const { rows } = await pool.query<{
+    latitude: number;
+    longitude: number;
+    place_text: string;
+    recorded_at: Date | string;
+  }>(
+    `SELECT latitude, longitude, place_text, recorded_at
+       FROM location_history
+      WHERE workspace = $1 AND lower(owner) = lower($2) AND local_date = $3
+      ORDER BY recorded_at DESC
+      LIMIT 1`,
+    [workspace, owner, localDate]
+  );
+  const last = rows[0];
+  if (last) {
+    const moved = haversineMeters(Number(last.latitude), Number(last.longitude), pt.latitude, pt.longitude);
+    const elapsed = now.getTime() - new Date(last.recorded_at).getTime();
+    const placeChanged = (last.place_text ?? '') !== pt.placeText;
+    if (moved < BREADCRUMB_MIN_MOVE_METERS && !placeChanged && elapsed < BREADCRUMB_MAX_GAP_MS) return false;
+  }
+  await pool.query(
+    `INSERT INTO location_history
+       (id, workspace, owner, latitude, longitude, accuracy_meters, place_text, area_text, city_text, source, local_date, recorded_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz)`,
+    [
+      randomUUID(),
+      workspace,
+      owner,
+      pt.latitude,
+      pt.longitude,
+      pt.accuracyMeters,
+      pt.placeText,
+      pt.areaText,
+      pt.cityText,
+      pt.source,
+      localDate,
+      now.toISOString()
+    ]
+  );
+  return true;
+}
+
+export type RoutePoint = {
+  latitude: number;
+  longitude: number;
+  placeText: string;
+  areaText: string;
+  cityText: string;
+  recordedAt: string;
+};
+
+export type RouteStop = {
+  placeText: string;
+  areaText: string;
+  cityText: string;
+  latitude: number;
+  longitude: number;
+  arrivedAt: string;
+  departedAt: string;
+  dwellMinutes: number;
+  pointCount: number;
+};
+
+export type DailyRouteTimeline = {
+  localDate: string;
+  totalDistanceKm: number;
+  stopCount: number;
+  stops: RouteStop[];
+  mapsRouteUrl: string | null;
+  pointsCount: number;
+};
+
+export function buildDailyRouteTimeline(points: RoutePoint[], localDate = ''): DailyRouteTimeline {
+  const sorted = points
+    .filter(p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Number.isFinite(Date.parse(p.recordedAt)))
+    .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+
+  let meters = 0;
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1]!;
+    const b = sorted[i]!;
+    meters += haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude);
+  }
+
+  type Group = { pts: RoutePoint[] };
+  const groups: Group[] = [];
+  for (const p of sorted) {
+    const g = groups[groups.length - 1];
+    if (g) {
+      const first = g.pts[0]!;
+      const sameLabel = !!p.placeText && p.placeText === first.placeText;
+      if (sameLabel || haversineMeters(first.latitude, first.longitude, p.latitude, p.longitude) <= STOP_RADIUS_METERS) {
+        g.pts.push(p);
+        continue;
+      }
+    }
+    groups.push({ pts: [p] });
+  }
+
+  const stops: RouteStop[] = groups.map((g, idx) => {
+    const first = g.pts[0]!;
+    const last = g.pts[g.pts.length - 1]!;
+    const nextStart = groups[idx + 1]?.pts[0];
+    const arrivedMs = Date.parse(first.recordedAt);
+    // A stop lasts until the next stop begins; the final stop ends at its last breadcrumb.
+    const departedMs = nextStart ? Date.parse(nextStart.recordedAt) : Date.parse(last.recordedAt);
+    return {
+      placeText: first.placeText,
+      areaText: first.areaText,
+      cityText: first.cityText,
+      latitude: first.latitude,
+      longitude: first.longitude,
+      arrivedAt: new Date(arrivedMs).toISOString(),
+      departedAt: new Date(departedMs).toISOString(),
+      dwellMinutes: Math.max(0, Math.round((departedMs - arrivedMs) / 60000)),
+      pointCount: g.pts.length
+    };
+  });
+
+  let mapsRouteUrl: string | null = null;
+  if (stops.length >= 2) {
+    const coords = stops.slice(0, 10).map(s => `${s.latitude.toFixed(6)},${s.longitude.toFixed(6)}`);
+    const origin = coords[0]!;
+    const destination = coords[coords.length - 1]!;
+    const via = coords.slice(1, -1);
+    mapsRouteUrl =
+      `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}` +
+      (via.length ? `&waypoints=${encodeURIComponent(via.join('|'))}` : '');
+  } else if (stops.length === 1) {
+    mapsRouteUrl = `https://www.google.com/maps/search/?api=1&query=${stops[0]!.latitude.toFixed(6)},${stops[0]!.longitude.toFixed(6)}`;
+  }
+
+  return {
+    localDate,
+    totalDistanceKm: Math.round((meters / 1000) * 100) / 100,
+    stopCount: stops.length,
+    stops,
+    mapsRouteUrl,
+    pointsCount: sorted.length
+  };
+}
+
+export async function getDailyRouteTimeline(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  localDate: string,
+  timeZone = 'Asia/Kolkata'
+): Promise<DailyRouteTimeline> {
+  await ensureLocationTables(pool);
+  const tz = isValidTimeZone(timeZone) ? timeZone : 'Asia/Kolkata';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(localDate) ? localDate : dateInZone(new Date().toISOString(), tz);
+  const { rows } = await pool
+    .query<Record<string, unknown>>(
+      `SELECT latitude, longitude, place_text, area_text, city_text, recorded_at
+         FROM location_history
+        WHERE workspace = $1 AND lower(owner) = lower($2) AND local_date = $3
+        ORDER BY recorded_at ASC`,
+      [workspace, owner, date]
+    )
+    .catch(() => ({ rows: [] as Array<Record<string, unknown>> }));
+  return buildDailyRouteTimeline(
+    rows.map(r => ({
+      latitude: Number(r.latitude),
+      longitude: Number(r.longitude),
+      placeText: String(r.place_text ?? ''),
+      areaText: String(r.area_text ?? ''),
+      cityText: String(r.city_text ?? ''),
+      recordedAt: new Date(r.recorded_at as string | Date).toISOString()
+    })),
+    date
+  );
+}
+
 export async function recordUserLocation(
   pool: Pool,
   workspace: string,
@@ -603,6 +825,23 @@ export async function recordUserLocation(
       now.toISOString()
     ]
   );
+
+  await appendLocationBreadcrumb(
+    pool,
+    workspace,
+    owner,
+    {
+      latitude: input.latitude,
+      longitude: input.longitude,
+      accuracyMeters: acc,
+      placeText: geo.placeText,
+      areaText: geo.areaText,
+      cityText: geo.cityText,
+      source
+    },
+    effectiveTz,
+    now
+  ).catch(() => null);
 
   if (cleanTz && input.syncReminderTimeZone !== false) {
     await saveNotificationPreferences(pool, workspace, owner, { timeZone: cleanTz }).catch(() => null);

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Pool } from 'pg';
 import { dateInZone, shiftDate } from '@life-os/health-contracts';
+import { buildDailyRouteTimeline } from './location-sharing.js';
 import { selectTrackerEntries } from './store-adapter.js';
 import { correctEntry, listTrackers, saveEntry, type TrackerField } from './trackers.js';
 import {
@@ -100,6 +101,14 @@ export type StateCorrelationPicture = {
   activityCorrelations: PulseActivityCorrelation[];
   recentTimeline: EnrichedPulseTimelineItem[];
   pictureNarrative: string[];
+  placeInsights: PulsePlaceInsight[];
+};
+
+export type PulsePlaceInsight = {
+  place: string;
+  count: number;
+  avgIntensity: number;
+  deltaFromBaseline: number;
 };
 
 function round1(v: number): number {
@@ -341,6 +350,42 @@ async function loadCrossTableActivityIndex(
   return out;
 }
 
+const PLACE_LOOKBACK_MS = 3 * 60 * 60 * 1000;
+const PLACE_MATCH_MS = 2 * 60 * 60 * 1000;
+
+function placeLabelOf(areaText: string | null | undefined, placeText: string | null | undefined): string {
+  return String(areaText ?? '').trim() || String(placeText ?? '').trim();
+}
+
+async function lookupRecentPlaceLabel(pool: Pool, workspace: string, owner: string, now: Date): Promise<string> {
+  const since = new Date(now.getTime() - PLACE_LOOKBACK_MS).toISOString();
+  try {
+    const { rows } = await pool.query<{ area_text: string; place_text: string }>(
+      `SELECT area_text, place_text FROM location_history
+        WHERE workspace = $1 AND lower(owner) = lower($2)
+          AND recorded_at >= $3::timestamptz AND recorded_at <= $4::timestamptz
+        ORDER BY recorded_at DESC LIMIT 1`,
+      [workspace, owner, since, now.toISOString()]
+    );
+    const label = placeLabelOf(rows[0]?.area_text, rows[0]?.place_text);
+    if (label) return label;
+  } catch {
+    // table may not exist yet
+  }
+  try {
+    const { rows } = await pool.query<{ area_text: string; place_text: string }>(
+      `SELECT area_text, place_text FROM user_locations
+        WHERE workspace = $1 AND lower(owner) = lower($2)
+          AND location_updated_at >= $3::timestamptz AND location_updated_at <= $4::timestamptz
+        LIMIT 1`,
+      [workspace, owner, since, now.toISOString()]
+    );
+    return placeLabelOf(rows[0]?.area_text, rows[0]?.place_text);
+  } catch {
+    return '';
+  }
+}
+
 export async function recordPulseEntry(
   pool: Pool,
   workspace: string,
@@ -398,6 +443,9 @@ export async function recordPulseEntry(
   const autoLinkedActivities = [...recentTableCounts.entries()]
     .slice(0, 4)
     .map(([tbl, info]) => (info.count > 1 ? `${tbl} (${info.count} entries)` : info.sample));
+
+  const nearbyPlace = await lookupRecentPlaceLabel(pool, workspace, owner, now);
+  if (nearbyPlace) autoLinkedActivities.unshift(`Place: ${nearbyPlace}`);
 
   const values: Record<string, unknown> = {
     [shape.timeField]: localDate,
@@ -551,7 +599,8 @@ export async function buildStateCorrelationPicture(
       contextDrivers: [],
       activityCorrelations: [],
       recentTimeline: [],
-      pictureNarrative: ['Create or open a qualitative state table to start tracking intra-day check-ins and activity correlations.']
+      pictureNarrative: ['Create or open a qualitative state table to start tracking intra-day check-ins and activity correlations.'],
+      placeInsights: []
     };
   }
 
@@ -847,6 +896,92 @@ export async function buildStateCorrelationPicture(
     }
   }
 
+  // 7. Place -> State correlations from location breadcrumbs (nearest within 2h) + movement-day split
+  const placeInsights: PulsePlaceInsight[] = [];
+  try {
+    const { rows: crumbRows } = await pool.query<Record<string, unknown>>(
+      `SELECT latitude, longitude, area_text, place_text, city_text, local_date, recorded_at
+         FROM location_history
+        WHERE workspace = $1 AND lower(owner) = lower($2) AND recorded_at >= now() - interval '30 days'
+        ORDER BY recorded_at ASC`,
+      [workspace, owner]
+    );
+    const crumbs = crumbRows.map(r => ({
+      latitude: Number(r.latitude),
+      longitude: Number(r.longitude),
+      placeText: String(r.place_text ?? ''),
+      areaText: String(r.area_text ?? ''),
+      cityText: String(r.city_text ?? ''),
+      localDate: String(r.local_date ?? ''),
+      recordedAt: new Date(r.recorded_at as string | Date).toISOString(),
+      ms: new Date(r.recorded_at as string | Date).getTime()
+    }));
+    if (crumbs.length > 0 && withInt.length > 0) {
+      const crumbsByDate = new Map<string, typeof crumbs>();
+      for (const c of crumbs) {
+        const list = crumbsByDate.get(c.localDate) ?? [];
+        list.push(c);
+        crumbsByDate.set(c.localDate, list);
+      }
+      const placeBuckets = new Map<string, { count: number; sum: number }>();
+      for (const p of withInt) {
+        if (p.minutesOfDay === null) continue;
+        let best: { label: string; diff: number } | null = null;
+        for (const c of crumbsByDate.get(p.onDate) ?? []) {
+          const { atTime: crumbClock } = localClockParts(new Date(c.ms), tz);
+          const cm = hhmmToMinutes(crumbClock);
+          if (cm === null) continue;
+          const diffMs = Math.abs(cm - p.minutesOfDay) * 60_000;
+          const label = placeLabelOf(c.areaText, c.placeText);
+          if (!label || diffMs > PLACE_MATCH_MS) continue;
+          if (!best || diffMs < best.diff) best = { label, diff: diffMs };
+        }
+        if (best) {
+          const b = placeBuckets.get(best.label) ?? { count: 0, sum: 0 };
+          b.count += 1;
+          b.sum += p.intensity ?? 0;
+          placeBuckets.set(best.label, b);
+        }
+      }
+      for (const [place, b] of placeBuckets.entries()) {
+        if (b.count < 2 || overallAvg === null) continue;
+        const avg = round1(b.sum / b.count);
+        placeInsights.push({ place, count: b.count, avgIntensity: avg, deltaFromBaseline: round1(avg - overallAvg) });
+      }
+      placeInsights.sort((a, b) => Math.abs(b.deltaFromBaseline) - Math.abs(a.deltaFromBaseline));
+      placeInsights.splice(5);
+
+      for (const pi of placeInsights.slice(0, 2)) {
+        pictureNarrative.push(
+          `At ${pi.place}, intensity averages ${pi.avgIntensity}/10 across ${pi.count} check-ins (${pi.deltaFromBaseline >= 0 ? '+' : ''}${pi.deltaFromBaseline} vs your baseline).`
+        );
+      }
+
+      // High-movement (>5 km or >=3 stops) vs low-movement days
+      const highDays: number[] = [];
+      const lowDays: number[] = [];
+      for (const [dt, info] of dayIntensityMap.entries()) {
+        if (info.cnt === 0) continue;
+        const dayCrumbs = crumbsByDate.get(dt);
+        if (!dayCrumbs || dayCrumbs.length === 0) continue;
+        const tl = buildDailyRouteTimeline(dayCrumbs, dt);
+        const dayAvg = info.sum / info.cnt;
+        if (tl.totalDistanceKm > 5 || tl.stopCount >= 3) highDays.push(dayAvg);
+        else lowDays.push(dayAvg);
+      }
+      if (highDays.length >= 1 && lowDays.length >= 1) {
+        const hi = round1(highDays.reduce((a, b) => a + b, 0) / highDays.length);
+        const lo = round1(lowDays.reduce((a, b) => a + b, 0) / lowDays.length);
+        const d = round1(hi - lo);
+        pictureNarrative.push(
+          `High-movement days (${highDays.length}) average ${hi}/10 vs ${lo}/10 on low-movement days (${lowDays.length}) (${d >= 0 ? '+' : ''}${d}).`
+        );
+      }
+    }
+  } catch {
+    // location history unavailable; skip place insights
+  }
+
   return {
     tableName: shape.tableName,
     availableStateTables: shapes.map(s => s.tableName),
@@ -863,6 +998,7 @@ export async function buildStateCorrelationPicture(
     contextDrivers,
     activityCorrelations: activityCorrelations.slice(0, 6),
     recentTimeline,
-    pictureNarrative
+    pictureNarrative,
+    placeInsights
   };
 }

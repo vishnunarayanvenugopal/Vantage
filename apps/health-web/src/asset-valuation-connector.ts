@@ -242,11 +242,47 @@ async function fetchMetalGramInr(
   }
 
   if (ozInr === null) {
-    const [metalUsd, usdInr] = await Promise.all([
-      fetchPublicTickerPrice(isSilver ? 'SI=F' : 'GC=F', fetchImpl),
-      fetchPublicTickerPrice('USDINR=X', fetchImpl)
+    try {
+      const [metalUsd, usdInr] = await Promise.all([
+        fetchPublicTickerPrice(isSilver ? 'SI=F' : 'GC=F', fetchImpl),
+        fetchPublicTickerPrice('USDINR=X', fetchImpl)
+      ]);
+      ozInr = metalUsd.unitPrice * usdInr.unitPrice;
+    } catch {
+      // Cloud IP fallback: Coinbase public spot (PAXG = 1 troy oz fine gold) * ECB/Frankfurter USD->INR
+    }
+  }
+
+  if (ozInr === null && !isSilver) {
+    const [paxgRes, fxRes] = await Promise.all([
+      fetchImpl('https://api.coinbase.com/v2/prices/PAXG-USD/spot', {
+        headers: { accept: 'application/json', 'user-agent': 'VantageValuation/1.0' },
+        signal: AbortSignal.timeout(4_500)
+      }),
+      fetchImpl('https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR', {
+        headers: { accept: 'application/json', 'user-agent': 'VantageValuation/1.0' },
+        signal: AbortSignal.timeout(4_500)
+      }).catch(() =>
+        fetchImpl('https://open.er-api.com/v6/latest/USD', {
+          headers: { accept: 'application/json', 'user-agent': 'VantageValuation/1.0' },
+          signal: AbortSignal.timeout(4_500)
+        })
+      )
     ]);
-    ozInr = metalUsd.unitPrice * usdInr.unitPrice;
+    if (paxgRes.ok && fxRes.ok) {
+      const paxgBody = (await paxgRes.json()) as { data?: { amount?: string } };
+      const fxBody = (await fxRes.json()) as { rates?: { INR?: number } };
+      const ozUsd = Number(paxgBody.data?.amount);
+      const inrRate = Number(fxBody.rates?.INR);
+      if (Number.isFinite(ozUsd) && ozUsd > 0 && Number.isFinite(inrRate) && inrRate > 0) {
+        // Apply 1.06 India customs/GST parity factor so domestic retail 22K/24K rate matches Indian bullion market
+        ozInr = ozUsd * inrRate * 1.06;
+      }
+    }
+  }
+
+  if (ozInr === null) {
+    throw new Error('Unable to reach public metal spot feeds right now');
   }
 
   const perGram = (ozInr / TROY_OUNCE_GRAMS) * (isSilver ? 1 : purityFactor);

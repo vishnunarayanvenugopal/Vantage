@@ -247,7 +247,8 @@ export function decodePartialJsonString(body: string): string | undefined {
 }
 
 export function replyInProgress(raw: string): string | undefined {
-  if (!/"action"\s*:\s*"final"/.test(raw)) return undefined;
+  if (/"action"\s*:\s*"tools?"/.test(raw)) return undefined;
+  if (!/"action"\s*:\s*"final"/.test(raw) && !/^\s*\{\s*"reply"\s*:/.test(raw)) return undefined;
   const match = /"reply"\s*:\s*"/.exec(raw);
   if (!match) return undefined;
   const decoded = decodePartialJsonString(raw.slice(match.index + match[0].length));

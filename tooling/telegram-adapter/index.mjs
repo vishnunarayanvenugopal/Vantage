@@ -38,7 +38,7 @@ const LINKS_FILE = (process.env.VANTAGE_TELEGRAM_LINKS_FILE ?? '/var/lib/vantage
 
 const DEBOUNCE_MS = Math.max(1_500, Number(process.env.VANTAGE_TELEGRAM_DEBOUNCE_MS ?? 3_200));
 const MAX_BATCH_WINDOW_MS = Math.max(6_000, Number(process.env.VANTAGE_TELEGRAM_MAX_WINDOW_MS ?? 14_000));
-const STATUS_EDIT_THROTTLE_MS = 1_150;
+const STATUS_EDIT_THROTTLE_MS = 950;
 const DEFAULT_TZ = (process.env.VANTAGE_DEFAULT_TZ ?? 'Asia/Kolkata').trim();
 
 // ---------------------------------------------------------------------------
@@ -1834,7 +1834,20 @@ function enqueueCoalescedTurn(chatId, tgUserId, textSegment, { immediate = false
   }, waitMs);
 }
 
-function buildLiveProgressHtml(partCount, completedSteps, currentStep, queuedFollowUps) {
+function buildLiveProgressHtml(partCount, completedSteps, currentStep, queuedFollowUps, liveStreamText = '') {
+  const trimmedLive = String(liveStreamText || '').trim();
+  if (trimmedLive) {
+    const stepSummary = completedSteps.length > 0
+      ? ` · <i>✓ ${escapeTgHtml(completedSteps.slice(-2).join(' · '))}</i>`
+      : '';
+    const header = `⚡ <b>Vantage Live</b>${stepSummary}`;
+    const preview = escapeTgHtml(trimmedLive.slice(0, 3400));
+    const lines = [header, '', `${preview} ▍`];
+    if (queuedFollowUps > 0) {
+      lines.push(`\n📥 <i>+${queuedFollowUps} follow-up message${queuedFollowUps > 1 ? 's' : ''} queued next</i>`);
+    }
+    return lines.join('\n');
+  }
   const header = partCount > 1
     ? `⚡ <b>Vantage Live</b> · <i>Processing ${partCount} grouped messages</i>`
     : `⚡ <b>Vantage Live</b>`;
@@ -1869,6 +1882,8 @@ async function runPipelineTurn(chatId, tgUserId, parts, inheritedMsgIdPromise = 
 
     const completedSteps = [];
     let currentStep = `🧠 <b>Understanding ${partCount > 1 ? `your ${partCount} messages` : 'your request'}…</b>`;
+    let liveStreamText = '';
+    let lastSentStatusHtml = '';
     let lastEditAt = 0;
     let pendingTimer = null;
     let turnFinished = false;
@@ -1890,8 +1905,10 @@ async function runPipelineTurn(chatId, tgUserId, parts, inheritedMsgIdPromise = 
         clearTimeout(pendingTimer);
         pendingTimer = null;
       }
+      const html = buildLiveProgressHtml(partCount, completedSteps, currentStep, state.queuedParts.length, liveStreamText);
+      if (statusMsgId && html === lastSentStatusHtml) return;
       lastEditAt = now;
-      const html = buildLiveProgressHtml(partCount, completedSteps, currentStep, state.queuedParts.length);
+      lastSentStatusHtml = html;
       if (!statusMsgId) {
         const sent = await tgSendRichMessage(chatId, html, html.replace(/<[^>]+>/g, '')).catch(() => null);
         statusMsgId = sent?.result?.message_id ?? null;
@@ -1927,10 +1944,20 @@ async function runPipelineTurn(chatId, tgUserId, parts, inheritedMsgIdPromise = 
             currentStep = `🧠 <b>Analyzing results…</b>`;
             await flushStatusEdit(false);
           }
-        } else if (ev.type === 'token' && ev.text && !sawStreamingTokens) {
-          sawStreamingTokens = true;
-          currentStep = `✍️ <b>Writing your response…</b>`;
-          await flushStatusEdit(false);
+        } else if (ev.type === 'token') {
+          const tokText = typeof ev.text === 'string' ? ev.text : '';
+          if (!tokText) {
+            if (sawStreamingTokens) {
+              liveStreamText = '';
+              currentStep = `🔄 <b>Refining response…</b>`;
+              await flushStatusEdit(false);
+            }
+          } else {
+            sawStreamingTokens = true;
+            liveStreamText = tokText;
+            currentStep = `✍️ <b>Writing your response…</b>`;
+            await flushStatusEdit(false);
+          }
         }
       });
 

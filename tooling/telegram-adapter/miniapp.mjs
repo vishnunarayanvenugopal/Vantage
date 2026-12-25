@@ -807,6 +807,120 @@ import { formatValue } from '/legos/format.js';
     return data;
   }
 
+  function ensureStreamDock() {
+    let dock = document.getElementById('live-stream-dock');
+    if (dock) return dock;
+    dock = document.createElement('div');
+    dock.id = 'live-stream-dock';
+    dock.style.cssText = 'position:fixed;left:10px;right:10px;bottom:62px;z-index:90;background:var(--surface,#151b26);border:1px solid var(--accent,#38bdf8);border-radius:14px;padding:10px 12px;box-shadow:0 10px 28px rgba(0,0,0,.45);max-height:42vh;overflow-y:auto;display:none';
+    document.body.appendChild(dock);
+    return dock;
+  }
+
+  window.__closeStreamDock = function() {
+    const dock = document.getElementById('live-stream-dock');
+    if (dock) dock.style.display = 'none';
+  };
+
+  function paintStreamDock(opts) {
+    const dock = ensureStreamDock();
+    if (!opts) {
+      dock.style.display = 'none';
+      return;
+    }
+    dock.style.display = 'block';
+    const toolsHtml = (opts.tools && opts.tools.length)
+      ? '<div style="font-size:11px;color:var(--muted,#94a3b8);margin-bottom:4px">✓ ' + esc(opts.tools.slice(-3).join(' · ')) + '</div>'
+      : '';
+    const statusHtml = opts.streaming
+      ? '<span style="font-size:11.5px;font-weight:700;color:var(--accent,#38bdf8)">⚡ ' + esc(opts.status || 'Streaming…') + '</span>'
+      : '<span style="font-size:11.5px;font-weight:700;color:var(--green,#34d399)">✅ Vantage</span>';
+    const bodyText = opts.text
+      ? '<div style="font-size:13px;line-height:1.45;margin-top:6px;white-space:pre-wrap">' + esc(opts.text) + (opts.streaming ? ' ▍' : '') + '</div>'
+      : '';
+    dock.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+        statusHtml +
+        '<button class="btn-ghost" type="button" style="padding:2px 8px;font-size:11px" onclick="__closeStreamDock()">✕</button>' +
+      '</div>' +
+      toolsHtml +
+      bodyText;
+    dock.scrollTop = dock.scrollHeight;
+  }
+
+  async function apiStreamTurn(text) {
+    const completedTools = [];
+    let currentStatus = 'Thinking…';
+    let liveText = '';
+    paintStreamDock({ streaming: true, status: currentStatus, tools: completedTools, text: '' });
+
+    const res = await fetch('/tg-miniapp/api/turn', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-tg-init-data': initData },
+      body: JSON.stringify({ text, stream: true })
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      paintStreamDock(null);
+      throw new Error(errData.error || ('HTTP ' + res.status));
+    }
+    const ctype = String(res.headers.get('content-type') || '');
+    if (!ctype.includes('text/event-stream') || !res.body) {
+      const d = await res.json().catch(() => ({}));
+      paintStreamDock({ streaming: false, tools: completedTools, text: d.displayReply || d.reply || 'Done.' });
+      return d;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let finalTurn = null;
+    while (true) {
+      const ch = await reader.read();
+      if (ch.done) break;
+      buf += decoder.decode(ch.value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line.startsWith('data:')) continue;
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        let ev;
+        try { ev = JSON.parse(raw); } catch { continue; }
+        if (ev.type === 'status' && ev.label) {
+          currentStatus = String(ev.label) + '…';
+          paintStreamDock({ streaming: true, status: currentStatus, tools: completedTools, text: liveText });
+        } else if (ev.type === 'tool' && ev.name) {
+          if (ev.state === 'start') {
+            currentStatus = String(ev.name) + '…';
+          } else if (ev.state === 'done') {
+            const msTxt = (typeof ev.ms === 'number' && ev.ms >= 100) ? (' (' + (ev.ms / 1000).toFixed(1) + 's)') : '';
+            completedTools.push(ev.name + msTxt);
+            currentStatus = 'Analyzing…';
+          }
+          paintStreamDock({ streaming: true, status: currentStatus, tools: completedTools, text: liveText });
+        } else if (ev.type === 'token') {
+          liveText = typeof ev.text === 'string' ? ev.text : '';
+          currentStatus = 'Writing…';
+          paintStreamDock({ streaming: true, status: currentStatus, tools: completedTools, text: liveText });
+        } else if (ev.type === 'done' && ev.turn) {
+          finalTurn = ev.turn;
+        }
+      }
+    }
+    const out = finalTurn || { reply: liveText || 'Done.', displayReply: liveText || 'Done.' };
+    const finalClean = String(out.displayReply || out.reply || '');
+    if (out.pending || out.previewId) {
+      paintStreamDock(null);
+    } else if (finalClean) {
+      paintStreamDock({ streaming: false, tools: completedTools, text: finalClean });
+    } else {
+      paintStreamDock(null);
+    }
+    return out;
+  }
+
   function goalBarHtml(g) {
     const actual = Number(g.actual || 0);
     const target = Number(g.target || 0);
@@ -4090,7 +4204,8 @@ import { formatValue } from '/legos/format.js';
     prependScanOverlayIfAny();
   }
 
-  async function handleTurnResponse(r) {
+  async function handleTurnResponse(r, opts) {
+    const skipPopup = Boolean(opts && opts.skipPopup);
     const cleanText = (r && (r.displayReply || r.reply)) ? String(r.displayReply || r.reply) : '';
     if (r && r.pending) {
       state.pendingBanner = cleanText || r.pending.summary || 'Confirm proposed change?';
@@ -4102,7 +4217,7 @@ import { formatValue } from '/legos/format.js';
       await window.__openPreview(r.previewId);
       return;
     }
-    if (tg && tg.showPopup && cleanText && !r.pending) {
+    if (!skipPopup && tg && tg.showPopup && cleanText && !r.pending) {
       tg.showPopup({ title: 'Vantage', message: cleanText.slice(0, 240) });
     }
     await refreshHome();
@@ -4210,9 +4325,9 @@ import { formatValue } from '/legos/format.js';
       const prefix = (state.viewMode === 'tracker' && state.activeTracker && !isDesignOrSystem && !txt.toLowerCase().includes(state.activeTracker.name.toLowerCase()))
         ? ('In ' + state.activeTracker.name + ': ' + txt)
         : txt;
-      const r = await api('/api/turn', { method: 'POST', body: JSON.stringify({ text: prefix }) });
       inputEl.value = '';
-      await handleTurnResponse(r);
+      const r = await apiStreamTurn(prefix);
+      await handleTurnResponse(r, { skipPopup: true });
     } catch (e) {
       alert(e.message || 'Failed to log');
     } finally {
@@ -5006,6 +5121,72 @@ export function startTelegramMiniAppServer({
       const body = await readJsonBody(req).catch(() => ({}));
       const text = String(body.text || '').trim();
       if (!text) return sendJson(400, { error: 'Empty message' });
+
+      if (body.stream) {
+        const upstream = await fetch(`${vantageLocalUrl}/api/chat`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${linked.token}`,
+            'content-type': 'application/json',
+            origin: vantageLocalUrl
+          },
+          body: JSON.stringify({ message: text.slice(0, 3900), zone: tz, voice: false, stream: true }),
+          signal: AbortSignal.timeout(110_000)
+        });
+        if (!upstream.ok || !upstream.body) {
+          const errData = await upstream.json().catch(() => ({}));
+          return sendJson(upstream.status, { error: errData.error || 'Turn failed' });
+        }
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no'
+        });
+        res.flushHeaders?.();
+        const decoder = new TextDecoder();
+        let buf = '';
+        try {
+          for await (const chunk of upstream.body) {
+            buf += decoder.decode(chunk, { stream: true });
+            let nl;
+            while ((nl = buf.indexOf('\n')) >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line.startsWith('data:')) continue;
+              const rawJson = line.slice(5).trim();
+              if (!rawJson) continue;
+              let ev;
+              try { ev = JSON.parse(rawJson); } catch { continue; }
+              if (ev.type === 'done' && ev.turn) {
+                const data = ev.turn;
+                const rawText = String(data.reply || data.spoken || '');
+                let snap = null;
+                if (/\|/.test(rawText)) {
+                  const snapRes = await fetch(`${vantageLocalUrl}/api/v1/devices/snapshot?zone=${encodeURIComponent(tz)}`, {
+                    headers: { authorization: `Bearer ${linked.token}` },
+                    signal: AbortSignal.timeout(8_000)
+                  }).catch(() => null);
+                  if (snapRes?.ok) snap = await snapRes.json().catch(() => null);
+                }
+                const formatted = formatTelegramTurnOutput(rawText, snap, { includeGoalFooter: false });
+                let previewId = '';
+                if (data?.ui?.kind === 'page' && data?.ui?.pageSpec) {
+                  previewId = registerEphemeralPagePreview(tgUser.id, data.ui.title || data.ui.pageSpec.title, data.ui.pageSpec);
+                }
+                const enrichedTurn = Object.assign({}, data, { displayReply: formatted.plain }, previewId ? { previewId } : {});
+                res.write(`data: ${JSON.stringify({ type: 'done', turn: enrichedTurn })}\n\n`);
+              } else {
+                res.write(`data: ${JSON.stringify(ev)}\n\n`);
+              }
+            }
+          }
+        } finally {
+          if (!res.writableEnded && !res.destroyed) res.end();
+        }
+        return;
+      }
+
       const r = await fetch(`${vantageLocalUrl}/api/chat`, {
         method: 'POST',
         headers: {

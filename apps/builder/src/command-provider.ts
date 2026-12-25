@@ -59,7 +59,12 @@ export class CommandBuilder implements BuilderAdapter {
   private daemonChild: ChildProcessWithoutNullStreams | null = null;
   private daemonCarry = '';
   private daemonSeq = 0;
-  private readonly daemonPending = new Map<number, { resolve: (raw: string) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly daemonPending = new Map<number, {
+    resolve: (raw: string) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+    onPartial?: ((text: string) => void) | undefined;
+  }>();
 
   constructor(private readonly command: string[], private readonly model: string, private readonly timeoutMs = 8_000) {
     commandSchema.parse(command);
@@ -88,10 +93,15 @@ export class CommandBuilder implements BuilderAdapter {
         const trimmed = line.trim();
         if (!trimmed) continue;
         try {
-          const msg = JSON.parse(trimmed) as { id?: number };
+          const msg = JSON.parse(trimmed) as { id?: number; partial?: unknown; raw?: unknown };
           if (typeof msg.id === 'number') {
             const waiter = this.daemonPending.get(msg.id);
             if (waiter) {
+              if (typeof msg.partial === 'string' || typeof msg.raw === 'string') {
+                const chunkText = typeof msg.raw === 'string' ? msg.raw : (msg.partial as string);
+                waiter.onPartial?.(chunkText);
+                continue;
+              }
               clearTimeout(waiter.timer);
               this.daemonPending.delete(msg.id);
               const { id: _id, ...rest } = msg as Record<string, unknown>;
@@ -115,7 +125,7 @@ export class CommandBuilder implements BuilderAdapter {
     return child;
   }
 
-  private generateViaDaemon(payload: Record<string, unknown>): Promise<string> {
+  private generateViaDaemon(payload: Record<string, unknown>, onPartial?: (text: string) => void): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const child = this.ensureDaemon();
       const id = (this.daemonSeq += 1);
@@ -123,7 +133,7 @@ export class CommandBuilder implements BuilderAdapter {
         this.daemonPending.delete(id);
         reject(new Error('model transport deadline exceeded'));
       }, this.timeoutMs);
-      this.daemonPending.set(id, { resolve, reject, timer });
+      this.daemonPending.set(id, { resolve, reject, timer, onPartial });
       child.stdin.write(JSON.stringify({ id, ...payload }) + '\n', err => {
         if (err) {
           clearTimeout(timer);
@@ -156,7 +166,7 @@ export class CommandBuilder implements BuilderAdapter {
       seed, response_format: { type: 'json_object' }, stream: Boolean(onPartial) };
     const hidden = messages.map(message => message.content).filter(content => content.length >= 8);
     const raw = this.supportsDaemon
-      ? await this.generateViaDaemon(payload)
+      ? await this.generateViaDaemon(payload, onPartial)
       : await new Promise<string>((resolve, reject) => {
       const child = spawn(this.command[0]!, this.command.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], env: modelChildEnv() });
       let stdout = '';

@@ -303,7 +303,7 @@ async function getOrCreateVertexCachedPrefix(apiHost, project, location, model, 
   return createPromise;
 }
 
-async function handleSingleRequest(input) {
+async function handleSingleRequest(input, onPartial = undefined) {
   const usageBefore = readUsageState();
   if (usageBefore.count >= DAILY_CAP) {
     return { ok: false, stage: 'quota', httpStatus: 429, errorType: 'daily_cap_reached' };
@@ -396,11 +396,13 @@ async function handleSingleRequest(input) {
           ? 'https://aiplatform.googleapis.com'
           : `https://${encodeURIComponent(VERTEX_LOCATION)}-aiplatform.googleapis.com`
       );
+      const useSseStream = Boolean(input?.stream && typeof onPartial === 'function');
+      const rpcSuffix = useSseStream ? ':streamGenerateContent?alt=sse' : ':generateContent';
       const endpoint =
         `${apiHost}/v1` +
         `/projects/${encodeURIComponent(project)}` +
         `/locations/${encodeURIComponent(VERTEX_LOCATION)}` +
-        `/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+        `/publishers/google/models/${encodeURIComponent(model)}${rpcSuffix}`;
 
       const isGemini3 = /^gemini-3/i.test(model);
       const isProModel = /pro/i.test(model);
@@ -493,6 +495,80 @@ async function handleSingleRequest(input) {
         if (hasNextFallback) continue;
         return { ok: false, stage: 'upstream', httpStatus: res.status, errorType: 'vertex_http_error' };
       }
+
+      if (useSseStream && res.body) {
+        const decoder = new TextDecoder();
+        let sseCarry = '';
+        let streamedText = '';
+        let allPartsText = '';
+        let finishReason = 'stop';
+        let usageMetadata = null;
+        let lastEmittedLen = 0;
+
+        const processSseLine = rawLine => {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) return;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') return;
+          let evt;
+          try {
+            evt = JSON.parse(jsonStr);
+          } catch {
+            return;
+          }
+          const cand = evt?.candidates?.[0];
+          const cParts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+          const nonThought = cParts.filter(p => !p?.thought).map(p => p?.text ?? '').join('');
+          const anyPart = cParts.map(p => p?.text ?? '').join('');
+          if (nonThought) streamedText += nonThought;
+          if (anyPart) allPartsText += anyPart;
+          if (cand?.finishReason) finishReason = String(cand.finishReason).toLowerCase();
+          if (evt?.usageMetadata) usageMetadata = evt.usageMetadata;
+          if (streamedText && streamedText.length !== lastEmittedLen) {
+            lastEmittedLen = streamedText.length;
+            try {
+              onPartial(streamedText);
+            } catch { /* ignore partial callback error */ }
+          }
+        };
+
+        try {
+          for await (const chunk of res.body) {
+            sseCarry += decoder.decode(chunk, { stream: true });
+            let nl;
+            while ((nl = sseCarry.indexOf('\n')) >= 0) {
+              const rawLine = sseCarry.slice(0, nl);
+              sseCarry = sseCarry.slice(nl + 1);
+              processSseLine(rawLine);
+            }
+          }
+          sseCarry += decoder.decode();
+          if (sseCarry.trim()) {
+            for (const rem of sseCarry.split('\n')) processSseLine(rem);
+          }
+        } catch (streamErr) {
+          if (!streamedText && hasNextFallback) continue;
+          if (!streamedText) throw streamErr;
+        }
+
+        const finalText = streamedText || allPartsText;
+        if (!finalText && hasNextFallback) continue;
+        recordUsage(isProModel);
+        return {
+          ok: true,
+          response: {
+            model,
+            choices: [
+              {
+                message: { content: finalText },
+                finish_reason: finishReason
+              }
+            ],
+            usage: usageMetadata
+          }
+        };
+      }
+
       const data = await res.json();
       const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
       const text = parts.filter(p => !p?.thought).map(p => p?.text ?? '').join('')
@@ -533,7 +609,12 @@ if (process.argv.includes('--daemon')) {
         return;
       }
       const reqId = parsed?.id ?? null;
-      const result = await handleSingleRequest(parsed);
+      const emitPartial = parsed?.stream
+        ? partialText => {
+            process.stdout.write(JSON.stringify({ id: reqId, partial: partialText }) + '\n');
+          }
+        : undefined;
+      const result = await handleSingleRequest(parsed, emitPartial);
       process.stdout.write(JSON.stringify({ id: reqId, ...result }) + '\n');
     })();
   });
@@ -546,7 +627,12 @@ if (process.argv.includes('--daemon')) {
     process.stdout.write(JSON.stringify({ ok: false, stage: 'parse', errorType: 'invalid_input' }) + '\n');
     process.exit(0);
   }
-  const result = await handleSingleRequest(input);
+  const emitPartial = input?.stream
+    ? partialText => {
+        process.stdout.write(JSON.stringify({ partial: partialText }) + '\n');
+      }
+    : undefined;
+  const result = await handleSingleRequest(input, emitPartial);
   process.stdout.write(JSON.stringify(result) + '\n');
   process.exit(0);
 }

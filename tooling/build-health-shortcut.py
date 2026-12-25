@@ -453,11 +453,12 @@ def build_health_shortcut() -> dict:
     )
 
     # 4. Query Apple Watch & iPhone HealthKit metrics with guarded statistics
+    # Exact Apple ActionKit.framework sample type strings (iOS 17/18):
     metric_specs = [
-        ("active_energy_burned", "Active Energy", "kcal", "Sum", "Active Energy", "today"),
-        ("basal_energy_burned", "Resting Energy", "kcal", "Sum", "Resting Energy", "today"),
+        ("active_energy_burned", "Active Calories", "kcal", "Sum", "Active Calories", "today"),
+        ("basal_energy_burned", "Resting Calories", "kcal", "Sum", "Resting Calories", "today"),
         ("step_count", "Steps", "count", "Sum", "Steps", "today"),
-        ("workout_minutes", "Exercise Minutes", "min", "Sum", "Exercise Min", "today"),
+        ("workout_minutes", "Exercise Time", "min", "Sum", "Exercise Time", "today"),
         ("resting_heart_rate", "Resting Heart Rate", "count/min", "Average", "Resting HR", "last24h"),
         ("hrv_ms", "Heart Rate Variability", "ms", "Average", "HRV SDNN", "last24h"),
     ]

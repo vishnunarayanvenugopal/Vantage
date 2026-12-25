@@ -586,6 +586,216 @@ def render_entry_sync_card(payload: dict, out_path: str):
     img.save(out_path, format="PNG", optimize=True)
 
 
+def render_digest_card(payload: dict, out_path: str):
+    """
+    Generic Dark-Mode Visual Card for:
+      - mode == 'eod_summary': Daily End-of-Day Goal Progress + Goal Trajectory & Exact ETA Forecasts
+      - mode == 'weekly_digest': Sunday Executive Scorecard (Week-over-Week deltas, ETAs, Correlations & Deadlines)
+    Code knows shapes; data knows subjects.
+    """
+    W = 980
+    PAD = 36
+    BG = (10, 15, 29)
+    CARD_BG = (18, 26, 45)
+    HERO_BG = (22, 34, 60)
+    CARD_BORDER = (38, 53, 84)
+    TRACK_BG = (32, 45, 72)
+    TEXT_MAIN = (244, 247, 252)
+    TEXT_MUTED = (148, 163, 184)
+    TEXT_DIM = (107, 124, 152)
+    ACCENT = (56, 189, 248)
+    GREEN = (34, 197, 94)
+    AMBER = (245, 158, 11)
+    PURPLE = (168, 85, 247)
+
+    f_kicker = load_font(14, bold=True)
+    f_title = load_font(30, bold=True)
+    f_sub = load_font(15, bold=False)
+    f_sec = load_font(13, bold=True)
+    f_lbl = load_font(16, bold=True)
+    f_val = load_font(22, bold=True)
+    f_badge = load_font(13, bold=True)
+    f_small = load_font(13, bold=False)
+
+    is_weekly = payload.get("mode") == "weekly_digest"
+    username = str(payload.get("username") or "Workspace").strip()
+    date_label = str(payload.get("dateLabel") or payload.get("anchorDate") or "").strip()
+    title = str(
+        payload.get("title")
+        or ("Executive Weekly Scorecard" if is_weekly else "End-of-Day Progress & Forecast")
+    ).strip()
+    subtitle = str(payload.get("subtitle") or "").strip()
+
+    daily_goals = (payload.get("dailyGoals") or [])[:8]
+    weekly_comparisons = (payload.get("weeklyComparisons") or [])[:8]
+    forecasts = (payload.get("forecasts") or [])[:6]
+    correlations = (payload.get("correlations") or [])[:3]
+    upcoming_dates = (payload.get("upcomingDates") or [])[:4]
+
+    fc_rows = math.ceil(len(forecasts) / 2)
+
+    height = PAD + 78
+    if subtitle:
+        height += 32
+    if daily_goals:
+        height += 26 + len(daily_goals) * 56 + 18
+    if weekly_comparisons:
+        height += 26 + math.ceil(len(weekly_comparisons) / 2) * 86 + 18
+    if fc_rows > 0:
+        height += 26 + fc_rows * 116 + (fc_rows - 1) * 12 + 20
+    if correlations:
+        height += 26 + len(correlations) * 58 + 16
+    if upcoming_dates:
+        height += 26 + len(upcoming_dates) * 48 + 14
+    if not (daily_goals or weekly_comparisons or forecasts or correlations or upcoming_dates):
+        height += 96
+    height += PAD + 8
+
+    img = Image.new("RGB", (W, height), BG)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, W, 5), fill=PURPLE if is_weekly else ACCENT)
+
+    kicker = f"VANTAGE · {username.upper()}  •  {'WEEKLY EXECUTIVE DIGEST' if is_weekly else 'DAILY GOAL & ETA SUMMARY'}"
+    draw.text((PAD, PAD), kicker[:78], font=f_kicker, fill=PURPLE if is_weekly else ACCENT)
+    draw.text((PAD, PAD + 22), title[:44], font=f_title, fill=TEXT_MAIN)
+
+    if date_label:
+        bbox = draw.textbbox((0, 0), date_label, font=f_sub)
+        sw = bbox[2] - bbox[0]
+        draw.rounded_rectangle(
+            (W - PAD - sw - 28, PAD + 16, W - PAD, PAD + 52),
+            radius=13,
+            fill=CARD_BG,
+            outline=CARD_BORDER,
+            width=1,
+        )
+        draw.text((W - PAD - sw - 14, PAD + 25), date_label, font=f_sub, fill=TEXT_MAIN)
+
+    y = PAD + 76
+    if subtitle:
+        draw.text((PAD, y), subtitle[:96], font=f_sub, fill=TEXT_MUTED)
+        y += 32
+
+    if daily_goals:
+        draw.text((PAD, y), "TODAY'S DAILY TARGETS", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        box_h = len(daily_goals) * 56 + 12
+        draw.rounded_rectangle((PAD, y, W - PAD, y + box_h), radius=16, fill=CARD_BG, outline=CARD_BORDER, width=1)
+        cy = y + 14
+        bx0 = PAD + 20
+        bx1 = W - PAD - 20
+        bw = bx1 - bx0
+        for g in daily_goals:
+            fill_r, color, act_txt, tgt_txt, rem_txt, _ = goal_bar_spec(g)
+            lbl = f"{g.get('label') or ''}"[:34]
+            draw.text((bx0, cy), lbl, font=f_lbl, fill=TEXT_MAIN)
+            right = f"{act_txt} / {tgt_txt}  ({rem_txt})"
+            rb = draw.textbbox((0, 0), right, font=f_small)
+            draw.text((bx1 - (rb[2] - rb[0]), cy + 2), right, font=f_small, fill=color if g.get("met") else TEXT_MUTED)
+            draw.rounded_rectangle((bx0, cy + 26, bx1, cy + 38), radius=6, fill=TRACK_BG)
+            if fill_r > 0.01:
+                draw.rounded_rectangle((bx0, cy + 26, bx0 + max(12, int(bw * fill_r)), cy + 38), radius=6, fill=color)
+            cy += 54
+        y += box_h + 18
+
+    if weekly_comparisons:
+        draw.text((PAD, y), "WEEK-OVER-WEEK PERFORMANCE", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        col_gap = 14
+        col_w = (W - 2 * PAD - col_gap) // 2
+        ch = 78
+        for idx, wc in enumerate(weekly_comparisons):
+            r = idx // 2
+            c = idx % 2
+            cx0 = PAD + c * (col_w + col_gap)
+            cy0 = y + r * (ch + 10)
+            draw.rounded_rectangle((cx0, cy0, cx0 + col_w, cy0 + ch), radius=14, fill=CARD_BG, outline=CARD_BORDER, width=1)
+            lbl = f"{wc.get('tableName', '')} · {wc.get('label', '')}".strip(" ·")[:30]
+            val = str(wc.get("thisWeekDisplay") or "—")[:18]
+            delta = str(wc.get("deltaDisplay") or "").strip()
+            tone = GREEN if wc.get("tone") == "good" else (AMBER if wc.get("tone") == "warn" else ACCENT)
+            draw.text((cx0 + 16, cy0 + 10), lbl, font=f_small, fill=TEXT_MUTED)
+            draw.text((cx0 + 16, cy0 + 32), val, font=f_val, fill=TEXT_MAIN)
+            if delta:
+                db = draw.textbbox((0, 0), delta, font=f_badge)
+                dw = db[2] - db[0]
+                draw.text((cx0 + col_w - 16 - dw, cy0 + 38), delta, font=f_badge, fill=tone)
+        y += math.ceil(len(weekly_comparisons) / 2) * (ch + 10) + 12
+
+    if forecasts:
+        draw.text((PAD, y), "GOAL TRAJECTORY & PROJECTED ARRIVAL (EXACT ETA)", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        col_gap = 14
+        col_w = (W - 2 * PAD - col_gap) // 2
+        ch = 116
+        for idx, fc in enumerate(forecasts):
+            r = idx // 2
+            c = idx % 2
+            cx0 = PAD + c * (col_w + col_gap)
+            cy0 = y + r * (ch + 12)
+            status = str(fc.get("status") or "on_track")
+            tone = GREEN if status in ("achieved", "on_track") else (AMBER if status == "drifting" else ACCENT)
+            pill_bg = (16, 55, 39) if tone == GREEN else ((66, 43, 14) if tone == AMBER else (18, 46, 72))
+
+            draw.rounded_rectangle((cx0, cy0, cx0 + col_w, cy0 + ch), radius=15, fill=HERO_BG, outline=CARD_BORDER, width=1)
+            draw.rounded_rectangle((cx0 + 6, cy0 + 14, cx0 + 10, cy0 + ch - 14), radius=2, fill=tone)
+
+            lbl = str(fc.get("label") or "")[:24]
+            cur_txt = str(fc.get("currentDisplay") or "")
+            tgt_txt = str(fc.get("targetDisplay") or "")
+            eta_txt = str(fc.get("etaDisplay") or "Achieved ✓")[:24]
+            pace_txt = str(fc.get("paceDisplay") or "")
+            pts = fc.get("sparkline") or []
+            ratio = float(fc.get("progressRatio") or 0.5)
+
+            draw.text((cx0 + 20, cy0 + 11), lbl, font=f_lbl, fill=TEXT_MUTED)
+            draw.text((cx0 + 20, cy0 + 36), f"{cur_txt}  →  {tgt_txt}"[:26], font=f_val, fill=TEXT_MAIN)
+
+            eb = draw.textbbox((0, 0), eta_txt, font=f_badge)
+            ew = eb[2] - eb[0]
+            draw.rounded_rectangle((cx0 + col_w - 14 - ew - 16, cy0 + 10, cx0 + col_w - 14, cy0 + 32), radius=8, fill=pill_bg, outline=tone, width=1)
+            draw.text((cx0 + col_w - 14 - ew - 8, cy0 + 14), eta_txt, font=f_badge, fill=tone)
+
+            if len(pts) >= 2:
+                draw_sparkline(draw, cx0 + col_w - 116, cy0 + 42, cx0 + col_w - 16, cy0 + 68, pts, tone, pill_bg)
+
+            if pace_txt:
+                draw.text((cx0 + 20, cy0 + 72), f"Pace: {pace_txt}", font=f_small, fill=TEXT_MUTED)
+
+            px0 = cx0 + 20
+            px1 = cx0 + col_w - 16
+            draw.rounded_rectangle((px0, cy0 + 98, px1, cy0 + 104), radius=3, fill=TRACK_BG)
+            fr = max(0.08, min(1.0, ratio))
+            draw.rounded_rectangle((px0, cy0 + 98, px0 + max(10, int((px1 - px0) * fr)), cy0 + 104), radius=3, fill=tone)
+
+        y += fc_rows * ch + (fc_rows - 1) * 12 + 20
+
+    if correlations:
+        draw.text((PAD, y), "CROSS-TABLE DISCOVERIES (WHAT DRIVES YOUR BEST DAYS)", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        for corr in correlations:
+            draw.rounded_rectangle((PAD, y, W - PAD, y + 50), radius=12, fill=CARD_BG, outline=CARD_BORDER, width=1)
+            draw.rounded_rectangle((PAD + 6, y + 10, PAD + 10, y + 40), radius=2, fill=PURPLE)
+            headline = str(corr.get("summary") or "")[:98]
+            draw.text((PAD + 22, y + 16), headline, font=f_sub, fill=TEXT_MAIN)
+            y += 58
+        y += 8
+
+    if upcoming_dates:
+        draw.text((PAD, y), "UPCOMING DEADLINES & SCHEDULED REVIEWS", font=f_sec, fill=TEXT_DIM)
+        y += 24
+        for ud in upcoming_dates:
+            draw.rounded_rectangle((PAD, y, W - PAD, y + 42), radius=11, fill=CARD_BG, outline=CARD_BORDER, width=1)
+            left_s = f"{ud.get('tableName', '')} · {ud.get('title', '')}"[:58]
+            right_s = f"{ud.get('targetDate', '')} ({ud.get('daysAwayLabel', '')})"
+            draw.text((PAD + 18, y + 11), left_s, font=f_sub, fill=TEXT_MAIN)
+            rb = draw.textbbox((0, 0), right_s, font=f_badge)
+            draw.text((W - PAD - 18 - (rb[2] - rb[0]), y + 13), right_s, font=f_badge, fill=AMBER)
+            y += 48
+
+    img.save(out_path, format="PNG", optimize=True)
+
+
 def main():
     if len(sys.argv) < 2:
         sys.stderr.write("Usage: card-renderer.py <output.png>\n")
@@ -594,6 +804,8 @@ def main():
     data = json.loads(sys.stdin.read() or "{}")
     if data.get("mode") == "entry_sync":
         render_entry_sync_card(data, out_path)
+    elif data.get("mode") in ("eod_summary", "weekly_digest"):
+        render_digest_card(data, out_path)
     else:
         render_card(data, out_path)
 

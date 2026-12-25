@@ -754,6 +754,26 @@ import { formatValue } from '/legos/format.js';
     locNotice: '',
     locSyncing: false,
     lastAutoGpsAt: 0,
+    quickNotice: '',
+    quickBusyId: '',
+    srLoading: false,
+    srTables: [],
+    srState: null,
+    srGroupIdx: 0,
+    srNewGroup: '',
+    srDraft: {},
+    srNotice: '',
+    srLogging: false,
+    srTimerLeft: 0,
+    srTimerTotal: 90,
+    insTab: 'etas',
+    insLoading: false,
+    insForecasts: [],
+    insCorrelations: [],
+    insUpcoming: [],
+    valBindings: [],
+    careStatus: null,
+    insNotice: '',
     initialRouted: false
   };
 
@@ -1283,6 +1303,8 @@ import { formatValue } from '/legos/format.js';
     let html = '<div class="top">' +
       '<div><div class="brand">⚡ Vantage</div><div class="sub">' + esc(h.username) + ' · ' + esc(h.localDate) + ' · Choose a dashboard</div></div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        '<button class="pill" type="button" onclick="__openSessionView()">▶ Session</button>' +
+        '<button class="pill" type="button" onclick="__openInsightsView(\\'etas\\')">🔮 ETAs & Care</button>' +
         '<button class="pill" type="button" onclick="__openScanMenu()">📷 Scan QR</button>' +
         '<button class="pill" type="button" onclick="__openLocationView()">📍 Location</button>' +
         '<button class="pill" type="button" onclick="__openRemindersView()">🔔 Reminders</button>' +
@@ -1290,6 +1312,21 @@ import { formatValue } from '/legos/format.js';
         '<button class="btn-ghost" type="button" onclick="__launchStudio(0)">🖥 Studio ↗</button>' +
       '</div>' +
     '</div>';
+
+    if (h.quickPresets && h.quickPresets.length) {
+      html += '<div class="card" style="margin-bottom:12px;border-color:rgba(34,197,94,0.35)">' +
+        '<div class="row-between"><span class="card-title" style="font-size:13.5px">⚡ 1-Tap Quick Log <span class="muted" style="font-weight:400;font-size:11.5px">(0s · ₹0 tokens)</span></span>' +
+        '<button class="btn-ghost" type="button" onclick="__openSessionView()">▶ Live Session</button></div>' +
+        (state.quickNotice ? ('<div style="font-size:12px;color:var(--green);margin-top:5px">' + esc(state.quickNotice) + '</div>') : '') +
+        '<div class="chips" style="margin-top:8px">';
+      for (const qp of h.quickPresets.slice(0, 10)) {
+        const busy = state.quickBusyId === qp.id;
+        html += '<button class="chip" type="button" ' + (busy ? 'disabled' : '') +
+          ' onclick="__execQuickPreset(' + JSON.stringify(qp.id).replace(/"/g, '&quot;') + ')" title="' + esc(qp.subtitle || qp.tableName) + '">' +
+          (busy ? '⏳ ' : (qp.pinned ? '📌 ' : '⚡ ')) + esc(qp.label) + '</button>';
+      }
+      html += '</div></div>';
+    }
 
     if (h.driftSignals && h.driftSignals.length) {
       html += '<div class="card clickable" style="margin-bottom:10px;border-color:rgba(56,189,248,0.45)" onclick="__openAlignView()">' +
@@ -2276,6 +2313,571 @@ import { formatValue } from '/legos/format.js';
     render();
   };
 
+  let srTimerHandle = null;
+  function startSessionTimer(sec) {
+    if (srTimerHandle) clearInterval(srTimerHandle);
+    state.srTimerTotal = sec;
+    state.srTimerLeft = sec;
+    srTimerHandle = setInterval(() => {
+      state.srTimerLeft = Math.max(0, state.srTimerLeft - 1);
+      const bar = document.getElementById('ma-sr-timer-text');
+      const fill = document.getElementById('ma-sr-timer-fill');
+      if (bar) {
+        const mm = Math.floor(state.srTimerLeft / 60);
+        const ss = String(state.srTimerLeft % 60).padStart(2, '0');
+        bar.textContent = state.srTimerLeft > 0 ? ('⏱ Rest Timer: ' + mm + ':' + ss) : '✅ Rest complete — ready for next row!';
+      }
+      if (fill && state.srTimerTotal > 0) {
+        fill.style.width = Math.round((state.srTimerLeft / state.srTimerTotal) * 100) + '%';
+      }
+      if (state.srTimerLeft <= 0) {
+        clearInterval(srTimerHandle);
+        srTimerHandle = null;
+        try {
+          if (tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred) {
+            tg.HapticFeedback.notificationOccurred('success');
+          }
+        } catch (e) {}
+      }
+    }, 1000);
+  }
+  window.__setSrTimer = function(sec) {
+    if (sec <= 0) {
+      if (srTimerHandle) clearInterval(srTimerHandle);
+      srTimerHandle = null;
+      state.srTimerLeft = 0;
+      render();
+      return;
+    }
+    startSessionTimer(sec);
+    render();
+  };
+
+  window.__execQuickPreset = async function(id) {
+    state.quickBusyId = id;
+    state.quickNotice = '';
+    render();
+    try {
+      const clientTz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || '';
+      const r = await api('/api/quick-presets/execute', {
+        method: 'POST',
+        body: JSON.stringify({ id, ...(clientTz ? { timeZone: clientTz } : {}) })
+      });
+      try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch (e) {}
+      state.quickNotice = '✅ Logged ' + ((r.preset && r.preset.label) || 'entry') + ' (' + r.localTime + ')';
+      state.home = await api('/api/home').catch(() => state.home);
+    } catch (e) {
+      state.quickNotice = '⚠️ ' + (e.message || 'Quick-log failed');
+    } finally {
+      state.quickBusyId = '';
+      render();
+    }
+  };
+
+  function syncSrDraftFromGroup() {
+    const sr = state.srState;
+    if (!sr || !sr.groups || !sr.groups.length) { state.srDraft = {}; return; }
+    const g = sr.groups[state.srGroupIdx] || sr.groups[0];
+    state.srDraft = Object.assign({}, g.nextDefaults || {}, g.extraTags || {});
+  }
+
+  window.__openSessionView = async function(tableName) {
+    state.viewMode = 'session';
+    state.srLoading = true;
+    state.srNotice = '';
+    render();
+    try {
+      const q = tableName ? ('?table=' + encodeURIComponent(tableName)) : '';
+      const d = await api('/api/session-runner' + q);
+      state.srTables = d.tables || [];
+      state.srState = d.active || null;
+      state.srGroupIdx = 0;
+      syncSrDraftFromGroup();
+    } catch (e) {
+      state.srNotice = '⚠️ ' + (e.message || 'Could not load session runner');
+    } finally {
+      state.srLoading = false;
+      render();
+    }
+  };
+
+  window.__pickSrGroup = function(idx) {
+    state.srGroupIdx = idx;
+    state.srNewGroup = '';
+    syncSrDraftFromGroup();
+    render();
+  };
+
+  window.__startNewSrGroup = function() {
+    const el = document.getElementById('ma-sr-new-group');
+    const name = el ? el.value.trim() : '';
+    if (!name || !state.srState) return;
+    state.srState.groups.unshift({
+      groupValue: name,
+      extraTags: {},
+      lastSessionDate: null,
+      ghostRows: [],
+      todayRows: [],
+      nextDefaults: Object.fromEntries((state.srState.numericFields || []).map(f => [f.name, f.isSequence ? 1 : 0])),
+      progressionHint: null
+    });
+    state.srGroupIdx = 0;
+    syncSrDraftFromGroup();
+    render();
+  };
+
+  window.__stepSrField = function(fieldName, delta) {
+    const cur = Number(state.srDraft[fieldName] || 0);
+    const next = Math.max(0, Math.round((cur + delta) * 100) / 100);
+    state.srDraft[fieldName] = next;
+    const inp = document.getElementById('ma-sr-f-' + fieldName);
+    if (inp) inp.value = String(next);
+  };
+
+  window.__setSrField = function(fieldName, val) {
+    state.srDraft[fieldName] = val;
+  };
+
+  window.__applySrProgression = function(fieldName, val) {
+    state.srDraft[fieldName] = val;
+    render();
+  };
+
+  window.__logSrRowNow = async function() {
+    const sr = state.srState;
+    if (!sr || !sr.groups || !sr.groups.length) return;
+    const g = sr.groups[state.srGroupIdx] || sr.groups[0];
+    state.srLogging = true;
+    render();
+    try {
+      const clientTz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || '';
+      const r = await api('/api/session-runner/log', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableName: sr.tableName,
+          groupValue: g.groupValue,
+          values: state.srDraft,
+          ...(clientTz ? { timeZone: clientTz } : {})
+        })
+      });
+      try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium'); } catch (e) {}
+      if (r && r.state) {
+        state.srState = r.state;
+        const newIdx = (r.state.groups || []).findIndex(x => x.groupValue.toLowerCase() === g.groupValue.toLowerCase());
+        state.srGroupIdx = newIdx >= 0 ? newIdx : 0;
+        syncSrDraftFromGroup();
+      }
+      state.srNotice = '✅ Logged ' + g.groupValue + '!';
+      startSessionTimer((r && r.timerSeconds) || sr.timerSeconds || 90);
+    } catch (e) {
+      state.srNotice = '⚠️ ' + (e.message || 'Could not log row');
+    } finally {
+      state.srLogging = false;
+      render();
+    }
+  };
+
+  function renderSessionView() {
+    const sr = state.srState;
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">▶ Live Session Runner</div>' +
+      '<div class="sub">Zero-typing tap steppers · Ghost history · Rest timer</div></div>' +
+    '</div>';
+
+    if (state.srLoading) {
+      html += '<div class="center">Loading session workspace…</div>';
+      appEl.innerHTML = html;
+      return;
+    }
+    if (!sr || !sr.eligible) {
+      html += '<div class="card"><div class="muted">No grouped activity table found yet. Create any table with a text item column and numeric metrics to run live sessions.</div></div>';
+      appEl.innerHTML = html;
+      return;
+    }
+
+    if (state.srTables && state.srTables.length > 1) {
+      html += '<div class="chips" style="margin-bottom:10px">';
+      for (const tb of state.srTables) {
+        const active = tb.name.toLowerCase() === sr.tableName.toLowerCase();
+        html += '<button class="' + (active ? 'btn' : 'chip') + '" type="button" onclick="__openSessionView(' + JSON.stringify(tb.name).replace(/"/g, '&quot;') + ')">' + esc(tb.name) + '</button>';
+      }
+      html += '</div>';
+    }
+
+    if (state.srTimerLeft > 0) {
+      const mm = Math.floor(state.srTimerLeft / 60);
+      const ss = String(state.srTimerLeft % 60).padStart(2, '0');
+      const pct = state.srTimerTotal > 0 ? Math.round((state.srTimerLeft / state.srTimerTotal) * 100) : 0;
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent)">' +
+        '<div class="row-between"><b id="ma-sr-timer-text" style="color:var(--accent)">⏱ Rest Timer: ' + mm + ':' + ss + '</b>' +
+        '<div style="display:flex;gap:5px">' +
+          '<button class="btn-ghost" type="button" onclick="__setSrTimer(60)">60s</button>' +
+          '<button class="btn-ghost" type="button" onclick="__setSrTimer(90)">90s</button>' +
+          '<button class="btn-ghost" type="button" onclick="__setSrTimer(120)">2m</button>' +
+          '<button class="btn-ghost" type="button" onclick="__setSrTimer(0)">Skip</button>' +
+        '</div></div>' +
+        '<div class="track" style="margin-top:8px"><div id="ma-sr-timer-fill" class="fill" style="width:' + pct + '%;background:var(--accent)"></div></div>' +
+      '</div>';
+    }
+
+    if (state.srNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:rgba(34,197,94,0.4);font-size:13px">' + esc(state.srNotice) + '</div>';
+    }
+
+    // Group picker pills + quick add
+    html += '<div class="card" style="margin-bottom:10px">' +
+      '<div class="muted" style="font-size:11.5px;margin-bottom:6px">Choose ' + esc((sr.groupField && sr.groupField.label) || 'Item') + ':</div>' +
+      '<div class="chips" style="max-height:118px;overflow-y:auto;margin-bottom:8px">';
+    (sr.groups || []).forEach((g, idx) => {
+      const sel = idx === state.srGroupIdx;
+      const doneCnt = (g.todayRows && g.todayRows.length) || 0;
+      html += '<button class="' + (sel ? 'btn' : 'chip') + '" type="button" onclick="__pickSrGroup(' + idx + ')">' +
+        esc(g.groupValue) + (doneCnt > 0 ? (' (' + doneCnt + '✓)') : '') + '</button>';
+    });
+    html += '</div>' +
+      '<div style="display:flex;gap:6px">' +
+        '<input id="ma-sr-new-group" type="text" placeholder="+ New ' + esc((sr.groupField && sr.groupField.label) || 'item') + ' name…" style="flex:1;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:7px 10px;font-size:12.5px">' +
+        '<button class="btn-ghost" type="button" onclick="__startNewSrGroup()">Add</button>' +
+      '</div></div>';
+
+    const g = (sr.groups || [])[state.srGroupIdx];
+    if (g) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.4)">' +
+        '<div class="row-between"><span class="card-title">' + esc(g.groupValue) + '</span>' +
+        (g.lastSessionDate ? ('<span class="muted" style="font-size:11.5px">Last: ' + esc(g.lastSessionDate) + '</span>') : '<span class="badge badge-blue">New</span>') +
+        '</div>';
+
+      if (g.progressionHint && g.progressionHint.ready) {
+        html += '<div style="margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(34,197,94,0.16);border:1px solid rgba(34,197,94,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+          '<span style="font-size:12px;color:#86efac;font-weight:600">🚀 ' + esc(g.progressionHint.badge) + '</span>' +
+          (g.progressionHint.suggestedField ? ('<button class="btn-ghost" type="button" onclick="__applySrProgression(' + JSON.stringify(g.progressionHint.suggestedField).replace(/"/g, '&quot;') + ',' + Number(g.progressionHint.suggestedValue) + ')">Apply</button>') : '') +
+        '</div>';
+      }
+
+      if (g.ghostRows && g.ghostRows.length) {
+        const ghostParts = g.ghostRows.map((gr, gi) => {
+          const vals = (sr.numericFields || []).filter(f => !f.isSequence && gr[f.name] != null).map(f => gr[f.name] + (f.unit ? f.unit : '')).join(' × ');
+          return '#' + (gi + 1) + ' ' + vals;
+        }).join('  ·  ');
+        html += '<div class="muted" style="font-size:12px;margin-top:7px">👻 Previous session: <b>' + esc(ghostParts) + '</b></div>';
+      }
+
+      // Steppers for each numeric field
+      html += '<div style="margin-top:12px;display:flex;flex-direction:column;gap:10px">';
+      for (const nf of (sr.numericFields || [])) {
+        const curVal = state.srDraft[nf.name] != null ? state.srDraft[nf.name] : 0;
+        const step = Number(nf.stepSize || 1);
+        html += '<div class="row-between" style="background:#0f172a;padding:8px 11px;border-radius:11px;border:1px solid var(--border)">' +
+          '<div><div style="font-weight:600;font-size:13px">' + esc(nf.label) + (nf.unit ? (' <span class="muted">(' + esc(nf.unit) + ')</span>') : '') + '</div></div>' +
+          '<div style="display:flex;align-items:center;gap:7px">' +
+            '<button class="pill" type="button" style="font-size:16px;padding:5px 12px" onclick="__stepSrField(' + JSON.stringify(nf.name).replace(/"/g, '&quot;') + ',' + (-step) + ')">−</button>' +
+            '<input id="ma-sr-f-' + esc(nf.name) + '" type="number" step="any" value="' + esc(curVal) + '" onchange="__setSrField(' + JSON.stringify(nf.name).replace(/"/g, '&quot;') + ', Number(this.value))" style="width:68px;text-align:center;background:transparent;border:none;color:var(--text);font-size:17px;font-weight:700">' +
+            '<button class="pill" type="button" style="font-size:16px;padding:5px 12px" onclick="__stepSrField(' + JSON.stringify(nf.name).replace(/"/g, '&quot;') + ',' + step + ')">+</button>' +
+          '</div>' +
+        '</div>';
+      }
+      html += '</div>';
+
+      const nextRowNum = ((g.todayRows && g.todayRows.length) || 0) + 1;
+      html += '<button class="btn" type="button" style="width:100%;margin-top:12px;padding:12px;font-size:15px" ' + (state.srLogging ? 'disabled' : '') + ' onclick="__logSrRowNow()">' +
+        (state.srLogging ? 'Saving…' : ('✅ Log #' + nextRowNum + ' Now')) +
+      '</button>';
+
+      if (g.todayRows && g.todayRows.length) {
+        html += '<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)">' +
+          '<div class="muted" style="font-size:11.5px;margin-bottom:5px">Logged today (' + g.todayRows.length + '):</div>';
+        g.todayRows.forEach((tr, ti) => {
+          const summary = (sr.numericFields || []).filter(f => !f.isSequence && tr.values[f.name] != null).map(f => f.label + ': ' + tr.values[f.name] + (f.unit ? ' ' + f.unit : '')).join(' · ');
+          html += '<div style="font-size:12.5px;padding:3px 0">✓ <b>#' + (ti + 1) + '</b> — ' + esc(summary) + '</div>';
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    appEl.innerHTML = html;
+  }
+
+  window.__openInsightsView = async function(tab) {
+    state.viewMode = 'insights';
+    state.insTab = tab || state.insTab || 'etas';
+    state.insLoading = true;
+    state.insNotice = '';
+    render();
+    try {
+      const [ins, vals, care] = await Promise.all([
+        api('/api/insights').catch(() => ({})),
+        api('/api/valuations').catch(() => ({ bindings: [] })),
+        api('/api/family-care').catch(() => null)
+      ]);
+      state.insForecasts = ins.forecasts || [];
+      state.insCorrelations = ins.correlations || [];
+      state.insUpcoming = ins.upcomingDates || [];
+      state.valBindings = vals.bindings || [];
+      state.careStatus = care;
+    } catch (e) {
+      state.insNotice = e.message || 'Unable to load insights';
+    } finally {
+      state.insLoading = false;
+      render();
+    }
+  };
+
+  window.__sendDigestNow = async function(kind) {
+    state.insNotice = 'Rendering & sending visual card to Telegram…';
+    render();
+    try {
+      await api(kind === 'weekly' ? '/api/digests/weekly' : '/api/digests/eod', { method: 'POST', body: '{}' });
+      state.insNotice = '✅ Delivered visual card to your Telegram chat!';
+    } catch (e) {
+      state.insNotice = '⚠️ ' + (e.message || 'Failed to send digest');
+    }
+    render();
+  };
+
+  window.__refreshValuationsNow = async function() {
+    state.insNotice = 'Fetching safe public quotes & computing accruals…';
+    render();
+    try {
+      const r = await api('/api/valuations/refresh', { method: 'POST', body: '{}' });
+      const vals = await api('/api/valuations').catch(() => ({ bindings: state.valBindings }));
+      state.valBindings = vals.bindings || [];
+      state.insNotice = '✅ Updated ' + (r.updated || 0) + ' holding(s) · Total: ' + fmt(r.totalPortfolioValue || 0);
+    } catch (e) {
+      state.insNotice = '⚠️ ' + (e.message || 'Refresh failed');
+    }
+    render();
+  };
+
+  window.__addValuationBinding = async function() {
+    const tbl = (document.getElementById('ma-val-table') || {}).value || '';
+    const lbl = (document.getElementById('ma-val-label') || {}).value || '';
+    const mode = (document.getElementById('ma-val-mode') || {}).value || 'metal_gram_inr';
+    const code = (document.getElementById('ma-val-code') || {}).value || '';
+    const qty = Number((document.getElementById('ma-val-qty') || {}).value || 1);
+    const prinRaw = (document.getElementById('ma-val-prin') || {}).value || '';
+    const rateRaw = (document.getElementById('ma-val-rate') || {}).value || '';
+    const startRaw = (document.getElementById('ma-val-start') || {}).value || '';
+    if (!tbl.trim() || !lbl.trim()) {
+      state.insNotice = 'Select a target table and enter an asset label.';
+      render();
+      return;
+    }
+    try {
+      await api('/api/valuations', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableName: tbl.trim(),
+          label: lbl.trim(),
+          mode,
+          ...(code.trim() ? { instrumentCode: code.trim() } : {}),
+          quantity: Number.isFinite(qty) && qty > 0 ? qty : 1,
+          ...(prinRaw ? { principal: Number(prinRaw) } : {}),
+          ...(rateRaw ? { annualRatePct: Number(rateRaw) } : {}),
+          ...(startRaw ? { startDate: startRaw.trim() } : {})
+        })
+      });
+      const vals = await api('/api/valuations');
+      state.valBindings = vals.bindings || [];
+      state.insNotice = '✅ Saved safe valuation rule & calculated current value!';
+    } catch (e) {
+      state.insNotice = '⚠️ ' + (e.message || 'Could not save valuation rule');
+    }
+    render();
+  };
+
+  window.__deleteValuationBinding = async function(id) {
+    try {
+      await api('/api/valuations', { method: 'DELETE', body: JSON.stringify({ id }) });
+      state.valBindings = state.valBindings.filter(b => b.id !== id);
+      state.insNotice = 'Removed valuation rule.';
+    } catch (e) {
+      state.insNotice = '⚠️ ' + (e.message || 'Delete failed');
+    }
+    render();
+  };
+
+  window.__saveFamilyCareShare = async function() {
+    const viewer = ((document.getElementById('ma-care-viewer') || {}).value || '').trim();
+    const rel = ((document.getElementById('ma-care-rel') || {}).value || 'Family').trim();
+    const checks = Array.from(document.querySelectorAll('.ma-care-tbl-chk:checked')).map(el => el.value);
+    const alertBreach = Boolean((document.getElementById('ma-care-breach') || {}).checked);
+    if (!viewer) {
+      state.insNotice = 'Enter family member Vantage username or email.';
+      render();
+      return;
+    }
+    try {
+      await api('/api/family-care', {
+        method: 'POST',
+        body: JSON.stringify({
+          viewerUsername: viewer,
+          relationLabel: rel,
+          sharedTables: checks,
+          alertOnGoalBreach: alertBreach
+        })
+      });
+      state.careStatus = await api('/api/family-care');
+      state.insNotice = '✅ Updated Family Care sharing with ' + viewer + '!';
+    } catch (e) {
+      state.insNotice = '⚠️ ' + (e.message || 'Could not save Family Care share');
+    }
+    render();
+  };
+
+  function renderInsightsView() {
+    let html = '<div class="top">' +
+      '<button class="btn-ghost" type="button" onclick="__goPicker()">← Home</button>' +
+      '<div style="text-align:right"><div class="brand" style="font-size:15px">🔮 ETAs, Insights & Care</div>' +
+      '<div class="sub">Pure-math forecasts · Correlations · Safe Wealth · Family</div></div>' +
+    '</div>';
+
+    html += '<div class="chips" style="margin-bottom:12px">' +
+      '<button class="' + (state.insTab === 'etas' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'etas\\';__openInsightsView(\\'etas\\')">🎯 ETAs & Correlations</button>' +
+      '<button class="' + (state.insTab === 'wealth' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'wealth\\';__openInsightsView(\\'wealth\\')">🛡 Safe Valuations</button>' +
+      '<button class="' + (state.insTab === 'care' ? 'btn' : 'chip') + '" type="button" onclick="state.insTab=\\'care\\';__openInsightsView(\\'care\\')">👨‍👩‍👦 Family Care</button>' +
+    '</div>';
+
+    if (state.insNotice) {
+      html += '<div class="card" style="margin-bottom:10px;border-color:var(--accent);font-size:12.5px">' + esc(state.insNotice) + '</div>';
+    }
+    if (state.insLoading) {
+      html += '<div class="center">Analyzing workspace data…</div>';
+      appEl.innerHTML = html;
+      return;
+    }
+
+    if (state.insTab === 'etas') {
+      html += '<div style="display:flex;gap:8px;margin-bottom:12px">' +
+        '<button class="btn" type="button" style="flex:1" onclick="__sendDigestNow(\\'eod\\')">🌙 Send EOD Card</button>' +
+        '<button class="btn-ghost" type="button" style="flex:1" onclick="__sendDigestNow(\\'weekly\\')">📊 Send Weekly Card</button>' +
+      '</div>';
+
+      html += '<div class="sec-title">🎯 Goal Trajectory & Projected Arrival (Exact ETA)</div>';
+      if (!state.insForecasts.length) {
+        html += '<div class="card"><div class="muted">Add numeric goals across multi-day tables to project exact completion dates.</div></div>';
+      } else {
+        for (const f of state.insForecasts.slice(0, 10)) {
+          const u = f.unit ? (' ' + f.unit) : '';
+          const tgt = (f.comparator === 'between' && f.targetHigh != null) ? (fmt(f.targetValue) + '–' + fmt(f.targetHigh) + u) : ((f.comparator === 'at-most' ? '≤ ' : '≥ ') + fmt(f.targetValue) + u);
+          const eta = f.status === 'achieved' ? 'Achieved ✓' : (f.etaDate ? ('ETA ' + f.etaDate + ' (' + f.daysRemaining + 'd)') : (f.status === 'steady' ? 'Holding steady' : 'Adjust pace'));
+          const badgeClass = (f.status === 'achieved' || f.status === 'on_track') ? 'badge' : 'badge badge-blue';
+          html += '<div class="card" style="margin-bottom:8px">' +
+            '<div class="row-between"><span class="card-title" style="font-size:13.5px">' + esc(f.label) + '</span><span class="' + badgeClass + '">' + esc(eta) + '</span></div>' +
+            '<div class="muted" style="font-size:12.5px;margin-top:4px">Now <b>' + fmt(f.currentValue) + esc(u) + '</b> → Target <b>' + esc(tgt) + '</b> · Pace: ' + (f.velocityPerWeek > 0 ? '+' : '') + fmt(f.velocityPerWeek) + esc(u) + '/wk</div>' +
+          '</div>';
+        }
+      }
+
+      html += '<div class="sec-title" style="margin-top:14px">🧬 Cross-Table Root-Cause Discoveries</div>';
+      if (!state.insCorrelations.length) {
+        html += '<div class="card"><div class="muted">Need 7+ overlapping days across distinct tables to surface statistically significant lag correlations.</div></div>';
+      } else {
+        for (const c of state.insCorrelations) {
+          html += '<div class="card" style="margin-bottom:8px;border-left:3px solid #a855f7">' +
+            '<div style="font-size:12.5px;line-height:1.45">' + esc(c.summary) + '</div>' +
+          '</div>';
+        }
+      }
+
+      if (state.insUpcoming && state.insUpcoming.length) {
+        html += '<div class="sec-title" style="margin-top:14px">📅 Automatic Date-Column Watchdog (Next 35d)</div>';
+        for (const u of state.insUpcoming) {
+          html += '<div class="card" style="margin-bottom:8px">' +
+            '<div class="row-between"><b style="font-size:13px">' + esc(u.title) + '</b><span class="badge badge-blue">' + esc(u.targetDate) + ' (' + esc(u.daysAwayLabel) + ')</span></div>' +
+            '<div class="muted" style="font-size:12px;margin-top:3px">' + esc(u.tableName) + ' · ' + esc(u.fieldLabel) + (u.details ? (' · ' + esc(u.details)) : '') + '</div>' +
+          '</div>';
+        }
+      }
+    } else if (state.insTab === 'wealth') {
+      const totalVal = (state.valBindings || []).reduce((acc, b) => acc + Number(b.lastTotalValue || 0), 0);
+      html += '<div class="card" style="margin-bottom:10px;border-color:rgba(34,197,94,0.4)">' +
+        '<div class="row-between"><div><div class="muted" style="font-size:11.5px">Safe Read-Only Valuations Total</div><div style="font-size:22px;font-weight:800">' + fmt(totalVal) + '</div></div>' +
+        '<button class="btn" type="button" onclick="__refreshValuationsNow()">🔄 Refresh Quotes</button></div>' +
+        '<div class="muted" style="font-size:11.5px;margin-top:6px">🔒 Zero credentials or broker logins — uses public AMFI NAVs, spot metal rates & offline compound math.</div>' +
+      '</div>';
+
+      for (const b of (state.valBindings || [])) {
+        html += '<div class="card" style="margin-bottom:8px">' +
+          '<div class="row-between"><b style="font-size:13.5px">' + esc(b.label) + '</b>' +
+          '<button class="btn-ghost" type="button" onclick="__deleteValuationBinding(' + JSON.stringify(b.id).replace(/"/g, '&quot;') + ')">✕</button></div>' +
+          '<div style="font-size:14px;font-weight:700;margin-top:3px">' + fmt(b.lastTotalValue) + ' <span class="muted" style="font-weight:400;font-size:12px">(' + esc(b.tableName) + ' · ' + esc(b.mode) + (b.instrumentCode ? (' ' + esc(b.instrumentCode)) : '') + ')</span></div>' +
+        '</div>';
+      }
+
+      const tblOpts = ((state.home && state.home.tables) || []).map(t => '<option value="' + esc(t.name) + '">' + esc(t.name) + '</option>').join('');
+      html += '<div class="card" style="margin-top:10px">' +
+        '<div class="card-title" style="font-size:13.5px;margin-bottom:8px">+ Add Safe Auto-Valuation Rule</div>' +
+        '<select id="ma-val-table" style="width:100%;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;margin-bottom:7px">' + tblOpts + '</select>' +
+        '<input id="ma-val-label" type="text" placeholder="Label (e.g. 22K Gold Holdings, Nifty ETF, SBI FD)" style="width:100%;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;margin-bottom:7px">' +
+        '<select id="ma-val-mode" style="width:100%;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px;margin-bottom:7px">' +
+          '<option value="metal_gram_inr">Gold / Silver per gram (INR — 24K / 22K / 18K / XAG)</option>' +
+          '<option value="amfi_nav">Mutual Fund Public AMFI Scheme Code (5-6 digits)</option>' +
+          '<option value="public_ticker">Public Stock / ETF Ticker (e.g. NIFTYBEES.NS)</option>' +
+          '<option value="compound_accrual">Offline Compound Interest Accrual (FD / PF / Bond)</option>' +
+        '</select>' +
+        '<div style="display:flex;gap:6px;margin-bottom:7px">' +
+          '<input id="ma-val-code" type="text" placeholder="Code (22K / 120503 / Ticker)" style="flex:1;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+          '<input id="ma-val-qty" type="number" step="any" value="1" placeholder="Grams / Units" style="width:110px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+        '</div>' +
+        '<div style="display:flex;gap:6px;margin-bottom:9px">' +
+          '<input id="ma-val-prin" type="number" step="any" placeholder="Principal (optional / FD)" style="flex:1;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+          '<input id="ma-val-rate" type="number" step="any" placeholder="Rate % p.a." style="width:95px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+          '<input id="ma-val-start" type="text" placeholder="YYYY-MM-DD" style="width:105px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+        '</div>' +
+        '<button class="btn" type="button" style="width:100%" onclick="__addValuationBinding()">✅ Save Safe Valuation</button>' +
+      '</div>';
+    } else {
+      const cs = state.careStatus || { myTables: [], sharingWith: [], sharedWithMe: [] };
+      html += '<div class="sec-title">👨‍👩‍👦 Family Summaries Shared With You</div>';
+      if (!cs.sharedWithMe || !cs.sharedWithMe.length) {
+        html += '<div class="card" style="margin-bottom:10px"><div class="muted">No family member has shared table summaries with you yet.</div></div>';
+      } else {
+        for (const s of cs.sharedWithMe) {
+          html += '<div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.4)">' +
+            '<div class="row-between"><span class="card-title">' + esc(s.ownerDisplayName) + '</span><span class="badge">' + esc(s.relationLabel || 'Family') + '</span></div>';
+          const tbls = (s.sharedSnapshot && s.sharedSnapshot.tables) || [];
+          for (const t of tbls) {
+            const mStr = (t.metrics || []).slice(0, 4).map(m => esc(m.label) + ': <b>' + fmt(m.latestValue) + (m.unit ? ' ' + esc(m.unit) : '') + '</b>').join(' · ');
+            html += '<div style="margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.07);font-size:12.5px">' +
+              '<div><b>' + esc(t.tableName) + '</b> <span class="muted">(' + esc(t.lastRecordedDate || '—') + ')</span></div>' +
+              '<div style="margin-top:2px">' + (mStr || '<span class="muted">No numeric readings yet</span>') + '</div>' +
+            '</div>';
+          }
+          html += '</div>';
+        }
+      }
+
+      const existingOut = (cs.sharingWith && cs.sharingWith[0]) || null;
+      const defaultViewer = existingOut ? existingOut.viewerUsername : ((state.locStatus && state.locStatus.sharingWith && state.locStatus.sharingWith[0] && state.locStatus.sharingWith[0].viewerUsername) || '');
+      const defaultRel = existingOut ? existingOut.relationLabel : 'Mother';
+      const selectedSet = new Set((existingOut && existingOut.sharedTables) || []);
+
+      html += '<div class="card" style="margin-top:10px">' +
+        '<div class="card-title" style="font-size:13.5px;margin-bottom:6px">🔒 Share Selected Read-Only Tables With Family</div>' +
+        '<div class="muted" style="font-size:11.5px;margin-bottom:8px">Private tables stay 100% private unless checked below.</div>' +
+        '<div style="display:flex;gap:6px;margin-bottom:8px">' +
+          '<input id="ma-care-viewer" type="text" value="' + esc(defaultViewer) + '" placeholder="Family username or email" style="flex:1;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+          '<input id="ma-care-rel" type="text" value="' + esc(defaultRel) + '" placeholder="Relation" style="width:105px;background:#0f172a;border:1px solid var(--border);color:var(--text);border-radius:9px;padding:8px">' +
+        '</div>' +
+        '<div style="max-height:150px;overflow-y:auto;padding:6px 8px;background:#0f172a;border-radius:9px;border:1px solid var(--border);margin-bottom:8px">';
+      for (const tn of (cs.myTables || [])) {
+        const chk = selectedSet.has(tn) ? 'checked' : '';
+        html += '<label style="display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;cursor:pointer">' +
+          '<input class="ma-care-tbl-chk" type="checkbox" value="' + esc(tn) + '" ' + chk + '> <span>' + esc(tn) + '</span></label>';
+      }
+      html += '</div>' +
+        '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-bottom:10px;cursor:pointer">' +
+          '<input id="ma-care-breach" type="checkbox" ' + (!existingOut || existingOut.alertOnGoalBreach ? 'checked' : '') + '>' +
+          '<span>Send gentle care heads-up on out-of-range readings</span></label>' +
+        '<button class="btn" type="button" style="width:100%" onclick="__saveFamilyCareShare()">✅ Save Family Care Sharing</button>' +
+      '</div>';
+    }
+
+    appEl.innerHTML = html;
+  }
+
   function renderLocationView() {
     const st = state.locStatus || {};
     const myLoc = st.myLocation || null;
@@ -2364,6 +2966,8 @@ import { formatValue } from '/legos/format.js';
     if (state.viewMode === 'align') renderAlignView();
     else if (state.viewMode === 'reminders') renderRemindersView();
     else if (state.viewMode === 'location') renderLocationView();
+    else if (state.viewMode === 'session') renderSessionView();
+    else if (state.viewMode === 'insights') renderInsightsView();
     else if (state.viewMode === 'tracker') renderTrackerView();
     else if (state.viewMode === 'dashboard' || state.viewMode === 'dashboard_loading') renderDashboardView();
     else renderPicker();
@@ -2414,6 +3018,14 @@ import { formatValue } from '/legos/format.js';
         }
         if (vMode === 'location') {
           await window.__openLocationView(qs.get('autoping') === '1');
+          return;
+        }
+        if (vMode === 'session') {
+          await window.__openSessionView(tName || '');
+          return;
+        }
+        if (vMode === 'insights') {
+          await window.__openInsightsView('etas');
           return;
         }
         if (vMode === 'scan') {
@@ -2536,7 +3148,7 @@ export function startTelegramMiniAppServer({
     const tz = linked.timeZone || defaultTz;
 
     if (req.method === 'GET' && url.pathname === '/api/home') {
-      const [snapRes, viewsRes, statusRes] = await Promise.all([
+      const [snapRes, viewsRes, statusRes, presetsRes] = await Promise.all([
         fetch(`${vantageLocalUrl}/api/v1/devices/snapshot?zone=${encodeURIComponent(tz)}`, {
           headers: { authorization: `Bearer ${linked.token}` },
           signal: AbortSignal.timeout(15_000)
@@ -2548,19 +3160,158 @@ export function startTelegramMiniAppServer({
         fetch(`${vantageLocalUrl}/api/v1/targets/status?zone=${encodeURIComponent(tz)}`, {
           headers: { authorization: `Bearer ${linked.token}` },
           signal: AbortSignal.timeout(10_000)
+        }).catch(() => null),
+        fetch(`${vantageLocalUrl}/api/v1/quick-presets`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(8_000)
         }).catch(() => null)
       ]);
       const snap = snapRes.ok ? await snapRes.json().catch(() => ({})) : {};
       const viewsData = viewsRes && viewsRes.ok ? await viewsRes.json().catch(() => ({})) : {};
       const statusData = statusRes && statusRes.ok ? await statusRes.json().catch(() => ({})) : {};
+      const presetsData = presetsRes && presetsRes.ok ? await presetsRes.json().catch(() => ({})) : {};
       return sendJson(200, {
         username: linked.username,
         workspace: linked.workspace,
         localDate: snap.localDate || localDateInZone(tz),
         tables: snap.tables || [],
         views: viewsData.views || [],
-        driftSignals: statusData.driftSignals || []
+        driftSignals: statusData.driftSignals || [],
+        quickPresets: presetsData.presets || []
       });
+    }
+
+    if (url.pathname === '/api/quick-presets') {
+      const method = req.method || 'GET';
+      const bodyObj = method === 'GET' ? null : await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/quick-presets${url.search}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(bodyObj ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(bodyObj ? { body: JSON.stringify(bodyObj) } : {}),
+        signal: AbortSignal.timeout(10_000)
+      });
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/quick-presets/execute') {
+      const bodyObj = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/quick-presets/execute`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ timeZone: tz, ...bodyObj }),
+        signal: AbortSignal.timeout(10_000)
+      });
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/session-runner') {
+      const tbl = url.searchParams.get('table') || '';
+      const r = await fetch(
+        `${vantageLocalUrl}/api/v1/session-runner?zone=${encodeURIComponent(tz)}${tbl ? '&table=' + encodeURIComponent(tbl) : ''}`,
+        { headers: { authorization: `Bearer ${linked.token}` }, signal: AbortSignal.timeout(10_000) }
+      );
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/session-runner/log') {
+      const bodyObj = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/session-runner/log`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({ timeZone: tz, ...bodyObj }),
+        signal: AbortSignal.timeout(10_000)
+      });
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/insights') {
+      const [fcR, crR, upR] = await Promise.all([
+        fetch(`${vantageLocalUrl}/api/v1/forecasts?zone=${encodeURIComponent(tz)}`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(12_000)
+        }).catch(() => null),
+        fetch(`${vantageLocalUrl}/api/v1/insights/correlations?limit=6`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(12_000)
+        }).catch(() => null),
+        fetch(`${vantageLocalUrl}/api/v1/insights/upcoming-dates?days=35&zone=${encodeURIComponent(tz)}`, {
+          headers: { authorization: `Bearer ${linked.token}` },
+          signal: AbortSignal.timeout(10_000)
+        }).catch(() => null)
+      ]);
+      const fc = fcR && fcR.ok ? await fcR.json().catch(() => ({})) : {};
+      const cr = crR && crR.ok ? await crR.json().catch(() => ({})) : {};
+      const up = upR && upR.ok ? await upR.json().catch(() => ({})) : {};
+      return sendJson(200, {
+        forecasts: fc.forecasts || [],
+        dailyGoals: fc.dailyGoals || [],
+        correlations: cr.correlations || [],
+        upcomingDates: up.items || []
+      });
+    }
+
+    if (req.method === 'POST' && (url.pathname === '/api/digests/eod' || url.pathname === '/api/digests/weekly')) {
+      const ep = url.pathname === '/api/digests/weekly' ? '/api/v1/digests/weekly' : '/api/v1/digests/eod';
+      const r = await fetch(`${vantageLocalUrl}${ep}?zone=${encodeURIComponent(tz)}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${linked.token}`, origin: vantageLocalUrl },
+        signal: AbortSignal.timeout(15_000)
+      });
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
+    }
+
+    if (url.pathname === '/api/valuations' || url.pathname === '/api/valuations/refresh') {
+      const method = req.method || 'GET';
+      const bodyObj = method === 'GET' ? null : await readJsonBody(req).catch(() => ({}));
+      const targetEp = url.pathname === '/api/valuations/refresh'
+        ? `/api/v1/valuations/refresh?zone=${encodeURIComponent(tz)}`
+        : '/api/v1/valuations';
+      const r = await fetch(`${vantageLocalUrl}${targetEp}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(bodyObj ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(bodyObj ? { body: JSON.stringify(bodyObj) } : {}),
+        signal: AbortSignal.timeout(12_000)
+      });
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
+    }
+
+    if (url.pathname === '/api/family-care') {
+      const method = req.method || 'GET';
+      const bodyObj = method === 'GET' ? null : await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/family-care`, {
+        method,
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          ...(bodyObj ? { 'content-type': 'application/json' } : {}),
+          origin: vantageLocalUrl
+        },
+        ...(bodyObj ? { body: JSON.stringify(bodyObj) } : {}),
+        signal: AbortSignal.timeout(10_000)
+      });
+      const d = await r.json().catch(() => ({}));
+      return sendJson(r.status, d);
     }
 
     if (req.method === 'GET' && url.pathname === '/api/targets/status') {

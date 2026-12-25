@@ -896,9 +896,18 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
         });
         const chartOptions: Record<string, string> = {};
         if (draw === 'line') chartOptions.fill = 'none';
+        const matchedGoal =
+          draw === 'forecast'
+            ? goals.find(
+                g =>
+                  (field && g.field === field.name) ||
+                  (g.formula && g.formula.toLowerCase() === seriesName.toLowerCase())
+              )
+            : undefined;
         components.push({
           id: `line-${id}`, lego: block.lego, title, size: alone ? 'full' : blockSize(block.lego),
           query: id, xField: 'localDate', yField: 'value', unit: (field?.unit ?? '').slice(0, 20),
+          ...(matchedGoal && Number.isFinite(matchedGoal.value) ? { target: matchedGoal.value } : {}),
           ...(Object.keys(chartOptions).length ? { options: chartOptions } : {})
         });
         placedCharts += 1;

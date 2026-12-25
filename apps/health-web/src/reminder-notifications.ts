@@ -5,6 +5,7 @@ import { dateInZone, shiftDate } from '@life-os/health-contracts';
 import { cleanSpeechText, sendAlexaOutboundSpeech } from './alexa-bridge.js';
 import { selectTrackerEntries } from './store-adapter.js';
 import { limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
+import { evaluateFamilyCareOnEntry } from './family-care.js';
 import { listTrackers, trackerContract } from './trackers.js';
 
 /**
@@ -21,6 +22,8 @@ export type NotifyEventFlags = {
   systemSync: boolean;
   goalAlerts: boolean;
   webEntries: boolean;
+  eodSummary: boolean;
+  weeklyDigest: boolean;
 };
 
 export type NotificationPreferences = {
@@ -77,10 +80,21 @@ export type ReminderSchedule = {
   updatedAt: string;
 };
 
+export type OutboxKind =
+  | 'reminder'
+  | 'checkin'
+  | 'notice'
+  | 'location_ping'
+  | 'entry_sync'
+  | 'eod_summary'
+  | 'weekly_digest'
+  | 'date_alert'
+  | 'care_alert';
+
 export type OutboxNotification = {
   id: string;
   channel: NotificationChannel;
-  kind: 'reminder' | 'checkin' | 'notice' | 'location_ping' | 'entry_sync';
+  kind: OutboxKind;
   reminderId: string | null;
   title: string;
   body: string;
@@ -131,6 +145,8 @@ export type NotificationPreferencesPatch = {
     systemSync?: boolean | undefined;
     goalAlerts?: boolean | undefined;
     webEntries?: boolean | undefined;
+    eodSummary?: boolean | undefined;
+    weeklyDigest?: boolean | undefined;
   } | undefined;
   syncTables?: string[] | null | undefined;
 };
@@ -421,14 +437,23 @@ function parseNotifyEvents(raw: unknown): NotifyEventFlags {
     reminders: rec.reminders !== undefined ? Boolean(rec.reminders) : true,
     systemSync: rec.systemSync !== undefined ? Boolean(rec.systemSync) : rec.system_sync !== undefined ? Boolean(rec.system_sync) : true,
     goalAlerts: rec.goalAlerts !== undefined ? Boolean(rec.goalAlerts) : rec.goal_alerts !== undefined ? Boolean(rec.goal_alerts) : true,
-    webEntries: rec.webEntries !== undefined ? Boolean(rec.webEntries) : rec.web_entries !== undefined ? Boolean(rec.web_entries) : false
+    webEntries: rec.webEntries !== undefined ? Boolean(rec.webEntries) : rec.web_entries !== undefined ? Boolean(rec.web_entries) : false,
+    eodSummary: rec.eodSummary !== undefined ? Boolean(rec.eodSummary) : rec.eod_summary !== undefined ? Boolean(rec.eod_summary) : true,
+    weeklyDigest: rec.weeklyDigest !== undefined ? Boolean(rec.weeklyDigest) : rec.weekly_digest !== undefined ? Boolean(rec.weekly_digest) : true
   };
 }
 
 function mapOutboxRow(row: Record<string, unknown>): OutboxNotification {
   const ch = normalizeChannelInput(row.channel) ?? 'messaging';
-  const kind =
-    row.kind === 'checkin' || row.kind === 'notice' || row.kind === 'location_ping' || row.kind === 'entry_sync'
+  const kind: OutboxKind =
+    row.kind === 'checkin' ||
+    row.kind === 'notice' ||
+    row.kind === 'location_ping' ||
+    row.kind === 'entry_sync' ||
+    row.kind === 'eod_summary' ||
+    row.kind === 'weekly_digest' ||
+    row.kind === 'date_alert' ||
+    row.kind === 'care_alert'
       ? row.kind
       : 'reminder';
   const status =
@@ -519,7 +544,9 @@ export const notificationPreferencesPatchSchema = z.strictObject({
       reminders: z.boolean().optional(),
       systemSync: z.boolean().optional(),
       goalAlerts: z.boolean().optional(),
-      webEntries: z.boolean().optional()
+      webEntries: z.boolean().optional(),
+      eodSummary: z.boolean().optional(),
+      weeklyDigest: z.boolean().optional()
     })
     .optional(),
   syncTables: z.array(z.string().trim().min(1).max(80)).max(60).nullable().optional()
@@ -554,7 +581,9 @@ export async function saveNotificationPreferences(
           ...(patch.notifyEvents.reminders !== undefined ? { reminders: patch.notifyEvents.reminders } : {}),
           ...(patch.notifyEvents.systemSync !== undefined ? { systemSync: patch.notifyEvents.systemSync } : {}),
           ...(patch.notifyEvents.goalAlerts !== undefined ? { goalAlerts: patch.notifyEvents.goalAlerts } : {}),
-          ...(patch.notifyEvents.webEntries !== undefined ? { webEntries: patch.notifyEvents.webEntries } : {})
+          ...(patch.notifyEvents.webEntries !== undefined ? { webEntries: patch.notifyEvents.webEntries } : {}),
+          ...(patch.notifyEvents.eodSummary !== undefined ? { eodSummary: patch.notifyEvents.eodSummary } : {}),
+          ...(patch.notifyEvents.weeklyDigest !== undefined ? { weeklyDigest: patch.notifyEvents.weeklyDigest } : {})
         }
       : {})
   };
@@ -781,7 +810,7 @@ export async function dispatchNotificationToChannels(
   workspace: string,
   owner: string,
   payload: {
-    kind: 'reminder' | 'checkin' | 'notice' | 'location_ping' | 'entry_sync';
+    kind: OutboxKind;
     reminderId?: string | null | undefined;
     title: string;
     body?: string | undefined;
@@ -890,11 +919,6 @@ export async function notifySyncedTableEntry(
 ): Promise<{ sent: boolean; tableName?: string; metricsCount?: number }> {
   await ensureNotificationTables(pool);
   const prefs = await readNotificationPreferences(pool, workspace, owner);
-  if (!input.forcePreview) {
-    if (input.sourceKind === 'system_sync' && !prefs.notifyEvents.systemSync) return { sent: false };
-    if (input.sourceKind === 'web_entry' && !prefs.notifyEvents.webEntries) return { sent: false };
-  }
-
   const trackers = await listTrackers(pool, workspace, owner);
   const tracker = input.trackerId
     ? trackers.find(t => t.id === input.trackerId)
@@ -902,6 +926,15 @@ export async function notifySyncedTableEntry(
       ? trackers.find(t => t.name.toLowerCase() === input.tableName!.trim().toLowerCase())
       : trackers[0];
   if (!tracker) return { sent: false };
+
+  if (!input.forcePreview && input.values && Object.keys(input.values).length > 0) {
+    void evaluateFamilyCareOnEntry(pool, workspace, owner, tracker.name, input.values, fetchImpl).catch(() => null);
+  }
+
+  if (!input.forcePreview) {
+    if (input.sourceKind === 'system_sync' && !prefs.notifyEvents.systemSync) return { sent: false };
+    if (input.sourceKind === 'web_entry' && !prefs.notifyEvents.webEntries) return { sent: false };
+  }
 
   if (
     !input.forcePreview &&

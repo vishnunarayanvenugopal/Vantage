@@ -810,5 +810,31 @@
       "format",
       "labels"
     ]
+  },
+  {
+    "id": "forecast",
+    "group": "progress",
+    "describe": "Trajectory line with projected goal completion date and confidence cone.",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    },
+    "optionalSlots": {
+      "target": [
+        "number"
+      ]
+    },
+    "options": [
+      "subtitle",
+      "info",
+      "tone",
+      "height",
+      "emptyText",
+      "footnote"
+    ]
   }
 ]

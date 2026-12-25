@@ -28,6 +28,7 @@ import { drawBeforeAfter } from './media.js';
 import { drawRegions } from './regions.js';
 import { drawMatrix } from './matrix.js';
 import { drawFocusNow } from './focus-now.js';
+import { drawForecast } from './forecast.js';
 
 const pictures = new Set([
   'line', 'area', 'bars', 'columns', 'sparkline', 'number', 'table', 'calendar', 'dots', 'scatter', 'progress',
@@ -44,7 +45,7 @@ const pictures = new Set([
   'tabs', 'split', 'strip',
   'stepper', 'slider', 'toggle', 'rating', 'choice', 'timer',
   'bump', 'candle', 'pareto', 'radial-bars', 'sunburst', 'sankey',
-  'day-clock', 'gantt', 'route', 'before-after', 'dot-strip', 'regions', 'matrix', 'focus-now'
+  'day-clock', 'gantt', 'route', 'before-after', 'dot-strip', 'regions', 'matrix', 'focus-now', 'forecast'
 ]);
 
 const layout = new Set(['section', 'tabs', 'split', 'strip']);
@@ -266,7 +267,8 @@ const byLego = {
   'ui.dot-strip@1': 'dot-strip',
   'ui.region-map@1': 'regions',
   'ui.matrix@1': 'matrix',
-  'ui.focus-now@1': 'focus-now'
+  'ui.focus-now@1': 'focus-now',
+  'ui.goal-forecast@1': 'forecast'
 };
 
 export function pictureOf(component) {
@@ -398,5 +400,6 @@ export function drawLego(component, rows, meta = {}) {
   if (picture === 'regions') return drawRegions(component, safe);
   if (picture === 'matrix') return drawMatrix(component, safe);
   if (picture === 'focus-now') return drawFocusNow(component, safe);
+  if (picture === 'forecast') return drawForecast(component, safe);
   return null;
 }

@@ -35,6 +35,22 @@
     }
   },
   {
+    "id": "ui.goal-forecast@1",
+    "draw": "forecast",
+    "group": "progress",
+    "size": "full",
+    "describe": "Trajectory line toward a numeric target showing weekly pace, projection cone, and projected arrival date.",
+    "fits": "projected arrival date toward a numeric target",
+    "slots": {
+      "xField": [
+        "date"
+      ],
+      "yField": [
+        "number"
+      ]
+    }
+  },
+  {
     "id": "ui.note@1",
     "draw": "text",
     "base": "ui.text@1",

@@ -570,6 +570,90 @@ async function deliverPendingOutboxOnce() {
         let plain = '';
         let replyMarkup = undefined;
 
+        if (item.kind === 'eod_summary' || item.kind === 'weekly_digest') {
+          const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
+          const icon = item.kind === 'weekly_digest' ? '📊' : '🌙';
+          const hLines = [
+            `${icon} <b>${escapeTgHtml(item.title || 'Vantage Summary')}</b>`,
+            vp.subtitle ? `<i>${escapeTgHtml(String(vp.subtitle))}</i>` : ''
+          ].filter(Boolean);
+          const pLines = [
+            `${icon} ${item.title || 'Vantage Summary'}`,
+            vp.subtitle ? String(vp.subtitle) : ''
+          ].filter(Boolean);
+
+          const fcs = Array.isArray(vp.forecasts) ? vp.forecasts : [];
+          if (fcs.length > 0) {
+            hLines.push('');
+            pLines.push('');
+            for (const f of fcs.slice(0, 5)) {
+              hLines.push(`• <b>${escapeTgHtml(f.label)}</b>: ${escapeTgHtml(f.currentDisplay)} → ${escapeTgHtml(f.targetDisplay)} · <code>${escapeTgHtml(f.etaDisplay)}</code>`);
+              pLines.push(`• ${f.label}: ${f.currentDisplay} -> ${f.targetDisplay} (${f.etaDisplay})`);
+            }
+          }
+          const corrs = Array.isArray(vp.correlations) ? vp.correlations : [];
+          if (corrs.length > 0) {
+            hLines.push('', '<b>🔮 Top Cross-Table Discovery:</b>', `• ${escapeTgHtml(corrs[0].summary)}`);
+            pLines.push('', `Top Discovery: ${corrs[0].summary}`);
+          }
+
+          html = hLines.join('\n').slice(0, 960);
+          plain = pLines.join('\n').slice(0, 960);
+          replyMarkup = {
+            inline_keyboard: [
+              [
+                {
+                  text: '🔮 Open ETAs & Insights',
+                  web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=insights` }
+                },
+                {
+                  text: '▶ Live Session',
+                  web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=session` }
+                }
+              ]
+            ]
+          };
+
+          let pngPath = '';
+          try {
+            pngPath = await renderDigestPng(vp, linked.username, item.kind);
+            const photoSent = await tgSendPhoto(chatId, pngPath, html, plain, replyMarkup).catch(() => null);
+            if (photoSent?.ok) {
+              deliveredIds.push(item.id);
+              continue;
+            }
+          } catch (err) {
+            console.error('[vantage-telegram] digest card fallback:', err instanceof Error ? err.message : String(err));
+          } finally {
+            if (pngPath) {
+              try { unlinkSync(pngPath); } catch { /* ignore */ }
+            }
+          }
+
+          const sentFallback = await tgSendRichMessage(chatId, html, plain, replyMarkup).catch(() => null);
+          if (sentFallback?.ok) deliveredIds.push(item.id);
+          continue;
+        }
+
+        if (item.kind === 'care_alert' || item.kind === 'date_alert') {
+          const badge = item.kind === 'care_alert' ? '👨‍👩‍👦' : '📅';
+          html = `${badge} <b>${escapeTgHtml(item.title)}</b>\n\n${escapeTgHtml(item.body || '')}`;
+          plain = `${badge} ${item.title}\n\n${item.body || ''}`;
+          replyMarkup = {
+            inline_keyboard: [
+              [
+                {
+                  text: item.kind === 'care_alert' ? '👨‍👩‍👦 Family Care' : '🔮 Upcoming Dates',
+                  web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=insights` }
+                }
+              ]
+            ]
+          };
+          const sentAlert = await tgSendRichMessage(chatId, html, plain, replyMarkup).catch(() => null);
+          if (sentAlert?.ok) deliveredIds.push(item.id);
+          continue;
+        }
+
         if (item.kind === 'entry_sync') {
           const vp = item.payload && typeof item.payload === 'object' ? item.payload : {};
           const tblName = String(vp.tableName || item.title || 'Table').replace(/\s+Recorded$/i, '').trim() || 'Table';
@@ -1106,6 +1190,147 @@ async function renderEntrySyncPng(visualPayload, username = '') {
     child.stdin?.end();
   });
   return outPng;
+}
+
+async function renderDigestPng(visualPayload, username = '', mode = 'eod_summary') {
+  const outPng = join(tmpdir(), `vantage-digest-card-${randomUUID()}.png`);
+  await new Promise((resolve, reject) => {
+    const child = execFile('python3', [CARD_RENDERER_PATH, outPng], { timeout: 12_000 }, err => {
+      if (err) return reject(err);
+      resolve(null);
+    });
+    child.stdin?.write(JSON.stringify({ ...visualPayload, mode, username }));
+    child.stdin?.end();
+  });
+  return outPng;
+}
+
+async function showQuickPresetsMenu(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const res = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/quick-presets`, {
+    headers: { authorization: `Bearer ${linked.token}` },
+    signal: AbortSignal.timeout(8_000)
+  }).catch(() => null);
+  const data = res && res.ok ? await res.json().catch(() => ({})) : {};
+  const presets = Array.isArray(data.presets) ? data.presets : [];
+
+  const rows = [];
+  for (let i = 0; i < Math.min(10, presets.length); i += 2) {
+    const pair = presets.slice(i, i + 2).map(p => ({
+      text: `⚡ ${String(p.label).slice(0, 26)}`,
+      callback_data: `ql:${p.id}`
+    }));
+    rows.push(pair);
+  }
+  rows.push([
+    { text: '▶ Live Session Runner', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=session` } },
+    { text: '🔮 ETAs & Insights', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=insights` } }
+  ]);
+
+  const intro = presets.length
+    ? `⚡ <b>1-Tap Quick Log</b> <i>(0s latency · ₹0 AI tokens)</i>\nTap any preset below to log immediately for today (${escapeTgHtml(tz)}):`
+    : '⚡ <b>Quick Log &amp; Live Session</b>\nAs you log items across days, your top recurring staples appear here automatically as 1-tap buttons — or pin any preset inside the Mini App!';
+
+  await tgSendRichMessage(chatId, intro, '1-Tap Quick Log: tap any preset below to log immediately.', {
+    inline_keyboard: rows
+  });
+}
+
+async function showInsightsAndForecastsMessage(chatId, linked) {
+  const tz = linked.timeZone || DEFAULT_TZ;
+  const [fcRes, corrRes, upRes, careRes] = await Promise.all([
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/forecasts?zone=${encodeURIComponent(tz)}`, {
+      headers: { authorization: `Bearer ${linked.token}` },
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/insights/correlations?limit=4`, {
+      headers: { authorization: `Bearer ${linked.token}` },
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/insights/upcoming-dates?days=35&zone=${encodeURIComponent(tz)}`, {
+      headers: { authorization: `Bearer ${linked.token}` },
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null),
+    fetch(`${VANTAGE_LOCAL_URL}/api/v1/family-care`, {
+      headers: { authorization: `Bearer ${linked.token}` },
+      signal: AbortSignal.timeout(8_000)
+    }).catch(() => null)
+  ]);
+
+  const fcData = fcRes && fcRes.ok ? await fcRes.json().catch(() => ({})) : {};
+  const corrData = corrRes && corrRes.ok ? await corrRes.json().catch(() => ({})) : {};
+  const upData = upRes && upRes.ok ? await upRes.json().catch(() => ({})) : {};
+  const careData = careRes && careRes.ok ? await careRes.json().catch(() => ({})) : {};
+
+  const hLines = [`🔮 <b>Vantage Intelligence &amp; Exact ETAs</b>`];
+  const pLines = [`🔮 Vantage Intelligence & Exact ETAs`];
+
+  const forecasts = Array.isArray(fcData.forecasts) ? fcData.forecasts.slice(0, 6) : [];
+  if (forecasts.length) {
+    hLines.push('', '<b>🎯 Goal Trajectory &amp; Arrival Dates:</b>');
+    pLines.push('', '🎯 Goal Trajectory & Arrival Dates:');
+    for (const f of forecasts) {
+      const u = f.unit ? ` ${f.unit}` : '';
+      const tgt = f.comparator === 'between' && f.targetHigh != null
+        ? `${f.targetValue}–${f.targetHigh}${u}`
+        : `${f.comparator === 'at-most' ? '≤' : '≥'} ${f.targetValue}${u}`;
+      const eta = f.status === 'achieved'
+        ? 'Achieved ✓'
+        : f.etaDate
+          ? `ETA ${f.etaDate} (${f.daysRemaining}d)`
+          : f.status === 'steady' ? 'Steady' : 'Adjust pace';
+      const pace = `${f.velocityPerWeek > 0 ? '+' : ''}${f.velocityPerWeek}${u}/wk`;
+      hLines.push(`• <b>${escapeTgHtml(f.label)}</b>: ${escapeTgHtml(String(f.currentValue) + u)} → ${escapeTgHtml(tgt)} · <code>${escapeTgHtml(eta)}</code> <i>(${escapeTgHtml(pace)})</i>`);
+      pLines.push(`• ${f.label}: ${f.currentValue}${u} -> ${tgt} | ${eta} (${pace})`);
+    }
+  }
+
+  const corrs = Array.isArray(corrData.correlations) ? corrData.correlations.slice(0, 3) : [];
+  if (corrs.length) {
+    hLines.push('', '<b>🧬 Cross-Table Root-Cause Discoveries:</b>');
+    pLines.push('', '🧬 Cross-Table Root-Cause Discoveries:');
+    for (const c of corrs) {
+      hLines.push(`• ${escapeTgHtml(c.summary)}`);
+      pLines.push(`• ${c.summary}`);
+    }
+  }
+
+  const upcoming = Array.isArray(upData.items) ? upData.items.slice(0, 4) : [];
+  if (upcoming.length) {
+    hLines.push('', '<b>📅 Upcoming Deadlines &amp; Reviews:</b>');
+    pLines.push('', '📅 Upcoming Deadlines & Reviews:');
+    for (const u of upcoming) {
+      hLines.push(`• <b>${escapeTgHtml(u.title)}</b> (${escapeTgHtml(u.tableName)}) — <code>${escapeTgHtml(u.targetDate)}</code> (${escapeTgHtml(u.daysAwayLabel)})`);
+      pLines.push(`• ${u.title} (${u.tableName}) — ${u.targetDate} (${u.daysAwayLabel})`);
+    }
+  }
+
+  const sharedWithMe = Array.isArray(careData.sharedWithMe) ? careData.sharedWithMe : [];
+  if (sharedWithMe.length) {
+    hLines.push('', '<b>👨‍👩‍👦 Family Care Circle:</b>');
+    pLines.push('', '👨‍👩‍👦 Family Care Circle:');
+    for (const s of sharedWithMe) {
+      const tbls = (s.sharedSnapshot && Array.isArray(s.sharedSnapshot.tables)) ? s.sharedSnapshot.tables : [];
+      const summary = tbls.map(t => {
+        const m0 = t.metrics && t.metrics[0];
+        return m0 ? `${t.tableName}: ${m0.latestValue}${m0.unit ? ' ' + m0.unit : ''}` : t.tableName;
+      }).join(' · ');
+      hLines.push(`• <b>${escapeTgHtml(s.ownerDisplayName)}</b> (${escapeTgHtml(s.relationLabel)}): ${escapeTgHtml(summary || 'Active')}`);
+      pLines.push(`• ${s.ownerDisplayName} (${s.relationLabel}): ${summary || 'Active'}`);
+    }
+  }
+
+  await tgSendRichMessage(chatId, hLines.join('\n').slice(0, 3800), pLines.join('\n').slice(0, 3800), {
+    inline_keyboard: [
+      [
+        { text: '🌙 Send EOD Card', callback_data: 'ui:eod_card' },
+        { text: '📊 Weekly Executive Card', callback_data: 'ui:weekly_card' }
+      ],
+      [
+        { text: '🔮 Open Insights, Valuations & Family Care', web_app: { url: `${VANTAGE_PUBLIC_URL}/tg-miniapp/?view=insights` } }
+      ]
+    ]
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1975,6 +2200,53 @@ async function handleCallbackQuery(cb) {
     return;
   }
 
+  if (data.startsWith('ql:')) {
+    const presetId = data.slice(3).trim();
+    const tz = linked.timeZone || DEFAULT_TZ;
+    const r = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/quick-presets/execute`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${linked.token}`,
+        'content-type': 'application/json',
+        origin: VANTAGE_LOCAL_URL
+      },
+      body: JSON.stringify({ id: presetId, timeZone: tz }),
+      signal: AbortSignal.timeout(8_000)
+    }).catch(() => null);
+    const res = r && r.ok ? await r.json().catch(() => null) : null;
+    if (!res?.ok) {
+      await tgCall('sendMessage', { chat_id: chatId, text: 'Could not quick-log that preset — run /quick to refresh.' });
+      return;
+    }
+    const goalLinesH = (res.goals || []).slice(0, 4).map(g => {
+      const u = g.unit ? ` ${g.unit}` : '';
+      const tgt = g.comparator === 'between' && g.valueHigh != null
+        ? `${g.target}–${g.valueHigh}${u}`
+        : `${g.comparator === 'at-most' ? '≤' : '≥'} ${g.target}${u}`;
+      return `• ${escapeTgHtml(g.label)}: <b>${escapeTgHtml(String(g.actual) + u)}</b> / ${escapeTgHtml(tgt)}`;
+    });
+    const htmlMsg = [
+      `⚡ <b>Logged in 1 tap:</b> ${escapeTgHtml(res.preset.label)} <i>(${escapeTgHtml(res.preset.tableName)} · ${escapeTgHtml(res.localTime)})</i>`,
+      res.preset.subtitle ? `<code>${escapeTgHtml(res.preset.subtitle)}</code>` : '',
+      ...(goalLinesH.length ? ['', '<b>📊 Updated Today:</b>', ...goalLinesH] : [])
+    ].filter(Boolean).join('\n');
+    await tgSendRichMessage(chatId, htmlMsg, `⚡ Logged: ${res.preset.label} (${res.preset.tableName} ${res.localTime})`);
+    return;
+  }
+
+  if (data === 'ui:eod_card' || data === 'ui:weekly_card') {
+    await sendTyping(chatId);
+    const endpoint = data === 'ui:weekly_card' ? '/api/v1/digests/weekly' : '/api/v1/digests/eod';
+    const tz = linked.timeZone || DEFAULT_TZ;
+    await fetch(`${VANTAGE_LOCAL_URL}${endpoint}?zone=${encodeURIComponent(tz)}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+      signal: AbortSignal.timeout(15_000)
+    }).catch(() => null);
+    await pollPendingNotificationsOnce().catch(() => null);
+    return;
+  }
+
   if (data === 'ui:card') {
     await sendTyping(chatId);
     const snap = await vantageSnapshot(linked.token, linked.timeZone || DEFAULT_TZ);
@@ -2357,8 +2629,28 @@ async function handleMessage(msg) {
       await handleCallbackQuery({ id: '0', from: tgUser, message: { chat: { id: chatId } }, data: 'ui:card' });
       return;
     }
-    if (cmd === '/log' || cmd === '/quick') {
+    if (cmd === '/quick') {
+      await reactSeen(chatId, msg.message_id);
+      await showQuickPresetsMenu(chatId, linked);
+      return;
+    }
+    if (cmd === '/log') {
       await showTablesMenu(chatId, linked);
+      return;
+    }
+    if (cmd === '/eod') {
+      await reactSeen(chatId, msg.message_id);
+      await handleCallbackQuery({ id: '0', from: tgUser, message: { chat: { id: chatId } }, data: 'ui:eod_card' });
+      return;
+    }
+    if (cmd === '/weekly') {
+      await reactSeen(chatId, msg.message_id);
+      await handleCallbackQuery({ id: '0', from: tgUser, message: { chat: { id: chatId } }, data: 'ui:weekly_card' });
+      return;
+    }
+    if (cmd === '/insights' || cmd === '/eta' || cmd === '/forecast' || cmd === '/care') {
+      await reactSeen(chatId, msg.message_id);
+      await showInsightsAndForecastsMessage(chatId, linked);
       return;
     }
     if (cmd === '/undo') {

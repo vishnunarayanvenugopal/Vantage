@@ -45,7 +45,8 @@ function genericFiles(): string[] {
     'photo-extract.ts', 'privacy-settings.ts', 'profile-read.ts', 'promote-block.ts', 'request-limit.ts',
     'room-left.ts', 'setup-export.ts', 'siri-voice.ts', 'split-across-tables.ts', 'statement-import.ts', 'target-alignment.ts', 'tracker-rules.ts',
     'trackers.ts', 'user-memory.ts', 'user-notes.ts',
-    '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js'
+    'goal-forecast.ts', 'quick-presets.ts', 'session-runner.ts', 'cross-correlations.ts', 'date-watchdog.ts', 'family-care.ts',
+    '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js', '../public/legos/forecast.js'
   ];
   const matched = all.filter(file => /^page-from-.*\.ts$/.test(file) || /^table-.*\.ts$/.test(file));
   return [...new Set([...named, ...matched])].sort();

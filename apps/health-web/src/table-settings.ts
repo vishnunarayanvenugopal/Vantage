@@ -100,6 +100,33 @@ export const settingsConnector = z.strictObject({
 });
 export type SettingsConnector = z.infer<typeof settingsConnector>;
 
+/** Optional generic live session runner configuration for grouped multi-row activity logging. */
+export const settingsSessionRunner = z.strictObject({
+  enabled: z.boolean().default(true),
+  groupField: fieldRef.optional(),
+  sequenceField: fieldRef.optional(),
+  timerSeconds: z.number().int().min(5).max(3600).default(90),
+  stepSizes: z.record(fieldRef, z.number().positive()).optional(),
+  progression: z.strictObject({
+    checkField: fieldRef,
+    minCount: z.number().int().min(1).max(30).default(3),
+    threshold: z.number().finite(),
+    incrementField: fieldRef,
+    incrementBy: z.number().finite()
+  }).optional(),
+  approvedAt: isoDate.optional()
+});
+export type SettingsSessionRunner = z.infer<typeof settingsSessionRunner>;
+
+/** Optional generic date-column alert rule (reminds leadDays before a scheduled date column). */
+export const settingsDateAlert = z.strictObject({
+  field: fieldRef,
+  leadDays: z.array(z.number().int().min(0).max(365)).min(1).max(10).default([30, 7, 1, 0]),
+  enabled: z.boolean().default(true),
+  approvedAt: isoDate.optional()
+});
+export type SettingsDateAlert = z.infer<typeof settingsDateAlert>;
+
 export const tableSettings = z.strictObject({
   labelField: fieldRef.optional(),
   /** A short group name so the table list can sit under a heading. */
@@ -107,7 +134,9 @@ export const tableSettings = z.strictObject({
   blocks: z.array(settingsBlock).max(32).default([]),
   calculations: z.array(settingsCalculation).max(64).default([]),
   fills: z.array(settingsFill).max(8).optional(),
-  connectors: z.array(settingsConnector).max(32).optional()
+  connectors: z.array(settingsConnector).max(32).optional(),
+  sessionRunner: settingsSessionRunner.optional(),
+  dateAlerts: z.array(settingsDateAlert).max(12).optional()
 });
 export type TableSettings = z.infer<typeof tableSettings>;
 
@@ -295,6 +324,20 @@ function checkRecord(record: TableSettings, table: KnownTable, all: Map<string, 
   };
 
   if (record.labelField) needField(record.labelField, 'Row label');
+  if (record.sessionRunner) {
+    if (record.sessionRunner.groupField) needField(record.sessionRunner.groupField, 'Session group');
+    if (record.sessionRunner.sequenceField) needField(record.sessionRunner.sequenceField, 'Session sequence');
+    if (record.sessionRunner.progression) {
+      needField(record.sessionRunner.progression.checkField, 'Session progression check');
+      needField(record.sessionRunner.progression.incrementField, 'Session progression increment');
+    }
+  }
+  for (const alert of record.dateAlerts ?? []) {
+    const df = needField(alert.field, 'Date alert');
+    if (df && df.type !== 'date') {
+      problems.push(`Date alert: ${df.name} must be a date field, and it is ${df.type}.`);
+    }
+  }
 
   const calculationNames = record.calculations.map(item => item.name);
   if (unique(calculationNames).length !== calculationNames.length) problems.push('Two calculations have the same name.');

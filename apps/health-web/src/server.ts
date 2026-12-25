@@ -86,6 +86,33 @@ import {
   saveLocationAutoSharePreference,
   upsertLocationRelationship
 } from './location-sharing.js';
+import { computeWorkspaceGoalForecasts } from './goal-forecast.js';
+import {
+  deleteQuickPreset,
+  executeQuickPreset,
+  listQuickPresets,
+  saveQuickPreset
+} from './quick-presets.js';
+import { buildSessionRunnerState, logSessionRunnerRow } from './session-runner.js';
+import { discoverWorkspaceCorrelations } from './cross-correlations.js';
+import {
+  buildAndSendEodSummary,
+  buildAndSendWeeklyDigest,
+  runScheduledDigestsAndWatchdog,
+  scanUpcomingDateColumns
+} from './date-watchdog.js';
+import {
+  deleteValuationBinding,
+  listValuationBindings,
+  refreshOwnerValuations,
+  registerAssetValuationFillSource,
+  upsertValuationBinding
+} from './asset-valuation-connector.js';
+import {
+  listFamilyCareStatus,
+  revokeFamilyCareShare,
+  upsertFamilyCareShare
+} from './family-care.js';
 import {
   dailyAuditDecideInputSchema,
   dailyAuditSettingsPatchSchema,
@@ -1728,6 +1755,189 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const res = await querySharedLocation(pool, session.workspace, session.username, person);
       return json(200, res);
     }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/forecasts') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const requestedDate = (url.searchParams.get('date') ?? '').trim();
+      const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+        ? requestedDate
+        : dateInZone(new Date().toISOString(), tz);
+      return json(200, await computeWorkspaceGoalForecasts(pool, session.workspace, session.username, anchorDate));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/insights/correlations') {
+      const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 8) || 8));
+      const correlations = await discoverWorkspaceCorrelations(pool, session.workspace, session.username, limit);
+      return json(200, { correlations });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/insights/upcoming-dates') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const anchorDate = dateInZone(new Date().toISOString(), tz);
+      const horizon = Math.max(1, Math.min(365, Number(url.searchParams.get('days') ?? 45) || 45));
+      const items = await scanUpcomingDateColumns(pool, session.workspace, session.username, anchorDate, horizon);
+      return json(200, { anchorDate, items });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/digests/eod') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const anchorDate = dateInZone(new Date().toISOString(), tz);
+      const res = await buildAndSendEodSummary(pool, session.workspace, session.username, anchorDate, { force: true });
+      return json(200, { ok: true, ...res });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/digests/weekly') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const anchorDate = dateInZone(new Date().toISOString(), tz);
+      const res = await buildAndSendWeeklyDigest(pool, session.workspace, session.username, anchorDate, { force: true });
+      return json(200, { ok: true, ...res });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/quick-presets') {
+      const tableName = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const presets = await listQuickPresets(pool, session.workspace, session.username, { tableName, limit: 18 });
+      return json(200, { presets });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/quick-presets') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        label: z.string().trim().max(80).optional(),
+        rowsPayload: z.array(z.record(z.string(), z.unknown())).min(1).max(15)
+      }).safeParse(await body(req, 32_768).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid quick preset payload' });
+      try {
+        const preset = await saveQuickPreset(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, preset });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save preset' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/quick-presets') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(80) }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing preset id' });
+      const deleted = await deleteQuickPreset(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Preset not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/quick-presets/execute') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(80),
+        timeZone: z.string().trim().min(1).max(64).optional()
+      }).safeParse(await body(req, 4_096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Missing preset id' });
+      try {
+        const result = await executeQuickPreset(pool, session.workspace, session.username, parsed.data.id, {
+          timeZone: parsed.data.timeZone
+        });
+        return json(200, result);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to execute preset' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/session-runner') {
+      const table = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const state = await buildSessionRunnerState(pool, session.workspace, session.username, table, localDate);
+      return json(200, state);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/session-runner/log') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        groupValue: z.string().trim().min(1).max(120),
+        values: z.record(z.string(), z.unknown()),
+        timeZone: z.string().trim().min(1).max(64).optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid session runner row payload' });
+      try {
+        const logged = await logSessionRunnerRow(pool, session.workspace, session.username, parsed.data);
+        return json(200, logged);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to log session row' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/valuations') {
+      const bindings = await listValuationBindings(pool, session.workspace, session.username);
+      return json(200, { bindings });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/valuations') {
+      const parsed = z.strictObject({
+        id: z.string().trim().max(64).optional(),
+        tableName: z.string().trim().min(1).max(80),
+        label: z.string().trim().min(1).max(80),
+        mode: z.enum(['amfi_nav', 'public_ticker', 'metal_gram_inr', 'compound_accrual']),
+        instrumentCode: z.string().trim().max(32).optional(),
+        quantity: z.number().finite().positive().max(1_000_000_000).optional(),
+        principal: z.number().finite().nonnegative().nullable().optional(),
+        annualRatePct: z.number().finite().min(0).max(100).nullable().optional(),
+        compoundingPerYear: z.number().int().min(1).max(365).optional(),
+        startDate: z.string().trim().max(20).nullable().optional(),
+        targetValueField: z.string().trim().max(60).optional(),
+        targetUnitPriceField: z.string().trim().max(60).nullable().optional(),
+        keyMatchValue: z.string().trim().max(80).nullable().optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid valuation binding payload' });
+      try {
+        const res = await upsertValuationBinding(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, ...res });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to resolve valuation' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/valuations') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(64) }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing valuation binding id' });
+      const deleted = await deleteValuationBinding(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Valuation binding not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/valuations/refresh') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const res = await refreshOwnerValuations(pool, session.workspace, session.username, localDate);
+      return json(200, { ok: true, localDate, ...res });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/family-care') {
+      const status = await listFamilyCareStatus(pool, session.workspace, session.username);
+      return json(200, status);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/family-care') {
+      const parsed = z.strictObject({
+        viewerUsername: z.string().trim().min(1).max(160),
+        relationLabel: z.string().trim().max(40).optional(),
+        ownerDisplayName: z.string().trim().max(60).optional(),
+        sharedTables: z.array(z.string().trim().min(1).max(80)).max(25),
+        alertOnGoalBreach: z.boolean().optional(),
+        inactivityHours: z.number().int().min(4).max(336).nullable().optional(),
+        thresholds: z
+          .array(
+            z.strictObject({
+              tableName: z.string().trim().min(1).max(80),
+              field: z.string().trim().min(1).max(60),
+              min: z.number().finite().nullable().optional(),
+              max: z.number().finite().nullable().optional(),
+              label: z.string().trim().max(60).optional()
+            })
+          )
+          .max(30)
+          .optional(),
+        enabled: z.boolean().optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid family care share payload' });
+      try {
+        const share = await upsertFamilyCareShare(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, share });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save family care share' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/family-care') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(160) }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing family share id' });
+      const removed = await revokeFamilyCareShare(pool, session.workspace, session.username, parsed.data.id);
+      if (!removed) return json(404, { error: 'Family share not found' });
+      return json(200, { ok: true });
+    }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/devices/reminders') {
       const [preferences, reminders, trackers] = await Promise.all([
         readNotificationPreferences(pool, session.workspace, session.username),
@@ -1927,6 +2137,189 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const person = (url.searchParams.get('person') ?? '').trim() || undefined;
       const res = await querySharedLocation(pool, session.workspace, session.username, person);
       return json(200, res);
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/forecasts') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const requestedDate = (url.searchParams.get('date') ?? '').trim();
+      const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+        ? requestedDate
+        : dateInZone(new Date().toISOString(), tz);
+      return json(200, await computeWorkspaceGoalForecasts(pool, session.workspace, session.username, anchorDate));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/insights/correlations') {
+      const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 8) || 8));
+      const correlations = await discoverWorkspaceCorrelations(pool, session.workspace, session.username, limit);
+      return json(200, { correlations });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/insights/upcoming-dates') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const anchorDate = dateInZone(new Date().toISOString(), tz);
+      const horizon = Math.max(1, Math.min(365, Number(url.searchParams.get('days') ?? 45) || 45));
+      const items = await scanUpcomingDateColumns(pool, session.workspace, session.username, anchorDate, horizon);
+      return json(200, { anchorDate, items });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/digests/eod') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const anchorDate = dateInZone(new Date().toISOString(), tz);
+      const res = await buildAndSendEodSummary(pool, session.workspace, session.username, anchorDate, { force: true });
+      return json(200, { ok: true, ...res });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/digests/weekly') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const anchorDate = dateInZone(new Date().toISOString(), tz);
+      const res = await buildAndSendWeeklyDigest(pool, session.workspace, session.username, anchorDate, { force: true });
+      return json(200, { ok: true, ...res });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/quick-presets') {
+      const tableName = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const presets = await listQuickPresets(pool, session.workspace, session.username, { tableName, limit: 18 });
+      return json(200, { presets });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/quick-presets') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        label: z.string().trim().max(80).optional(),
+        rowsPayload: z.array(z.record(z.string(), z.unknown())).min(1).max(15)
+      }).safeParse(await body(req, 32_768).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid quick preset payload' });
+      try {
+        const preset = await saveQuickPreset(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, preset });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save preset' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/quick-presets') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(80) }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing preset id' });
+      const deleted = await deleteQuickPreset(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Preset not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/quick-presets/execute') {
+      const parsed = z.strictObject({
+        id: z.string().trim().min(1).max(80),
+        timeZone: z.string().trim().min(1).max(64).optional()
+      }).safeParse(await body(req, 4_096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Missing preset id' });
+      try {
+        const result = await executeQuickPreset(pool, session.workspace, session.username, parsed.data.id, {
+          timeZone: parsed.data.timeZone
+        });
+        return json(200, result);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to execute preset' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/session-runner') {
+      const table = (url.searchParams.get('table') ?? '').trim() || undefined;
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const state = await buildSessionRunnerState(pool, session.workspace, session.username, table, localDate);
+      return json(200, state);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/session-runner/log') {
+      const parsed = z.strictObject({
+        tableName: z.string().trim().min(1).max(80),
+        groupValue: z.string().trim().min(1).max(120),
+        values: z.record(z.string(), z.unknown()),
+        timeZone: z.string().trim().min(1).max(64).optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid session runner row payload' });
+      try {
+        const logged = await logSessionRunnerRow(pool, session.workspace, session.username, parsed.data);
+        return json(200, logged);
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to log session row' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/valuations') {
+      const bindings = await listValuationBindings(pool, session.workspace, session.username);
+      return json(200, { bindings });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/valuations') {
+      const parsed = z.strictObject({
+        id: z.string().trim().max(64).optional(),
+        tableName: z.string().trim().min(1).max(80),
+        label: z.string().trim().min(1).max(80),
+        mode: z.enum(['amfi_nav', 'public_ticker', 'metal_gram_inr', 'compound_accrual']),
+        instrumentCode: z.string().trim().max(32).optional(),
+        quantity: z.number().finite().positive().max(1_000_000_000).optional(),
+        principal: z.number().finite().nonnegative().nullable().optional(),
+        annualRatePct: z.number().finite().min(0).max(100).nullable().optional(),
+        compoundingPerYear: z.number().int().min(1).max(365).optional(),
+        startDate: z.string().trim().max(20).nullable().optional(),
+        targetValueField: z.string().trim().max(60).optional(),
+        targetUnitPriceField: z.string().trim().max(60).nullable().optional(),
+        keyMatchValue: z.string().trim().max(80).nullable().optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid valuation binding payload' });
+      try {
+        const res = await upsertValuationBinding(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, ...res });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to resolve valuation' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/valuations') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(64) }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing valuation binding id' });
+      const deleted = await deleteValuationBinding(pool, session.workspace, session.username, parsed.data.id);
+      if (!deleted) return json(404, { error: 'Valuation binding not found' });
+      return json(200, { ok: true });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/valuations/refresh') {
+      const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+      const localDate = dateInZone(new Date().toISOString(), tz);
+      const res = await refreshOwnerValuations(pool, session.workspace, session.username, localDate);
+      return json(200, { ok: true, localDate, ...res });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/family-care') {
+      const status = await listFamilyCareStatus(pool, session.workspace, session.username);
+      return json(200, status);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/family-care') {
+      const parsed = z.strictObject({
+        viewerUsername: z.string().trim().min(1).max(160),
+        relationLabel: z.string().trim().max(40).optional(),
+        ownerDisplayName: z.string().trim().max(60).optional(),
+        sharedTables: z.array(z.string().trim().min(1).max(80)).max(25),
+        alertOnGoalBreach: z.boolean().optional(),
+        inactivityHours: z.number().int().min(4).max(336).nullable().optional(),
+        thresholds: z
+          .array(
+            z.strictObject({
+              tableName: z.string().trim().min(1).max(80),
+              field: z.string().trim().min(1).max(60),
+              min: z.number().finite().nullable().optional(),
+              max: z.number().finite().nullable().optional(),
+              label: z.string().trim().max(60).optional()
+            })
+          )
+          .max(30)
+          .optional(),
+        enabled: z.boolean().optional()
+      }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid family care share payload' });
+      try {
+        const share = await upsertFamilyCareShare(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ok: true, share });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : 'Unable to save family care share' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/family-care') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(160) }).safeParse(
+        await body(req, 2_048).catch(() => null)
+      );
+      if (!parsed.success) return json(400, { error: 'Missing family share id' });
+      const removed = await revokeFamilyCareShare(pool, session.workspace, session.username, parsed.data.id);
+      if (!removed) return json(404, { error: 'Family share not found' });
+      return json(200, { ok: true });
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/targets/status') {
       const tz = (url.searchParams.get('zone') ?? 'Asia/Kolkata').trim() || 'Asia/Kolkata';
@@ -3348,9 +3741,21 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       });
       void adoptExistingFills(pool, owner.workspace, owner.username).catch(error => console.error('Fill rules were not adopted', error instanceof Error ? error.message : ''));
     }
+    registerAssetValuationFillSource();
     startLimitNotices(pool);
     startEchoBriefings(pool);
     startReminderNotifications(pool);
+    const digestTimer = setInterval(() => {
+      void runScheduledDigestsAndWatchdog(pool).catch(() => null);
+    }, 60 * 1000);
+    digestTimer.unref();
+    const valuationTimer = setInterval(() => {
+      const today = dateInZone(new Date().toISOString(), 'Asia/Kolkata');
+      for (const owner of accounts) {
+        void refreshOwnerValuations(pool, owner.workspace, owner.username, today).catch(() => null);
+      }
+    }, 6 * 60 * 60 * 1000);
+    valuationTimer.unref();
     const primaryAuditGen = auditChat?.generate ?? adaptiveChat?.generate;
     const fallbackAuditGen = adaptiveChat?.generate;
     startDailyAudits(

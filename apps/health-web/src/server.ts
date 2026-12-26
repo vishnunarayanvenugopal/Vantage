@@ -49,7 +49,7 @@ import {
 } from './connector-sync.js';
 import { parsePortfolioStatementCsv } from './portfolio-connector.js';
 import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
-import { archiveToDrive, readDriveVault, saveDriveVault } from './drive-vault.js';
+import { archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
 import { buildSiriVoiceUnauthorizedPayload, handleSiriVoiceHttpRequest } from './siri-voice.js';
@@ -1493,10 +1493,28 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       const parsed = z.strictObject({
         imageBase64: z.string().min(16),
         mimeType: z.string().trim().min(5).max(64).default('image/jpeg'),
-        hint: z.string().max(240).optional()
+        hint: z.string().max(240).optional(),
+        archive: z.boolean().optional(),
+        caption: z.string().trim().max(300).optional(),
+        timeZone: z.string().trim().max(80).optional()
       }).safeParse(await body(req, 6_000_000).catch(() => null));
       if (!parsed.success) return json(400, { error: 'Provide imageBase64 and mimeType' });
       try {
+        if (parsed.data.archive === true) {
+          const buffer = Buffer.from(parsed.data.imageBase64.replace(/^data:[^;]+;base64,/, ''), 'base64');
+          if (buffer.length > 0) {
+            const ext = parsed.data.mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'jpg';
+            const fileName = `${(parsed.data.caption || 'photo').slice(0, 60)}-${Date.now()}.${ext}`;
+            const stored = await archiveToDrive({ pool, workspace: session.workspace, owner: session.username, kind: 'scan', fileName, buffer });
+            await upsertDocumentArchives(pool, session.workspace, session.username, [{
+              name: fileName, mimeType: parsed.data.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
+              remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
+              webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+              category: 'scan', notes: parsed.data.caption ?? '',
+              documentDate: dateInZone(new Date().toISOString(), parsed.data.timeZone || 'UTC')
+            }]).catch(() => []);
+          }
+        }
         const storedTrackers = await listTrackers(pool, session.workspace, session.username).catch(() => []);
         const schemaHints = storedTrackers.map(t => ({
           name: t.name,
@@ -1567,6 +1585,56 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/documents/archives') {
       return json(200, await listDocumentArchives(pool, session.workspace, session.username));
     }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/documents/index') {
+      const item = z.strictObject({
+        archiveId: z.string().trim().min(1).max(120).optional(),
+        name: z.string().trim().min(1).max(200),
+        driveFileId: z.string().trim().max(200).optional(),
+        webViewLink: z.string().trim().max(600).optional(),
+        mimeType: z.string().trim().max(120).optional(),
+        folderPath: z.string().trim().max(400).optional(),
+        tags: z.array(z.string().trim().max(60)).max(30).optional(),
+        category: z.string().trim().max(80).optional(),
+        documentDate: z.string().trim().max(40).optional(),
+        notes: z.string().trim().max(1000).optional()
+      });
+      const parsed = z.union([item, z.strictObject({ documents: z.array(item).min(1).max(100) })]).safeParse(await body(req, 400_000).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid document index request' });
+      const items = 'documents' in parsed.data ? parsed.data.documents : [parsed.data];
+      if (items.some(entry => !entry.archiveId && !entry.driveFileId)) return json(400, { error: 'Each document needs a driveFileId or an archiveId' });
+      try {
+        const documents = await upsertDocumentArchives(pool, session.workspace, session.username, items);
+        return json(200, { ok: true, documents });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to index documents' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/documents/search') {
+      const q = (url.searchParams.get('q') ?? '').trim().slice(0, 200);
+      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 10));
+      const list = await listIndexedDocuments(pool, session.workspace, session.username);
+      if (!q) {
+        const recent = [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
+        return json(200, { query: q, matches: searchDocumentArchives(recent, '', limit) });
+      }
+      return json(200, { query: q, matches: searchDocumentArchives(list, q, limit) });
+    }
+    const documentDownload = /^\/api\/v1\/personal\/documents\/([^/]+)\/download$/.exec(url.pathname);
+    if (mode === 'personal' && req.method === 'GET' && documentDownload) {
+      const archiveId = decodeURIComponent(documentDownload[1] ?? '');
+      const list = await listIndexedDocuments(pool, session.workspace, session.username);
+      const doc = list.find(entry => entry.archiveId === archiveId);
+      if (!doc) return json(404, { error: 'Document not found' });
+      const bytes = await readDocumentBytes(pool, session.workspace, session.username, doc);
+      if (!bytes) return json(404, { error: 'File bytes are not available', webViewLink: doc.webViewLink });
+      const safeName = doc.name.replace(/[^A-Za-z0-9 ._()-]/g, '_');
+      return res.writeHead(200, {
+        'content-type': doc.mimeType || 'application/octet-stream',
+        'content-length': bytes.length,
+        'content-disposition': `attachment; filename="${safeName}"`,
+        'cache-control': 'no-store'
+      }).end(bytes);
+    }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/documents/parse') {
       const parsed = z.strictObject({
         trackerId: z.string().trim().min(1).max(120).optional(),
@@ -1625,6 +1693,12 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
               fileName: file.fileName,
               buffer: file.buffer
             });
+            await upsertDocumentArchives(pool, session.workspace, session.username, [{
+              name: file.fileName, mimeType: file.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
+              remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
+              webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+              category: file.kind
+            }]).catch(() => []);
             return { fileUrl: stored.fileUrl };
           }
         });
@@ -1671,6 +1745,13 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
           fileName: parsed.data.fileName,
           buffer
         });
+        await upsertDocumentArchives(pool, session.workspace, session.username, [{
+          name: parsed.data.fileName, mimeType: parsed.data.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
+          remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
+          webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+          category: parsed.data.kind ?? 'scan',
+          documentDate: dateInZone(new Date().toISOString(), parsed.data.timeZone || 'UTC')
+        }]).catch(() => []);
         let linked: { trackerId: string; entryId: string } | null = null;
         if (parsed.data.trackerId) {
           const trackers = await listTrackers(pool, session.workspace, session.username);

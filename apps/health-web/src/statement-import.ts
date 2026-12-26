@@ -381,7 +381,18 @@ function applyRangeFlag(contract: TrackerContract, row: Record<string, unknown>)
 }
 
 function isFlagged(row: Record<string, unknown>): boolean {
-  return typeof row.flag === 'string' && /^(low|high|abnormal|critical|out)/i.test(row.flag.trim());
+  if (typeof row.flag !== 'string') return false;
+  return /^(H|L|HH|LL|LOW|HIGH|ABNORMAL|CRITICAL|OUT\b.*)$/.test(normalizeFlag(row.flag));
+}
+
+/** A flag as stored on a row: trimmed, upper case, trailing star marks removed. */
+export function normalizeFlag(raw: string): string {
+  return raw.trim().replace(/\*+$/, '').trim().toUpperCase();
+}
+
+/** How many rows carry a flag that marks them out of range. */
+export function countFlaggedRows(rows: Array<{ values: Record<string, unknown> }>): number {
+  return rows.filter(r => isFlagged(r.values)).length;
 }
 
 /**
@@ -990,7 +1001,7 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
     pageCount,
     chunkCount,
     truncated,
-    flaggedCount: newRows.filter(r => isFlagged(r.values)).length,
+    flaggedCount: countFlaggedRows(newRows),
     proposedTable: proposedContract !== null,
     fileKind: isImage ? 'scan' : 'report'
   };

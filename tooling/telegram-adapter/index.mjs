@@ -3201,6 +3201,11 @@ async function handleCallbackQuery(cb) {
     return;
   }
 
+  if (data.startsWith('docfetch:')) {
+    await handleDocFetchCallback(chatId, linked, data.slice('docfetch:'.length)).catch(() => null);
+    return;
+  }
+
   if (data.startsWith('cmd:')) {
     const word = data.slice(4);
     enqueueCoalescedTurn(chatId, tgUser.id, word, { immediate: true });
@@ -3970,6 +3975,123 @@ async function handleCallbackQuery(cb) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Document fetch-back: search the person's indexed files and send one back.
+// Generic verbs only. What a file is about comes from the person's own stored metadata.
+// ---------------------------------------------------------------------------
+const DOC_FETCH_PATTERN = /^(?:please\s+)?(?:send|fetch|get|find|share|pull\s+up)(?:\s+me)?\s+(?:my|the)\s+(.+?)(?:\s+(?:document|doc|file|pdf|copy))?\s*[.!?]*$/i;
+
+function extractDocFetchQuery(text) {
+  const m = DOC_FETCH_PATTERN.exec(String(text || '').trim());
+  const q = m?.[1]?.trim() ?? '';
+  return q.length >= 2 && q.length <= 120 ? q : '';
+}
+
+async function vantageGetJson(linked, path, timeoutMs = 20_000) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}${path}`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(timeoutMs)
+  }).catch(() => null);
+  if (!res) return { ok: false, status: 0, data: null };
+  return { ok: res.ok, status: res.status, data: await res.json().catch(() => null) };
+}
+
+function docCaption(doc) {
+  const parts = [`<b>${escapeTgHtml(doc.name)}</b>`];
+  if (doc.documentDate) parts.push(escapeTgHtml(doc.documentDate));
+  if (Array.isArray(doc.tags) && doc.tags.length) parts.push(doc.tags.slice(0, 6).map(t => `#${escapeTgHtml(String(t).replace(/\s+/g, '_'))}`).join(' '));
+  if (doc.webViewLink) parts.push(`<a href="${escapeTgHtml(doc.webViewLink)}">Open in Drive</a>`);
+  return parts.join('\n');
+}
+
+async function tgSendDocumentBytes(chatId, buffer, fileName, captionHtml) {
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('document', new Blob([buffer]), fileName);
+  if (captionHtml) {
+    form.append('caption', captionHtml.slice(0, 1000));
+    form.append('parse_mode', 'HTML');
+  }
+  const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendDocument`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(60_000)
+  }).catch(() => null);
+  const out = res ? await res.json().catch(() => ({ ok: false })) : { ok: false };
+  return Boolean(out?.ok);
+}
+
+/** Downloads one indexed file and sends it; falls back to the Drive link when bytes are not available. */
+async function sendIndexedDocument(chatId, linked, doc) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/personal/documents/${encodeURIComponent(doc.archiveId)}/download`, {
+    headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(120_000)
+  }).catch(() => null);
+  if (res?.ok) {
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > 0 && await tgSendDocumentBytes(chatId, bytes, safeUploadName(doc.name, 'file'), docCaption(doc))) return;
+  }
+  if (doc.webViewLink) {
+    await tgCall('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: `${docCaption(doc)}\n\n(The file itself could not be sent, so here is the link.)` });
+    return;
+  }
+  await tgCall('sendMessage', { chat_id: chatId, text: `Found "${doc.name}" but its file is not available to send.` });
+}
+
+/** Handles one fetch-back request. Returns true when it replied, false when nothing matched. */
+async function handleDocFetch(chatId, linked, query, { announceEmpty = false } = {}) {
+  const found = await vantageGetJson(linked, `/api/v1/personal/documents/search?q=${encodeURIComponent(query)}`);
+  const matches = Array.isArray(found.data?.matches) ? found.data.matches : [];
+  if (!found.ok || matches.length === 0) {
+    if (announceEmpty) await tgCall('sendMessage', { chat_id: chatId, text: `No indexed file matches "${query}".` });
+    return false;
+  }
+  const top = matches[0];
+  const second = matches[1];
+  if (matches.length === 1 || (second && top.score >= second.score * 1.5 && top.score >= 3)) {
+    await sendIndexedDocument(chatId, linked, top);
+    return true;
+  }
+  const choices = matches.slice(0, 6);
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: `Found ${matches.length} files for "${query}". Tap one to get it:`,
+    reply_markup: {
+      inline_keyboard: choices.map(d => [{
+        text: `${d.name}${d.documentDate ? ` · ${d.documentDate}` : ''}`.slice(0, 60),
+        callback_data: `docfetch:${d.archiveId}`.slice(0, 64)
+      }])
+    }
+  });
+  return true;
+}
+
+async function handleDocsList(chatId, linked) {
+  const found = await vantageGetJson(linked, '/api/v1/personal/documents/search?limit=6');
+  const matches = Array.isArray(found.data?.matches) ? found.data.matches : [];
+  if (matches.length === 0) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'No indexed files yet.' });
+    return;
+  }
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: 'Recent files. Tap one to get it:',
+    reply_markup: {
+      inline_keyboard: matches.map(d => [{
+        text: `${d.name}${d.documentDate ? ` · ${d.documentDate}` : ''}`.slice(0, 60),
+        callback_data: `docfetch:${d.archiveId}`.slice(0, 64)
+      }])
+    }
+  });
+}
+
+async function handleDocFetchCallback(chatId, linked, archiveId) {
+  const found = await vantageGetJson(linked, '/api/v1/personal/documents/search?limit=50');
+  const all = Array.isArray(found.data?.matches) ? found.data.matches : [];
+  const doc = all.find(d => d.archiveId === archiveId) ?? { archiveId, name: 'file', tags: [], webViewLink: '', documentDate: '' };
+  await sendIndexedDocument(chatId, linked, doc);
+}
+
 async function handleMessage(msg) {
   const chatId = msg.chat?.id;
   const tgUser = msg.from;
@@ -4027,6 +4149,14 @@ async function handleMessage(msg) {
     }
     if (!linked.chatId || linked.chatId !== chatId) {
       setLinkedUser(tgUser.id, { ...linked, chatId });
+    }
+    if (cmd === '/doc' || cmd === '/docs') {
+      if (cmd === '/docs' || !arg) {
+        await handleDocsList(chatId, linked);
+      } else {
+        await handleDocFetch(chatId, linked, arg, { announceEmpty: true });
+      }
+      return;
     }
     if (cmd === '/reminders' || cmd === '/reminder' || cmd === '/alerts') {
       await reactSeen(chatId, msg.message_id);
@@ -4155,6 +4285,12 @@ async function handleMessage(msg) {
   // Acknowledge receipt immediately (WhatsApp-style seen reaction)
   if (!msg._isEditedLiveLocation) {
     await reactSeen(chatId, msg.message_id);
+  }
+
+  // Generic fetch-back: "send my <query>" and similar. Falls through to normal chat when no file matches.
+  if (text && !msg.photo && !msg.document) {
+    const docQuery = extractDocFetchQuery(text);
+    if (docQuery && await handleDocFetch(chatId, linked, docQuery).catch(() => false)) return;
   }
 
   // Native Telegram Location Pin or Live Location Stream

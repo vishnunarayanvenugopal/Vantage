@@ -37,6 +37,7 @@
   <script type="module" src="/daily-audit-panel.js?v=m33"></script>
   <script type="module" src="/voice-live.js?v=m31"></script>
   <script type="module" src="/document-import.js?v=m33"></script>
+  <script type="module" src="/connected-accounts.js?v=m1"></script>
 </head>
 <body>
   <header>
@@ -626,6 +627,11 @@
     </div>
 
     <div id="settings-panel-privacy" class="qf-settings-panel" role="tabpanel" aria-labelledby="settings-tab-privacy" data-settings-panel="privacy" hidden>
+      <section id="connected-accounts" class="qf-settings-group" aria-labelledby="connected-accounts-title">
+        <h3 id="connected-accounts-title">Connected Accounts &amp; Cloud Backup</h3>
+        <div id="connected-accounts-list" class="ca-list"></div>
+        <p id="connected-accounts-status" class="hint" role="status"></p>
+      </section>
       <section id="daily-audit-settings" class="qf-settings-group" aria-labelledby="daily-audit-settings-title">
         <h3 id="daily-audit-settings-title">Daily AI data check</h3>
         <label class="memory-learn"><input id="daily-audit-enabled-toggle" type="checkbox" checked> Verify daily chats &amp; table rows automatically (silent when accurate)</label>

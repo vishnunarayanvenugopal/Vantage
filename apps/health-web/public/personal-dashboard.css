@@ -1314,3 +1314,7 @@ body[data-chat-preset="contrast"] .qs-chip {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.ca-list { display: grid; gap: 0.9rem; }
+.ca-row { display: grid; gap: 0.25rem; }
+.ca-row p { margin: 0; }

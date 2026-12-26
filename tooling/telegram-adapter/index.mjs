@@ -488,6 +488,86 @@ async function handleDriveCommand(chatId, linked, arg) {
   });
 }
 
+const emailArchiveCache = new Map();
+
+function putEmailArchive(ids) {
+  const now = Date.now();
+  for (const [k, v] of emailArchiveCache) if (now - v.createdAt > 3600_000) emailArchiveCache.delete(k);
+  const token = randomUUID().slice(0, 8);
+  emailArchiveCache.set(token, { createdAt: now, ids: ids.slice(0, 50) });
+  return token;
+}
+
+async function handleEmailArchiveCallback(chatId, linked, token, msgId) {
+  const done = async text => {
+    if (msgId) await tgEditRichMessage(chatId, msgId, escapeTgHtml(text), text, { inline_keyboard: [] });
+    else await tgCall('sendMessage', { chat_id: chatId, text });
+  };
+  if (token === 'cancel') { await done('Okay, your Inbox is unchanged.'); return; }
+  const entry = emailArchiveCache.get(token);
+  if (!entry) { await done('This list expired. Run /email digest again.'); return; }
+  emailArchiveCache.delete(token);
+  const res = await vantagePostJson(linked, '/api/v1/email-sync/archive', { messageIds: entry.ids }, 60_000);
+  if (res.status === 403) { await done('Archiving needs one more Gmail permission. Run /email connect once to grant it, then try again.'); return; }
+  if (!res.ok || !res.data) { await done(res.data?.error || 'Could not archive right now.'); return; }
+  await done(`✅ Archived ${res.data.archivedCount} email${res.data.archivedCount === 1 ? '' : 's'} out of your Inbox.`);
+}
+
+async function vantageVaultCall(linked, method, body) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}/api/v1/personal/documents/vault`, {
+    method,
+    headers: { authorization: `Bearer ${linked.token}`, 'content-type': 'application/json', origin: VANTAGE_LOCAL_URL },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15_000)
+  }).catch(() => null);
+  if (!res) return { ok: false, data: null };
+  return { ok: res.ok, data: await res.json().catch(() => null) };
+}
+
+async function handleVaultCommand(chatId, linked, arg, messageId) {
+  const text = String(arg || '').trim();
+  const m = /^(\S+)\s*([\s\S]*)$/.exec(text);
+  const sub = (m?.[1] || 'list').toLowerCase();
+  const rest = (m?.[2] || '').trim();
+  if (sub === 'add') {
+    // Remove the user's message first so the password never stays in chat history.
+    await tgDeleteMessage(chatId, messageId);
+    const parts = rest.split('|').map(p => p.trim());
+    const [label, matchPattern, secret] = parts.length >= 3 ? [parts[0], parts[1], parts.slice(2).join('|')] : [parts[0], '', parts[1]];
+    if (!label || !secret) {
+      await tgCall('sendMessage', { chat_id: chatId, text: 'Use /vault add <label> | <pattern> | <password> (or /vault add <label> | <password>).' });
+      return;
+    }
+    const out = await vantageVaultCall(linked, 'POST', { label, ...(matchPattern ? { matchPattern } : {}), secret });
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text: out.ok ? `Saved ${label} to your encrypted vault (your message was deleted for security).` : (out.data?.error || 'Could not save that to your vault right now.')
+    });
+    return;
+  }
+  if (sub === 'delete' || sub === 'remove') {
+    if (!rest) { await tgCall('sendMessage', { chat_id: chatId, text: 'Use /vault delete <id>. See ids with /vault list.' }); return; }
+    const out = await vantageVaultCall(linked, 'DELETE', { id: rest });
+    await tgCall('sendMessage', { chat_id: chatId, text: out.ok ? 'Removed from your vault.' : (out.data?.error || 'Could not remove that right now.') });
+    return;
+  }
+  if (sub !== 'list') {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /vault list, /vault add <label> | <pattern> | <password> or /vault delete <id>.' });
+    return;
+  }
+  const out = await vantageVaultCall(linked, 'GET');
+  if (!out.ok || !out.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read your vault right now.' }); return; }
+  const rules = out.data.rules || [];
+  const lines = [
+    rules.length ? `🔐 Your vault (${rules.length}):` : '🔐 Your vault is empty.',
+    ...rules.map(r => `• ${r.label}${r.matchPattern ? ` — filename contains "${r.matchPattern}"` : ''}\n  id: ${r.id}`),
+    '',
+    'Add: /vault add <label> | <pattern> | <password> (your message is auto-deleted)',
+    'Remove: /vault delete <id>'
+  ];
+  await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
+}
+
 async function handleEmailCommand(chatId, linked, arg) {
   const sub = String(arg || 'connect').trim().toLowerCase().split(/\s+/)[0];
   if (sub === 'status') {
@@ -495,7 +575,7 @@ async function handleEmailCommand(chatId, linked, arg) {
     if (!st) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read email sync status right now.' }); return; }
     const rules = (st.rules || []).filter(r => r.enabled);
     const lines = [
-      st.enabled ? '✅ Gmail: connected (read-only)' : '⚪ Gmail: not connected',
+      st.enabled ? '✅ Gmail: connected' : '⚪ Gmail: not connected',
       ...(st.googleEmail ? [`Account: ${st.googleEmail}`] : []),
       ...(st.lastSyncedAt ? [`Last sync: ${st.lastSyncedAt}`] : []),
       ...(rules.length ? ['Active rules:', ...rules.map(r => `• ${r.label} (${r.action})`)] : []),
@@ -517,6 +597,7 @@ async function handleEmailCommand(chatId, linked, arg) {
     const lines = [
       `📧 Checked ${d.syncedCount} new message${d.syncedCount === 1 ? '' : 's'}.`,
       ...((d.archivedFiles || []).length ? [`📁 Archived: ${d.archivedFiles.join(', ')}`] : []),
+      ...((d.lockedFiles || []).slice(0, 10).map(f => `🔒 ${f.fileName} needs a password. Add it with /vault add <label> | <pattern> | <password> (your message will be auto-deleted), then run /email sync again.`)),
       ...((d.errors || []).slice(0, 3).map(e => `⚠️ ${e}`))
     ];
     await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
@@ -534,8 +615,34 @@ async function handleEmailCommand(chatId, linked, arg) {
     }
     return;
   }
+  if (sub === 'digest' || sub === 'summary') {
+    const res = await vantagePostJson(linked, '/api/v1/email-sync/digest', {}, 90_000);
+    if (res.status === 403) { await tgCall('sendMessage', { chat_id: chatId, text: 'Gmail needs one more permission. Run /email connect once to grant it.' }); return; }
+    if (!res.ok || !res.data) { await tgCall('sendMessage', { chat_id: chatId, text: res.data?.error || 'Could not build your inbox summary right now.' }); return; }
+    const d = res.data;
+    const short = (v, n) => String(v || '').replace(/\s+/g, ' ').slice(0, n);
+    const line = i => `• ${short(i.from.replace(/<.*>/, '').trim() || i.from, 40)}: ${short(i.subject || i.snippet, 80)}`;
+    const direct = d.directItems || [];
+    const bulk = d.bulkItems || [];
+    const ids = d.archivableMessageIds || [];
+    const lines = [
+      `📬 Inbox, last 24h: ${d.totalCount} message${d.totalCount === 1 ? '' : 's'}`,
+      '',
+      `⭐ Needs attention (${direct.length})`,
+      ...(direct.length ? direct.slice(0, 10).map(line) : ['• Nothing']),
+      '',
+      `📰 Informational / bulk (${bulk.length})`,
+      ...(bulk.length ? bulk.slice(0, 10).map(line) : ['• Nothing'])
+    ];
+    const markup = ids.length ? { inline_keyboard: [[
+      { text: `✅ Archive ${ids.length} Emails`, callback_data: `emailarchive:${putEmailArchive(ids)}` },
+      { text: 'Keep in Inbox', callback_data: 'emailarchive:cancel' }
+    ]] } : undefined;
+    await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n').slice(0, 4000), ...(markup ? { reply_markup: markup } : {}) });
+    return;
+  }
   if (sub !== 'connect') {
-    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /email connect, /email status, /email sync or /email disconnect.' });
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /email connect, /email status, /email sync, /email digest or /email disconnect.' });
     return;
   }
   const start = await vantageDriveCall(linked.token, '/api/v1/email-sync/oauth/start');
@@ -546,8 +653,8 @@ async function handleEmailCommand(chatId, linked, arg) {
   }
   await tgCall('sendMessage', {
     chat_id: chatId,
-    text: 'Tap to sign in with Google. Vantage asks for read-only mail access and can never send, delete or change mail. The link expires in 15 minutes.',
-    reply_markup: { inline_keyboard: [[{ text: '📧 Connect Gmail (Read-Only)', url: start.authUrl }]] }
+    text: 'Tap to sign in with Google. Vantage asks to read your mail and to archive messages only when you tap approve. It can never send or delete mail. The link expires in 15 minutes.',
+    reply_markup: { inline_keyboard: [[{ text: '📧 Connect Gmail', url: start.authUrl }]] }
   });
 }
 
@@ -3312,6 +3419,11 @@ async function handleCallbackQuery(cb) {
     return;
   }
 
+  if (data.startsWith('emailarchive:')) {
+    await handleEmailArchiveCallback(chatId, linked, data.slice('emailarchive:'.length), cb.message?.message_id).catch(() => null);
+    return;
+  }
+
   if (data.startsWith('docfetch:')) {
     await handleDocFetchCallback(chatId, linked, data.slice('docfetch:'.length)).catch(() => null);
     return;
@@ -4295,6 +4407,10 @@ async function handleMessage(msg) {
     if (cmd === '/email') {
       await reactSeen(chatId, msg.message_id);
       await handleEmailCommand(chatId, linked, arg);
+      return;
+    }
+    if (cmd === '/vault') {
+      await handleVaultCommand(chatId, linked, text.replace(/^\S+\s*/, ''), msg.message_id);
       return;
     }
     if (cmd === '/drive') {

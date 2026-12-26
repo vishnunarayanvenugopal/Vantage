@@ -50,7 +50,7 @@ import {
 import { parsePortfolioStatementCsv } from './portfolio-connector.js';
 import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
 import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
-import { buildGmailAuthUrl, changeEmailRules, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
+import { archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { connectDriveOAuth, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
@@ -1820,6 +1820,25 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         generateWithImages: (prompt, images) => generateTextWithImages(prompt, images)
       });
       return json(200, summary);
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/digest') {
+      try {
+        return json(200, await generateEmailDigestForUser({ pool, workspace: session.workspace, owner: session.username }));
+      } catch (error) {
+        if (error instanceof GmailHttpError && error.status === 403) return json(403, { error: 'Gmail permission is missing. Reconnect Gmail to grant it.', code: 'insufficient_scope' });
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to build the inbox digest' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/archive') {
+      const parsed = z.strictObject({ messageIds: z.array(z.string().trim().min(1).max(64)).min(1).max(ARCHIVE_MAX_IDS) }).safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: `Send between 1 and ${ARCHIVE_MAX_IDS} message ids` });
+      try {
+        const accessToken = await gmailAccessTokenForUser(pool, session.workspace, session.username);
+        return json(200, { archivedCount: await archiveGmailMessagesForUser(accessToken, parsed.data.messageIds) });
+      } catch (error) {
+        if (error instanceof GmailHttpError && error.status === 403) return json(403, { error: 'Gmail permission is missing. Reconnect Gmail to grant archive access.', code: 'insufficient_scope' });
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to archive messages' });
+      }
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault') {
       return json(200, { ...(await readDriveVault(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });

@@ -11,7 +11,9 @@ import { parseDocumentForTracker, type DocumentGenerator, type DocumentVisionGen
  * Tokens reuse the Google client in drive-oauth.ts; only the scope and callback path differ.
  */
 
-export const GMAIL_SCOPES = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/userinfo.email';
+/** `gmail.modify` lets a person approve archiving (removing the inbox label). The code never deletes mail. */
+export const GMAIL_OAUTH_SCOPES = 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email';
+export const GMAIL_SCOPES = GMAIL_OAUTH_SCOPES;
 export const GMAIL_CALLBACK_PATH = '/api/v1/email-sync/oauth/callback';
 export const MAX_PROCESSED_IDS = 500;
 export const MAX_RULES = 20;
@@ -66,6 +68,8 @@ export type EmailSyncSummary = {
   archivedFiles: string[];
   queuedPreviews: Array<{ previewId: string; fileName: string; targetTable: string; newRowCount: number }>;
   errors: string[];
+  /** PDFs that need a password. Their messages stay unprocessed so a later sync can retry after a vault key is added. */
+  lockedFiles: Array<{ fileName: string; messageId: string }>;
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -149,7 +153,7 @@ export function buildGmailAuthUrl(opts: { state: string; redirectUri: string; lo
     client_id: process.env.GOOGLE_DRIVE_CLIENT_ID?.trim() ?? '',
     redirect_uri: opts.redirectUri,
     response_type: 'code',
-    scope: GMAIL_SCOPES,
+    scope: GMAIL_OAUTH_SCOPES,
     access_type: 'offline',
     prompt: 'consent',
     state: opts.state
@@ -202,11 +206,29 @@ export function isPdfAttachment(ref: Pick<GmailAttachmentRef, 'fileName' | 'mime
 
 /* ---------- Gmail REST v1 (read-only) ---------- */
 
-async function gmailJson(accessToken: string, url: string): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30_000) });
+export class GmailHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Gmail request failed (${status})`);
+    this.name = 'GmailHttpError';
+  }
+}
+
+async function gmailJson(accessToken: string, url: string, init: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown>> {
+  const res = await fetch(url, {
+    method: init.method ?? 'GET',
+    headers: { authorization: `Bearer ${accessToken}`, ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    signal: AbortSignal.timeout(30_000)
+  });
   const data = await res.json().catch(() => ({})) as Record<string, unknown>;
-  if (!res.ok) throw new Error(`Gmail request failed (${res.status})`);
+  if (!res.ok) throw new GmailHttpError(res.status);
   return data;
+}
+
+/** True when a failure message says the document is protected by a password. */
+export function isLockedDocumentError(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return /password|encrypt|locked/i.test(text);
 }
 
 export async function listGmailMessages(accessToken: string, query: string, maxResults: number): Promise<string[]> {
@@ -307,7 +329,7 @@ export type EmailSyncDeps = {
  */
 export async function runEmailSyncForUser(deps: EmailSyncDeps): Promise<EmailSyncSummary> {
   const { pool, workspace, owner } = deps;
-  const summary: EmailSyncSummary = { syncedCount: 0, archivedFiles: [], queuedPreviews: [], errors: [] };
+  const summary: EmailSyncSummary = { syncedCount: 0, archivedFiles: [], queuedPreviews: [], errors: [], lockedFiles: [] };
   const stored = readEmailSyncFrom(await readProfile(pool, workspace), owner);
   if (!stored.enabled || !stored.encryptedRefreshToken) {
     summary.errors.push('Gmail is not connected.');
@@ -381,6 +403,10 @@ export async function runEmailSyncForUser(deps: EmailSyncDeps): Promise<EmailSyn
                 });
                 summary.queuedPreviews.push({ previewId: preview.previewId, fileName: ref.fileName, targetTable: preview.targetTable, newRowCount: preview.newRowCount });
               } catch (error) {
+                if (isLockedDocumentError(error)) {
+                  summary.lockedFiles.push({ fileName: ref.fileName, messageId });
+                  continue;
+                }
                 summary.errors.push(`${ref.fileName}: archived, but not read (${error instanceof Error ? error.message : 'parse failed'})`);
               }
             }
@@ -394,13 +420,103 @@ export async function runEmailSyncForUser(deps: EmailSyncDeps): Promise<EmailSyn
     }
   }
 
+  // A message with a locked file is not "handled": it is searched again after a key is saved.
+  const lockedIds = new Set(summary.lockedFiles.map(f => f.messageId));
+  const done = handled.filter(id => !lockedIds.has(id));
   await writeStored(pool, workspace, owner, current => ({
     ...current,
-    processedMessageIds: mergeProcessedIds(current.processedMessageIds, handled),
-    // Keep the old window when every search failed, so nothing is skipped next time.
-    ...(listFailed && handled.length === 0 ? {} : { lastSyncedAt: startedAt })
+    processedMessageIds: mergeProcessedIds(current.processedMessageIds, done),
+    // Keep the old window when every search failed or a file is still locked, so nothing is skipped next time.
+    ...((listFailed && handled.length === 0) || lockedIds.size > 0 ? {} : { lastSyncedAt: startedAt })
   }));
   return summary;
+}
+
+/* ---------- Inbox digest and approved archiving ---------- */
+
+export const DIGEST_MAX_MESSAGES = 20;
+export const ARCHIVE_MAX_IDS = 50;
+const BULK_LABELS = new Set(['CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS']);
+const ATTENTION_LABELS = new Set(['IMPORTANT', 'STARRED']);
+
+export type DigestItem = { id: string; from: string; subject: string; date: string; snippet: string };
+export type EmailDigest = {
+  totalCount: number;
+  directItems: DigestItem[];
+  bulkItems: DigestItem[];
+  archivableMessageIds: string[];
+  generatedAt: string;
+};
+
+function headerValue(message: Record<string, unknown>, name: string): string | undefined {
+  const payload = isPlainRecord(message.payload) ? message.payload : {};
+  const headers = Array.isArray(payload.headers) ? payload.headers : [];
+  for (const h of headers) {
+    if (isPlainRecord(h) && typeof h.name === 'string' && h.name.toLowerCase() === name.toLowerCase() && typeof h.value === 'string') return h.value;
+  }
+  return undefined;
+}
+
+/**
+ * Splits messages into direct and bulk by headers and system labels only.
+ * Starred or important mail always stays direct. Bulk mail has a list-unsubscribe header or a bulk label.
+ */
+export function classifyDigestMessages(messages: ReadonlyArray<Record<string, unknown>>, now: Date = new Date()): EmailDigest {
+  const directItems: DigestItem[] = [];
+  const bulkItems: DigestItem[] = [];
+  for (const message of messages) {
+    const id = typeof message.id === 'string' ? message.id : '';
+    if (!id) continue;
+    const labels = (Array.isArray(message.labelIds) ? message.labelIds : []).filter((l): l is string => typeof l === 'string');
+    const item: DigestItem = {
+      id,
+      from: clean(headerValue(message, 'From'), 120),
+      subject: clean(headerValue(message, 'Subject'), 160),
+      date: clean(headerValue(message, 'Date'), 60),
+      snippet: clean(message.snippet, 160)
+    };
+    const needsAttention = labels.some(l => ATTENTION_LABELS.has(l));
+    const bulk = headerValue(message, 'List-Unsubscribe') !== undefined || labels.some(l => BULK_LABELS.has(l));
+    (bulk && !needsAttention ? bulkItems : directItems).push(item);
+  }
+  return {
+    totalCount: directItems.length + bulkItems.length,
+    directItems,
+    bulkItems,
+    archivableMessageIds: bulkItems.map(i => i.id),
+    generatedAt: now.toISOString()
+  };
+}
+
+/** Gives a fresh access token for a connected person, or throws. */
+export async function gmailAccessTokenForUser(pool: Pool, workspace: string, owner: string): Promise<string> {
+  const stored = readEmailSyncFrom(await readProfile(pool, workspace), owner);
+  if (!stored.enabled || !stored.encryptedRefreshToken) throw new Error('Gmail is not connected.');
+  return (await refreshAccessToken(decryptSecret(stored.encryptedRefreshToken))).accessToken;
+}
+
+export async function generateEmailDigestForUser(deps: { pool: Pool; workspace: string; owner: string; accessToken?: string }): Promise<EmailDigest> {
+  const accessToken = deps.accessToken ?? await gmailAccessTokenForUser(deps.pool, deps.workspace, deps.owner);
+  const ids = await listGmailMessages(accessToken, 'in:inbox newer_than:1d', DIGEST_MAX_MESSAGES);
+  const messages: Array<Record<string, unknown>> = [];
+  for (const id of ids.slice(0, DIGEST_MAX_MESSAGES)) {
+    const params = new URLSearchParams({ format: 'metadata' });
+    for (const h of ['From', 'Subject', 'Date', 'List-Unsubscribe']) params.append('metadataHeaders', h);
+    try {
+      messages.push(await gmailJson(accessToken, `${GMAIL_API}/messages/${encodeURIComponent(id)}?${params}`));
+    } catch {
+      // One unreadable message must not hide the rest.
+    }
+  }
+  return classifyDigestMessages(messages);
+}
+
+/** Removes the inbox label only. Mail is never deleted. */
+export async function archiveGmailMessagesForUser(accessToken: string, messageIds: string[]): Promise<number> {
+  const ids = [...new Set(messageIds.filter(id => typeof id === 'string' && id !== ''))].slice(0, ARCHIVE_MAX_IDS);
+  if (!ids.length) return 0;
+  await gmailJson(accessToken, `${GMAIL_API}/messages/batchModify`, { method: 'POST', body: { ids, removeLabelIds: ['INBOX'] } });
+  return ids.length;
 }
 
 /** Background poller. Runs for every connected person; one failure never stops the others. */

@@ -27,7 +27,7 @@ import { addFileRecord } from './file-store.js';
 import { promoteBlock } from './promote-block.js';
 import type { AdaptiveComposer } from './composer-agent.js';
 import { fillFromRules, filledSentence, unresolvedFillWarning } from './field-fill.js';
-import { bareAcknowledgement, deliveriesPromptBlock, integrationsPromptBlock, mailSummaryText, speakerPinLine, type ConnectedIntegrations, type MailSummary } from './chat-context.js';
+import { bareAcknowledgement, deliveriesPromptBlock, integrationsPromptBlock, isStrayConfirmation, nothingPendingReply, pendingDocumentsPromptBlock, type PendingDocumentSummary, mailSummaryText, speakerPinLine, type ConnectedIntegrations, type MailSummary } from './chat-context.js';
 import { buildEntryA2uiSurface, buildPendingA2uiSurface, type A2uiSurface } from './a2ui-protocol.js';
 import { readTableSettings } from './table-settings.js';
 import { saveMeasureLink } from './measures.js';
@@ -143,6 +143,10 @@ export type ConversationTurnInput = {
   integrations?: ConnectedIntegrations | undefined;
   /** Read-only recent mail for the person. Set only when Gmail is connected. */
   readRecentMail?: ((opts: { query?: string; maxResults?: number }) => Promise<MailSummary[]>) | undefined;
+  /** Uploaded document previews waiting to be saved for this person. */
+  listPendingDocuments?: (() => PendingDocumentSummary[]) | undefined;
+  /** Saves one waiting document preview (the newest when no id). Null when none is waiting. */
+  commitPendingDocument?: ((previewId?: string) => Promise<{ ok: true; fileName: string; tableName: string; insertedCount: number; skippedDuplicates: number; driveWebViewLink: string | null } | null>) | undefined;
   /** The newest delivery records for this person, read when the turn starts. */
   recentDeliveries?: (() => Promise<Array<{ at: string; title: string; summary: string; status: string }>>) | undefined;
   allowUi: boolean;
@@ -572,6 +576,7 @@ const toolInputSchema = z.object({
   remove: z.string().trim().min(1).max(32).optional(),
   limit: z.unknown().optional(),
   maxResults: z.number().int().min(1).max(25).optional(),
+  previewId: z.string().trim().min(1).max(120).optional(),
   convert: z.strictObject({
     from: z.string().trim().min(1).max(80),
     to: z.string().trim().min(1).max(80)
@@ -1235,6 +1240,16 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       return { summary: `${mail.length} recent message(s). Read only; nothing was changed.\n${mailSummaryText(mail)}` };
     } catch {
       return { summary: 'Recent mail could not be read just now. Nothing was changed. The person can send /email connect again if it keeps failing.' };
+    }
+  }
+  if (name === 'document.commit_pending') {
+    if (!input.commitPendingDocument) return { summary: 'Saving documents is not available here.' };
+    try {
+      const result = await input.commitPendingDocument(args.previewId);
+      if (!result) return { summary: 'No uploaded file or pending preview is attached. Tell the person, and invite them to upload or attach the file directly. Nothing was saved.' };
+      return { summary: `${JSON.stringify(result)}\nSaved ${result.insertedCount} row(s) to ${result.tableName} from ${result.fileName}; ${result.skippedDuplicates} duplicate(s) skipped.`, saved: true };
+    } catch (error) {
+      return { summary: `The document was not saved: ${error instanceof Error ? error.message.slice(0, 160) : 'unknown error'}. Nothing was changed.` };
     }
   }
   if (name === 'profile.switch') {
@@ -2867,6 +2882,7 @@ async function modelLoop(
     dateAnswer(input.day),
     speakerPinLine(input.workspace, input.owner),
     integrationsPromptBlock(input.integrations),
+    pendingDocumentsPromptBlock(input.listPendingDocuments?.() ?? []),
     deliveriesBlock,
     'Never say a row was logged, saved or removed unless a tool result in this turn shows it. When a tool result lists several saved rows, name every one of them. A new request that is unrelated to a waiting change is answered on its own; do not answer it with a reminder that a change is waiting.',
     knowledge,
@@ -4449,6 +4465,10 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
       noteTool(tools, input, 'ack');
       return { reply: ack === 'thanks' ? 'You’re welcome.' : 'Okay.' };
     }
+  }
+  if (isStrayConfirmation(text, splitAgreement, Boolean(pending), input.listPendingDocuments?.().length ?? 0)) {
+    noteTool(tools, input, 'ack');
+    return { reply: nothingPendingReply };
   }
   const chartAnswer = await answerChartQuestion(input, text, memory).catch(() => undefined);
   if (chartAnswer) {

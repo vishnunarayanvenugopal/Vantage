@@ -183,6 +183,8 @@ import {
 import { privacyPreferencesPatchSchema, readPrivacyPreferences, savePrivacyPreferences } from './privacy-settings.js';
 import {
   commitDocumentPreview,
+  listPendingDocumentPreviewsForUser,
+  type DocumentFileArchiver,
   deletePdfUnlockRule,
   listDocumentArchives,
   listPdfUnlockRules,
@@ -277,6 +279,26 @@ const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 export const deviceSessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const tokenDigest = (token: string) => createHash('sha256').update(token).digest('hex');
 
+/** Stores an uploaded original and indexes it as archived. The commit step later marks it committed. */
+function documentArchiver(pool: Pool, workspace: string, owner: string): DocumentFileArchiver {
+  return async file => {
+    const config = await readDriveVault(pool, workspace, owner);
+    if (!config.enabled) return null;
+    const stored = await archiveToDrive({ pool, workspace, owner, kind: file.kind, fileName: file.fileName, buffer: file.buffer });
+    const webViewLink = stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '';
+    const [record] = await upsertDocumentArchives(pool, workspace, owner, [{
+      name: file.fileName, mimeType: file.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
+      remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
+      webViewLink,
+      driveFileId: stored.driveFileId,
+      category: file.kind,
+      status: 'archived',
+      archivedAt: new Date().toISOString()
+    }]).catch(() => []);
+    return { fileUrl: stored.fileUrl, webViewLink, ...(record ? { archiveId: record.archiveId } : {}) };
+  };
+}
+
 /** What chat may know about the person's connected services. Status only; the stored tokens are never read here. */
 async function chatServiceContext(pool: Pool, workspace: string, owner: string) {
   const [gmail, drive, calendars] = await Promise.all([
@@ -295,7 +317,21 @@ async function chatServiceContext(pool: Pool, workspace: string, owner: string) 
       readRecentMail: (opts: { query?: string; maxResults?: number }) =>
         fetchRecentGmailSummariesForUser({ pool, workspaceId: workspace, owner, ...opts })
     } : {}),
-    recentDeliveries: () => listRecentDeliveries(pool, workspace, owner, 5)
+    recentDeliveries: () => listRecentDeliveries(pool, workspace, owner, 5),
+    listPendingDocuments: () => listPendingDocumentPreviewsForUser(workspace, owner),
+    commitPendingDocument: async (previewId?: string) => {
+      const target = previewId || listPendingDocumentPreviewsForUser(workspace, owner)[0]?.previewId;
+      if (!target) return null;
+      const result = await commitDocumentPreview({ pool, workspace, owner, previewId: target, archiveFile: documentArchiver(pool, workspace, owner) });
+      return {
+        ok: true as const,
+        fileName: result.fileName,
+        tableName: result.tableName,
+        insertedCount: result.imported,
+        skippedDuplicates: result.skippedDuplicates,
+        driveWebViewLink: result.driveWebViewLink
+      };
+    }
   };
 }
 
@@ -1800,26 +1836,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
           workspace: session.workspace,
           owner: session.username,
           previewId: parsed.data.previewId,
-          archiveFile: async file => {
-            const config = await readDriveVault(pool, session.workspace, session.username);
-            if (!config.enabled) return null;
-            const stored = await archiveToDrive({
-              pool,
-              workspace: session.workspace,
-              owner: session.username,
-              kind: file.kind,
-              fileName: file.fileName,
-              buffer: file.buffer
-            });
-            await upsertDocumentArchives(pool, session.workspace, session.username, [{
-              name: file.fileName, mimeType: file.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
-              remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
-              webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
-              driveFileId: stored.driveFileId,
-              category: file.kind
-            }]).catch(() => []);
-            return { fileUrl: stored.fileUrl };
-          }
+          archiveFile: documentArchiver(pool, session.workspace, session.username)
         });
         return json(200, result);
       } catch (error) {

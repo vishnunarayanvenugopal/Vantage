@@ -320,9 +320,16 @@ export type DocumentArchive = {
   storedAt?: string;
   folder?: string;
   rowCount?: number;
+  /** When the file was first stored. */
+  archivedAt?: string;
+  /** 'archived' = file stored only; 'committed' = its rows were also saved. */
+  status?: 'archived' | 'committed';
 };
 
 export type DocumentArchiveInput = {
+  archivedAt?: string | undefined;
+  status?: 'archived' | 'committed' | undefined;
+  rowCount?: number | undefined;
   archiveId?: string | undefined;
   name?: string | undefined;
   mimeType?: string | undefined;
@@ -413,7 +420,12 @@ export function mergeDocumentArchive(existing: DocumentArchive | undefined, inpu
     ...pickOptional('md5Checksum', clean(input.md5Checksum, 64), existing?.md5Checksum),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
-    ...(existing?.rowCount !== undefined ? { rowCount: existing.rowCount } : {})
+    ...(input.rowCount !== undefined ? { rowCount: input.rowCount } : existing?.rowCount !== undefined ? { rowCount: existing.rowCount } : {}),
+    ...(() => {
+      const status = input.status ?? existing?.status;
+      const archivedAt = existing?.archivedAt || clean(input.archivedAt, 40) || (input.status === 'archived' ? now : '');
+      return { ...(status ? { status } : {}), ...(archivedAt ? { archivedAt } : {}) };
+    })()
   };
 }
 

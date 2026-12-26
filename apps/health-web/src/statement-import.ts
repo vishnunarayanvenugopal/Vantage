@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import type { Pool } from 'pg';
 import type { Message } from '../../builder/src/contracts.js';
 import { lifeOsDir } from './blocks.js';
+import { upsertDocumentArchives } from './drive-vault.js';
 import { readPrivacyPreferences } from './privacy-settings.js';
 import {
   listTrackers,
@@ -47,7 +48,7 @@ export type DocumentFileArchiver = (file: {
   mimeType: string;
   buffer: Buffer;
   kind: 'report' | 'scan';
-}) => Promise<{ fileUrl: string } | null>;
+}) => Promise<{ fileUrl: string; archiveId?: string; webViewLink?: string } | null>;
 
 export type DocumentArchiveRecord = {
   id: string;
@@ -127,6 +128,9 @@ export type CommitDocumentPreviewResult = {
   createdTable: boolean;
   fileUrl: string | null;
   archiveProvider?: string;
+  fileName: string;
+  /** A browser link to the stored original, when one exists. */
+  driveWebViewLink: string | null;
 };
 
 type PreparedRow = {
@@ -150,9 +154,30 @@ type PendingPreview = {
   fileKind: 'report' | 'scan';
   buffer: Buffer;
   expiresAt: number;
+  flaggedCount: number;
 };
 
 const pendingPreviews = new Map<string, PendingPreview>();
+
+export type PendingDocumentPreview = { previewId: string; fileName: string; tableName: string; totalParsed: number; flaggedCount: number };
+
+/** Active (not expired) previews waiting to be saved for one person, newest first. */
+export function listPendingDocumentPreviewsForUser(workspace: string, owner: string): PendingDocumentPreview[] {
+  pruneExpiredPreviews();
+  const found: PendingPreview[] = [];
+  for (const item of pendingPreviews.values()) {
+    if (item.workspace === workspace && item.owner === owner) found.push(item);
+  }
+  return found
+    .sort((a, b) => b.expiresAt - a.expiresAt)
+    .map(item => ({
+      previewId: item.previewId,
+      fileName: item.fileName,
+      tableName: item.tableName,
+      totalParsed: item.rows.length + item.duplicateCount,
+      flaggedCount: item.flaggedCount
+    }));
+}
 
 function previewMapKey(workspace: string, owner: string, previewId: string) {
   return `${workspace}\0${owner}\0${previewId}`;
@@ -983,7 +1008,8 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
     mimeType: isPdf ? 'application/pdf' : imageMime || declaredMime || 'application/octet-stream',
     fileKind: isImage ? 'scan' : 'report',
     buffer,
-    expiresAt: Date.now() + PREVIEW_TTL_MS
+    expiresAt: Date.now() + PREVIEW_TTL_MS,
+    flaggedCount: countFlaggedRows(newRows)
   });
 
   return {
@@ -1045,6 +1071,8 @@ export async function commitDocumentPreview(
 
   let fileUrl: string | null = null;
   let archiveProvider: string | undefined;
+  let archiveId = '';
+  let webViewLink = '';
   if (input.archiveFile && preview.rows.length > 0) {
     try {
       const stored = await input.archiveFile({
@@ -1055,6 +1083,8 @@ export async function commitDocumentPreview(
       });
       if (stored?.fileUrl) {
         fileUrl = stored.fileUrl;
+        archiveId = stored.archiveId ?? '';
+        webViewLink = stored.webViewLink ?? '';
         archiveProvider = fileUrl.startsWith('local:') ? 'local' : 'gdrive';
       }
     } catch {
@@ -1081,7 +1111,13 @@ export async function commitDocumentPreview(
   }
 
   pendingPreviews.delete(key);
+  if (archiveId) {
+    // The stored original is now tied to saved rows. Never blocks the save.
+    await upsertDocumentArchives(pool, workspace, owner, [{ archiveId, status: 'committed', rowCount: imported }]).catch(() => []);
+  }
   return {
+    fileName: preview.fileName,
+    driveWebViewLink: webViewLink || (fileUrl && /^https?:/.test(fileUrl) ? fileUrl : null),
     ok: true,
     imported,
     skippedDuplicates: preview.duplicateCount,

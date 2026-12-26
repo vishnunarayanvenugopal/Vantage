@@ -53,3 +53,22 @@ export function bareAcknowledgement(text: string): 'thanks' | 'ack' | null {
   if (/^(?:done|ok|okay|got it|alright|cool|noted)$/.test(clean)) return 'ack';
   return null;
 }
+
+export type PendingDocumentSummary = { previewId: string; fileName: string; tableName: string; totalParsed: number; flaggedCount: number };
+
+/** Tells the model which uploaded files wait to be saved, or that none do. Shapes only; no subject words. */
+export function pendingDocumentsPromptBlock(docs: ReadonlyArray<PendingDocumentSummary>): string {
+  if (!docs.length) {
+    return 'pendingDocuments: []. No uploaded file or pending preview is attached. When the person asks to save, archive or parse a document, do NOT say "Nothing was saved" with no explanation — tell the person no uploaded file or pending preview is attached yet, and invite them to upload or attach the file directly.';
+  }
+  return `pendingDocuments: ${JSON.stringify(docs.slice(0, 5))}. Each is an uploaded file parsed and waiting to be saved. When the person agrees to save it, call document.commit_pending (previewId is optional and defaults to the newest). Never say it was saved unless that tool result shows ok.`;
+}
+
+export const nothingPendingReply = 'Nothing is waiting for confirmation right now. Let me know what you\'d like to log or check!';
+
+/** True for a bare agreement word (and nothing else) while nothing is waiting for it. Words come from stored config. */
+export function isStrayConfirmation(text: string, agree: (text: string) => { rest: string } | undefined, pendingChange: boolean, pendingDocs: number): boolean {
+  if (pendingChange || pendingDocs > 0) return false;
+  const hit = agree(text);
+  return hit !== undefined && hit.rest === '';
+}

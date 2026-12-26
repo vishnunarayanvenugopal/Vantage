@@ -297,3 +297,83 @@ export async function extractPhotoNote(
 
   throw new Error(`Photo extraction unavailable (${lastStatus}).`);
 }
+
+/**
+ * Sends one instruction plus up to a few inline images to the multimodal model and returns its JSON text.
+ * Used for scanned pages and image reports. Keyless Vertex first, then the optional local API key.
+ */
+export async function generateTextWithImages(
+  prompt: string,
+  images: ReadonlyArray<{ mimeType: string; data: string }>
+): Promise<string> {
+  if (images.length === 0) throw new Error('No images to read.');
+  const parts = [
+    { text: prompt },
+    ...images.map(image => ({ inlineData: { mimeType: image.mimeType, data: image.data } }))
+  ];
+  const readText = (json: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }) =>
+    json.candidates?.[0]?.content?.parts?.map(p => (typeof p.text === 'string' ? p.text : '')).join(' ') ?? '';
+  const timeout = 90_000;
+
+  try {
+    let token = await acquireGoogleCloudAccessToken(false);
+    const projectId = resolveGcpProjectId();
+    for (const model of VERTEX_MODELS) {
+      const endpoint =
+        `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+        `/locations/global/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+      const isGemini3 = /^gemini-3/i.test(model);
+      const payload = JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 8192,
+          responseMimeType: 'application/json',
+          ...(isGemini3 ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {})
+        }
+      });
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', Authorization: `Bearer ${token}` },
+          body: payload,
+          signal: AbortSignal.timeout(timeout)
+        });
+        if (res.status === 401 && attempt === 0) {
+          token = await acquireGoogleCloudAccessToken(true);
+          continue;
+        }
+        if (!res.ok) break;
+        const text = readText((await res.json()) as Parameters<typeof readText>[0]);
+        if (text.trim()) return text;
+        break;
+      }
+    }
+  } catch {
+    // Fall through to the optional API key.
+  }
+
+  const apiKey = tryLoadGeminiApiKey();
+  if (!apiKey) throw new Error('Scan reading service is not configured.');
+  const payload = JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    generationConfig: { temperature: 0.1, maxOutputTokens: 8192 }
+  });
+  for (const model of API_KEY_FALLBACK_MODELS) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: payload,
+        signal: AbortSignal.timeout(timeout)
+      });
+      if (!res.ok) continue;
+      const text = readText((await res.json()) as Parameters<typeof readText>[0]);
+      if (text.trim()) return text;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error('Scan reading is unavailable right now.');
+}

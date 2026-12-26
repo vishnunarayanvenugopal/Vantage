@@ -2293,6 +2293,175 @@ async function showItemProgressionButtons(chatId, table, item) {
 // ---------------------------------------------------------------------------
 // Shared Image Scan Handler (Compressed Photos + Uncompressed Image Documents)
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PDF / scan upload: preview extracted rows, save them, archive the original to the user's own Drive.
+// ---------------------------------------------------------------------------
+const SCAN_CAPTION_PATTERN = /\b(scan|scans|ct|mri|ultrasound|x-?ray|archive)\b/i;
+const DOC_PARSE_MAX_BYTES = 5 * 1024 * 1024;
+const MEDIA_ARCHIVE_MAX_BYTES = 15 * 1024 * 1024;
+
+async function vantagePostJson(linked, path, body, timeoutMs = 30_000) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${linked.token}`,
+      'content-type': 'application/json',
+      origin: VANTAGE_LOCAL_URL
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs)
+  }).catch(() => null);
+  if (!res) return { ok: false, status: 0, data: null };
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+function safeUploadName(name, fallback) {
+  const base = String(name || '').split(/[\\/]/).pop() || fallback;
+  return base.replace(/[^A-Za-z0-9 ._()-]/g, '_').slice(0, 120) || fallback;
+}
+
+function previewRowLine(row) {
+  const entries = Object.entries(row).filter(([k, v]) => v !== '' && v !== null && v !== undefined && k !== 'file_url');
+  const flag = typeof row.flag === 'string' ? row.flag.trim().toLowerCase() : '';
+  const marker = flag === 'high' ? ' ▲ <b>HIGH</b>' : flag === 'low' ? ' ▼ <b>LOW</b>' : '';
+  if ('parameter' in row && 'value' in row) {
+    const range = row.ref_low != null || row.ref_high != null ? ` <i>(ref ${escapeTgHtml(String(row.ref_low ?? '…'))}–${escapeTgHtml(String(row.ref_high ?? '…'))})</i>` : '';
+    return `• ${escapeTgHtml(String(row.parameter))}: <b>${escapeTgHtml(String(row.value))}</b>${row.unit ? ' ' + escapeTgHtml(String(row.unit)) : ''}${range}${marker}`;
+  }
+  return '• ' + entries.slice(0, 4).map(([k, v]) => `${escapeTgHtml(k)}: <b>${escapeTgHtml(String(v))}</b>`).join(' · ') + marker;
+}
+
+async function offerScanArchive(chatId, fileId, fileName, mimeType) {
+  const aid = putAction('media_archive', { fileId, fileName, mimeType });
+  await tgSendRichMessage(
+    chatId,
+    '🗂️ <b>Scan or imaging file?</b>\n<i>Keep the original in your own Drive under Scans-and-Imaging.</i>',
+    'Scan or imaging file? Keep the original in your own Drive.',
+    { inline_keyboard: [[{ text: 'Save Original to Drive Scans', callback_data: `act:${aid}` }]] }
+  );
+}
+
+async function handleIncomingPdf(chatId, tgUser, linked, doc, caption) {
+  const fileName = safeUploadName(doc.file_name, 'document.pdf');
+  if (Number(doc.file_size || 0) > DOC_PARSE_MAX_BYTES) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'That PDF is over 5 MB. Please send a smaller file or split it by page range.' });
+    return;
+  }
+  const status = await tgSendRichMessage(
+    chatId,
+    '📄 <b>Reading your PDF…</b>\n<i>Extracting rows page by page.</i>',
+    'Reading your PDF…'
+  );
+  const statusId = status?.result?.message_id ?? null;
+  const fail = async text => {
+    if (statusId) await tgEditRichMessage(chatId, statusId, `⚠️ ${escapeTgHtml(text)}`, text);
+    else await tgCall('sendMessage', { chat_id: chatId, text });
+  };
+  try {
+    const { buffer } = await tgDownloadFile(doc.file_id);
+    if (buffer.length > DOC_PARSE_MAX_BYTES) return await fail('That PDF is over 5 MB. Please send a smaller file.');
+    const parsed = await vantagePostJson(linked, '/api/v1/personal/documents/parse', {
+      fileName,
+      mimeType: 'application/pdf',
+      base64: buffer.toString('base64'),
+      autoProposeTable: true,
+      timeZone: linked.timeZone || DEFAULT_TZ
+    }, 180_000);
+    if (!parsed.ok || !parsed.data?.previewId) {
+      return await fail(parsed.data?.error || 'Could not read that PDF. If it is locked, save its password in the app first.');
+    }
+    const r = parsed.data;
+    const lines = (r.sampleRows || []).slice(0, 8).map(previewRowLine);
+    const notes = [];
+    if (r.flaggedCount > 0) notes.push(`⚠️ <b>${r.flaggedCount}</b> out of range`);
+    if (r.duplicateCount > 0) notes.push(`${r.duplicateCount} already saved`);
+    if (r.skippedInvalid > 0) notes.push(`${r.skippedInvalid} skipped`);
+    const html = [
+      `📄 <b>${escapeTgHtml(fileName)}</b>`,
+      `Found <b>${r.newRowCount}</b> new row${r.newRowCount === 1 ? '' : 's'} · ${r.pageCount} page${r.pageCount === 1 ? '' : 's'}${r.chunkCount > 1 ? ` · ${r.chunkCount} parts` : ''}`,
+      `Table: <b>${escapeTgHtml(r.targetTable)}</b>${r.proposedTable ? ' <i>(new, created on save)</i>' : ''}`,
+      notes.length ? notes.join(' · ') : '',
+      r.truncated ? '<i>Only the first part of a very long file was read.</i>' : '',
+      '',
+      ...(lines.length ? lines : ['<i>No rows could be read.</i>']),
+      r.newRowCount > lines.length ? `<i>+${r.newRowCount - lines.length} more</i>` : ''
+    ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
+    const plain = `${fileName}: ${r.newRowCount} new rows into ${r.targetTable}.`;
+    const keyboard = [];
+    if (r.newRowCount > 0) {
+      const saveAid = putAction('doc_commit', { previewId: r.previewId, fileName });
+      keyboard.push([{ text: 'Save All Rows & Archive to Drive', callback_data: `act:${saveAid}` }]);
+    }
+    const cancelAid = putAction('doc_cancel', {});
+    keyboard.push([{ text: 'Cancel', callback_data: `act:${cancelAid}` }]);
+    if (SCAN_CAPTION_PATTERN.test(caption)) {
+      const archAid = putAction('media_archive', { fileId: doc.file_id, fileName, mimeType: 'application/pdf' });
+      keyboard.push([{ text: 'Save Original to Drive Scans', callback_data: `act:${archAid}` }]);
+    }
+    const markup = { inline_keyboard: keyboard };
+    if (statusId) await tgEditRichMessage(chatId, statusId, html, plain, markup);
+    else await tgSendRichMessage(chatId, html, plain, markup);
+  } catch (err) {
+    await fail(`PDF import failed: ${err instanceof Error ? err.message : 'please try again'}`);
+  }
+}
+
+async function handleDocActionCallback(chatId, cb, linked, rec) {
+  const msgId = cb.message?.message_id;
+  if (rec.kind === 'doc_cancel') {
+    if (msgId) await tgEditRichMessage(chatId, msgId, '❎ Import cancelled. Nothing was saved.', 'Import cancelled.', { inline_keyboard: [] });
+    return true;
+  }
+  if (rec.kind === 'doc_commit') {
+    const res = await vantagePostJson(linked, '/api/v1/personal/documents/commit', { previewId: rec.payload.previewId }, 120_000);
+    if (!res.ok || !res.data?.ok) {
+      await tgCall('sendMessage', { chat_id: chatId, text: res.data?.error || 'Could not save those rows. Please send the file again.' });
+      return true;
+    }
+    const d = res.data;
+    const where = d.fileUrl
+      ? d.archiveProvider === 'gdrive'
+        ? `\n📁 Original archived to your Drive: ${escapeTgHtml(d.fileUrl)}`
+        : '\n📁 Original kept in your private archive. Connect Drive in settings to sync it.'
+      : '';
+    const html = `✅ Saved <b>${d.imported}</b> row${d.imported === 1 ? '' : 's'} to <b>${escapeTgHtml(d.tableName)}</b>${d.createdTable ? ' <i>(new table)</i>' : ''}${d.skippedDuplicates ? ` · ${d.skippedDuplicates} duplicates skipped` : ''}${where}`;
+    const plain = `Saved ${d.imported} rows to ${d.tableName}.`;
+    if (msgId) await tgEditRichMessage(chatId, msgId, html, plain, { inline_keyboard: [] });
+    else await tgSendRichMessage(chatId, html, plain);
+    return true;
+  }
+  if (rec.kind === 'media_archive') {
+    try {
+      const { buffer } = await tgDownloadFile(rec.payload.fileId);
+      if (buffer.length > MEDIA_ARCHIVE_MAX_BYTES) {
+        await tgCall('sendMessage', { chat_id: chatId, text: 'That file is over 15 MB, too large to archive from chat.' });
+        return true;
+      }
+      const res = await vantagePostJson(linked, '/api/v1/personal/media/archive', {
+        fileName: rec.payload.fileName,
+        mimeType: rec.payload.mimeType,
+        base64: buffer.toString('base64'),
+        kind: 'scan',
+        timeZone: linked.timeZone || DEFAULT_TZ
+      }, 120_000);
+      if (!res.ok || !res.data?.ok) {
+        await tgCall('sendMessage', { chat_id: chatId, text: res.data?.error || 'Could not archive that file.' });
+        return true;
+      }
+      const note = res.data.provider === 'gdrive'
+        ? `🗂️ Saved to your Drive: <code>${escapeTgHtml(res.data.remotePath)}</code>`
+        : `🗂️ Kept in your private archive at <code>${escapeTgHtml(res.data.remotePath)}</code>. Connect Drive in settings to sync it.`;
+      await tgSendRichMessage(chatId, note, `Archived ${res.data.remotePath}`);
+    } catch (err) {
+      await tgCall('sendMessage', { chat_id: chatId, text: `Archive failed: ${err instanceof Error ? err.message : 'please retry'}` });
+    }
+    return true;
+  }
+  return false;
+}
+
 async function handleIncomingImageScan(chatId, tgUser, linked, fileId, mimeType, caption) {
   const scanMsg = await tgSendRichMessage(
     chatId,
@@ -3459,6 +3628,10 @@ async function handleCallbackQuery(cb) {
       await tgCall('sendMessage', { chat_id: chatId, text: 'That button expired — tap Quick Log or Align for fresh options.' });
       return;
     }
+    if (rec.kind === 'doc_commit' || rec.kind === 'doc_cancel' || rec.kind === 'media_archive') {
+      await handleDocActionCallback(chatId, cb, linked, rec);
+      return;
+    }
     if (rec.kind === 'pulse_quick_log') {
       const tz = linked.timeZone || DEFAULT_TZ;
       if (rec.payload.outboxId) {
@@ -4111,12 +4284,26 @@ async function handleMessage(msg) {
   if (Array.isArray(msg.photo) && msg.photo.length > 0) {
     const largest = msg.photo[msg.photo.length - 1];
     const caption = String(msg.caption ?? '').trim();
+    if (SCAN_CAPTION_PATTERN.test(caption)) {
+      await offerScanArchive(chatId, largest.file_id, `photo-${Date.now()}.jpg`, 'image/jpeg');
+    }
     await handleIncomingImageScan(chatId, tgUser, linked, largest.file_id, 'image/jpeg', caption);
+    return;
+  }
+
+  if (
+    msg.document?.file_id &&
+    (String(msg.document.mime_type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(String(msg.document.file_name || '')))
+  ) {
+    await handleIncomingPdf(chatId, tgUser, linked, msg.document, String(msg.caption ?? '').trim());
     return;
   }
 
   if (msg.document?.file_id && String(msg.document.mime_type || '').toLowerCase().startsWith('image/')) {
     const caption = String(msg.caption ?? '').trim();
+    if (SCAN_CAPTION_PATTERN.test(caption)) {
+      await offerScanArchive(chatId, msg.document.file_id, safeUploadName(msg.document.file_name, `scan-${Date.now()}.jpg`), msg.document.mime_type);
+    }
     await handleIncomingImageScan(chatId, tgUser, linked, msg.document.file_id, msg.document.mime_type, caption);
     return;
   }

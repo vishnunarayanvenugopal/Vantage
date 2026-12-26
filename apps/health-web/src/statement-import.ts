@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,6 +12,7 @@ import {
   listTrackers,
   parseEntryValues,
   saveEntry,
+  saveTracker,
   trackerContract,
   type TrackerContract,
   type TrackerField
@@ -22,12 +23,31 @@ const PREVIEW_TTL_MS = 30 * 60 * 1000;
 const MAX_ARCHIVE_RECORDS = 50;
 const MAX_VAULT_RULES = 20;
 const MAX_DIGEST_CHARS = 12_000;
+export const MAX_CHUNK_CHARS = 10_000;
+export const MAX_CHUNKS = 8;
+const MAX_SCAN_PAGES = 6;
+const SCANNED_TEXT_THRESHOLD = 60;
+const IMAGE_MIME_PATTERN = /^image\/(png|jpe?g|webp)$/i;
+const DEFAULT_PROPOSED_TABLE = 'Imported Reports';
 const NUMERIC_TYPES = new Set(['number', 'count', 'duration', 'money', 'percent', 'rating']);
 
 export type DocumentGenerator = (
   messages: readonly Message[],
   seed: number
 ) => Promise<{ text: string } | string>;
+
+export type DocumentImage = { mimeType: string; data: string };
+
+/** A multimodal generator: one instruction text plus inline images in, JSON text out. */
+export type DocumentVisionGenerator = (prompt: string, images: readonly DocumentImage[]) => Promise<{ text: string } | string>;
+
+/** Stores the original file for one person and returns where it went. Supplied by the caller. */
+export type DocumentFileArchiver = (file: {
+  fileName: string;
+  mimeType: string;
+  buffer: Buffer;
+  kind: 'report' | 'scan';
+}) => Promise<{ fileUrl: string } | null>;
 
 export type DocumentArchiveRecord = {
   id: string;
@@ -54,7 +74,10 @@ export type ParseDocumentInput = {
   pool: Pool;
   workspace: string;
   owner: string;
-  trackerId: string;
+  trackerId?: string;
+  /** When no table is named: use a matching long-format table, or propose one to create on commit. */
+  autoProposeTable?: boolean;
+  proposedTableName?: string;
   fileName: string;
   mimeType?: string;
   base64: string;
@@ -62,6 +85,7 @@ export type ParseDocumentInput = {
   archive?: boolean;
   timeZone?: string;
   generate?: DocumentGenerator;
+  generateWithImages?: DocumentVisionGenerator;
 };
 
 export type ParseDocumentResult = {
@@ -76,6 +100,14 @@ export type ParseDocumentResult = {
   sampleRows: Record<string, unknown>[];
   insights: string[];
   archiveFolder: string | null;
+  pageCount: number;
+  chunkCount: number;
+  truncated: boolean;
+  flaggedCount: number;
+  /** True when the table does not exist yet and is created on commit. */
+  proposedTable: boolean;
+  /** 'report' for a document, 'scan' for an image. Decides the archive folder. */
+  fileKind: 'report' | 'scan';
 };
 
 export type CommitDocumentPreviewInput = {
@@ -83,6 +115,7 @@ export type CommitDocumentPreviewInput = {
   workspace: string;
   owner: string;
   previewId: string;
+  archiveFile?: DocumentFileArchiver;
 };
 
 export type CommitDocumentPreviewResult = {
@@ -90,6 +123,10 @@ export type CommitDocumentPreviewResult = {
   imported: number;
   skippedDuplicates: number;
   tableName: string;
+  trackerId: string;
+  createdTable: boolean;
+  fileUrl: string | null;
+  archiveProvider?: string;
 };
 
 type PreparedRow = {
@@ -104,9 +141,14 @@ type PendingPreview = {
   owner: string;
   trackerId: string;
   tableName: string;
+  proposedContract: TrackerContract | null;
   timeZone: string;
   rows: PreparedRow[];
   duplicateCount: number;
+  fileName: string;
+  mimeType: string;
+  fileKind: 'report' | 'scan';
+  buffer: Buffer;
   expiresAt: number;
 };
 
@@ -270,6 +312,170 @@ export async function extractPdfText(pdfBuffer: Buffer, password?: string): Prom
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** Pages 1..max rendered to PNG at 150 dpi with pdftoppm. Returns [] when pdftoppm is not installed or fails. */
+export async function renderPdfPages(pdfBuffer: Buffer, password?: string, maxPages = MAX_SCAN_PAGES): Promise<DocumentImage[]> {
+  const workDir = await mkdtemp(join(tmpdir(), 'vantage-doc-img-'));
+  try {
+    await writeFile(join(workDir, 'input.pdf'), pdfBuffer, { mode: 0o600 });
+    const args = ['-png', '-r', '150', '-f', '1', '-l', String(maxPages), ...(password ? ['-upw', password] : []), join(workDir, 'input.pdf'), join(workDir, 'page')];
+    await execFileAsync('pdftoppm', args, { timeout: 60_000, maxBuffer: 4_000_000 });
+    const names = (await readdir(workDir)).filter(name => /^page-\d+\.png$/.test(name)).sort();
+    const images: DocumentImage[] = [];
+    for (const name of names.slice(0, maxPages)) {
+      images.push({ mimeType: 'image/png', data: (await readFile(join(workDir, name))).toString('base64') });
+    }
+    return images;
+  } catch {
+    return [];
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Total pages according to pdfinfo, or 0 when it is unavailable. */
+async function pdfInfoPageCount(pdfBuffer: Buffer, password?: string): Promise<number> {
+  const workDir = await mkdtemp(join(tmpdir(), 'vantage-doc-info-'));
+  try {
+    const path = join(workDir, 'input.pdf');
+    await writeFile(path, pdfBuffer, { mode: 0o600 });
+    const { stdout } = await execFileAsync('pdfinfo', [...(password ? ['-upw', password] : []), path], { timeout: 10_000 });
+    const match = /^Pages:\s+(\d+)/m.exec(stdout);
+    return match ? Number(match[1]) : 0;
+  } catch {
+    return 0;
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+function numberOrNull(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim().replace(/,/g, '');
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text)) return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** 'low' or 'high' when the value falls outside the numeric reference limits, 'normal' when inside, '' when it cannot be judged. */
+export function computeNumericRangeFlag(value: unknown, refLow: unknown, refHigh: unknown): 'low' | 'high' | 'normal' | '' {
+  const v = numberOrNull(value);
+  const low = numberOrNull(refLow);
+  const high = numberOrNull(refHigh);
+  if (v === null || (low === null && high === null)) return '';
+  if (low !== null && v < low) return 'low';
+  if (high !== null && v > high) return 'high';
+  return 'normal';
+}
+
+/** Fills a blank flag from numeric limits on the same row. Only acts when the row's table has those three columns. */
+function applyRangeFlag(contract: TrackerContract, row: Record<string, unknown>): void {
+  const names = new Set(contract.fields.map(field => field.name));
+  if (!names.has('flag') || !names.has('value') || !names.has('ref_low') || !names.has('ref_high')) return;
+  const current = row.flag;
+  if (typeof current === 'string' ? current.trim() !== '' : current !== undefined && current !== null) return;
+  const flag = computeNumericRangeFlag(row.value, row.ref_low, row.ref_high);
+  if (flag) row.flag = flag;
+}
+
+function isFlagged(row: Record<string, unknown>): boolean {
+  return typeof row.flag === 'string' && /^(low|high|abnormal|critical|out)/i.test(row.flag.trim());
+}
+
+/**
+ * Splits extracted text into page-aware chunks of at most `maxChars`. Pages (form-feed separated) are packed together;
+ * a page longer than a chunk is cut on line breaks. Anything past `maxChunks` is dropped and reported as truncated.
+ */
+export function splitIntoChunks(
+  text: string,
+  maxChars = MAX_CHUNK_CHARS,
+  maxChunks = MAX_CHUNKS
+): { chunks: string[]; pageCount: number; truncated: boolean } {
+  const pages = text.split('\f').map(page => page.replace(/\s+$/, '')).filter(page => page.trim().length > 0);
+  const pieces: string[] = [];
+  pages.forEach((page, index) => {
+    const header = `--- page ${index + 1} ---\n`;
+    const room = Math.max(200, maxChars - header.length);
+    if (header.length + page.length <= maxChars) {
+      pieces.push(header + page);
+      return;
+    }
+    let current = '';
+    const flush = () => { if (current) pieces.push(header + current); current = ''; };
+    for (const line of page.split('\n')) {
+      for (let i = 0; i < Math.max(line.length, 1); i += room) {
+        const part = line.slice(i, i + room);
+        if (current && current.length + part.length + 1 > room) flush();
+        current += (current ? '\n' : '') + part;
+      }
+    }
+    flush();
+  });
+  const chunks: string[] = [];
+  let current = '';
+  for (const piece of pieces) {
+    if (current && current.length + piece.length + 1 > maxChars) {
+      chunks.push(current);
+      current = '';
+    }
+    current += (current ? '\n' : '') + piece;
+  }
+  if (current) chunks.push(current);
+  const truncated = chunks.length > maxChunks;
+  return { chunks: chunks.slice(0, maxChunks), pageCount: pages.length, truncated };
+}
+
+/** Merges rows extracted from several chunks, dropping exact repeats (such as a header row printed on every page). */
+export function mergeExtractedRows(lists: ReadonlyArray<ReadonlyArray<Record<string, unknown>>>): Record<string, unknown>[] {
+  const seen = new Set<string>();
+  const merged: Record<string, unknown>[] = [];
+  for (const list of lists) {
+    for (const row of list) {
+      const normal: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(row)) normal[key] = typeof value === 'string' ? value.trim() : value;
+      const key = canonicalJson(normal);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(row);
+    }
+  }
+  return merged;
+}
+
+const LONG_FORMAT_FIELDS: TrackerField[] = [
+  { name: 'on_date', label: 'Date', type: 'date', required: true },
+  { name: 'parameter', label: 'Parameter', type: 'text', required: true },
+  { name: 'value', label: 'Value', type: 'number', required: false },
+  { name: 'unit', label: 'Unit', type: 'text', required: false },
+  { name: 'ref_low', label: 'Reference low', type: 'number', required: false },
+  { name: 'ref_high', label: 'Reference high', type: 'number', required: false },
+  { name: 'flag', label: 'Flag', type: 'text', required: false },
+  { name: 'file_url', label: 'File link', type: 'text', required: false },
+  { name: 'notes', label: 'Notes', type: 'text', required: false }
+];
+
+function proposeLongFormatContract(name: string | undefined): TrackerContract {
+  const title = (name?.trim() || DEFAULT_PROPOSED_TABLE).slice(0, 40).trim() || DEFAULT_PROPOSED_TABLE;
+  return trackerContract.parse({ name: title, timeField: 'on_date', fields: LONG_FORMAT_FIELDS });
+}
+
+/** A stored table that already has the long-format shape: a date, a parameter and a value. */
+function findLongFormatTracker<T extends { name: string; timeField: string; fields: TrackerField[] }>(trackers: readonly T[], wanted?: string): T | undefined {
+  const fits = trackers.filter(t => {
+    const names = new Set(t.fields.map(f => f.name));
+    return names.has('parameter') && names.has('value') && names.has(t.timeField);
+  });
+  if (wanted) {
+    const named = fits.find(t => t.name.toLowerCase() === wanted.trim().toLowerCase());
+    if (named) return named;
+  }
+  return fits[0];
+}
+
+function rowRetryKey(trackerKey: string, values: Record<string, unknown>): string {
+  return 'doc-' + createHash('sha256').update(trackerKey + canonicalJson(values)).digest('hex').slice(0, 24);
 }
 
 function normalizeKey(value: string): string {
@@ -439,11 +645,7 @@ function extractJsonObject(text: string): Record<string, unknown> | null {
   return null;
 }
 
-async function analyzeWithGenerator(
-  generate: DocumentGenerator,
-  contract: TrackerContract,
-  digest: string
-): Promise<{ rows: Record<string, unknown>[]; insights: string[] }> {
+function extractionMessages(contract: TrackerContract, digest: string): { system: string; user: string } {
   const schemaSummary = contract.fields.map(f => ({
     name: f.name,
     label: f.label,
@@ -451,31 +653,26 @@ async function analyzeWithGenerator(
     required: f.required,
     ...(f.choices ? { choices: f.choices } : {})
   }));
+  return {
+    system:
+      'You extract structured rows from a user document into a target table schema. ' +
+      'Return ONLY a single JSON object with keys "rows" (array of row objects matching the schema field names) ' +
+      'and "insights" (array of 1 to 4 concise factual observations about the document). ' +
+      'Format date fields as YYYY-MM-DD, numeric fields as finite JSON numbers, and choice fields strictly from the allowed choices. ' +
+      'When the document prints limits or a flag beside a value, fill the matching schema fields. ' +
+      'Extract every row you can see; do not stop early.',
+    user: JSON.stringify({
+      table: contract.name,
+      fields: schemaSummary,
+      ...(digest ? { document: digest.slice(0, MAX_DIGEST_CHARS) } : {})
+    })
+  };
+}
 
-  const messages: Message[] = [
-    {
-      role: 'system',
-      content:
-        'You extract structured rows from a user document into a target table schema. ' +
-        'Return ONLY a single JSON object with keys "rows" (array of row objects matching the schema field names) ' +
-        'and "insights" (array of 1 to 4 concise factual observations about the document). ' +
-        'Format date fields as YYYY-MM-DD, numeric fields as finite JSON numbers, and choice fields strictly from the allowed choices.'
-    },
-    {
-      role: 'user',
-      content: JSON.stringify({
-        table: contract.name,
-        fields: schemaSummary,
-        document: digest.slice(0, MAX_DIGEST_CHARS)
-      })
-    }
-  ];
-
-  const response = await generate(messages, 41);
+function readExtraction(response: { text: string } | string): { rows: Record<string, unknown>[]; insights: string[] } {
   const text = typeof response === 'string' ? response : response.text;
   const parsed = extractJsonObject(text);
   if (!parsed) return { rows: [], insights: [] };
-
   const rows = Array.isArray(parsed.rows)
     ? parsed.rows.filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object' && !Array.isArray(r))
     : [];
@@ -483,6 +680,28 @@ async function analyzeWithGenerator(
     ? parsed.insights.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 6)
     : [];
   return { rows, insights };
+}
+
+async function analyzeWithGenerator(
+  generate: DocumentGenerator,
+  contract: TrackerContract,
+  digest: string
+): Promise<{ rows: Record<string, unknown>[]; insights: string[] }> {
+  const { system, user } = extractionMessages(contract, digest);
+  const messages: Message[] = [
+    { role: 'system', content: system },
+    { role: 'user', content: user }
+  ];
+  return readExtraction(await generate(messages, 41));
+}
+
+async function analyzeWithVision(
+  vision: DocumentVisionGenerator,
+  contract: TrackerContract,
+  images: readonly DocumentImage[]
+): Promise<{ rows: Record<string, unknown>[]; insights: string[] }> {
+  const { system, user } = extractionMessages(contract, '');
+  return readExtraction(await vision(`${system}\n\n${user}\n\nThe document is in the attached page images, in order.`, images));
 }
 
 function rowOccurredAt(contract: TrackerContract, parsed: Record<string, unknown>): string {
@@ -529,17 +748,26 @@ async function saveArchiveRecord(
  */
 export async function parseDocumentForTracker(input: ParseDocumentInput): Promise<ParseDocumentResult> {
   pruneExpiredPreviews();
-  const { pool, workspace, owner, trackerId, fileName, mimeType, base64, password, archive, generate } = input;
+  const { pool, workspace, owner, fileName, mimeType, base64, password, archive, generate, generateWithImages } = input;
   const timeZone = input.timeZone || 'UTC';
 
   const trackers = await listTrackers(pool, workspace, owner);
-  const tracker = trackers.find(t => t.id === trackerId);
-  if (!tracker) throw new Error('Target table not found.');
-  const contract = trackerContract.parse({
-    name: tracker.name,
-    timeField: tracker.timeField,
-    fields: tracker.fields
+  let trackerId = input.trackerId?.trim() ?? '';
+  let proposedContract: TrackerContract | null = null;
+  let tracker = trackerId ? trackers.find(t => t.id === trackerId) : undefined;
+  if (trackerId && !tracker) throw new Error('Target table not found.');
+  if (!trackerId) {
+    if (!input.autoProposeTable) throw new Error('Target table not found.');
+    tracker = findLongFormatTracker(trackers, input.proposedTableName);
+    if (tracker) trackerId = tracker.id;
+    else proposedContract = proposeLongFormatContract(input.proposedTableName);
+  }
+  const contract = proposedContract ?? trackerContract.parse({
+    name: tracker!.name,
+    timeField: tracker!.timeField,
+    fields: tracker!.fields
   });
+  const keyBase = trackerId || `new:${contract.name}`;
 
   const cleanBase64 = base64.replace(/^data:[^;]+;base64,/, '');
   const buffer = Buffer.from(cleanBase64, 'base64');
@@ -551,15 +779,30 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
     lowerName.endsWith('.pdf') ||
     buffer.subarray(0, 5).toString('ascii') === '%PDF-';
   const isJson = mimeType?.toLowerCase().includes('json') || lowerName.endsWith('.json');
+  const declaredMime = (mimeType ?? '').toLowerCase().split(';')[0]!.trim();
+  const imageMime = IMAGE_MIME_PATTERN.test(declaredMime)
+    ? declaredMime.replace('image/jpg', 'image/jpeg')
+    : /\.(jpe?g)$/.test(lowerName) ? 'image/jpeg' : /\.png$/.test(lowerName) ? 'image/png' : /\.webp$/.test(lowerName) ? 'image/webp' : '';
+  const isImage = !isPdf && imageMime !== '';
 
   let candidateRows: Record<string, unknown>[] = [];
   let insights: string[] = [];
+  let pageCount = 1;
+  let chunkCount = 1;
+  let truncated = false;
 
-  if (isPdf) {
+  if (isImage) {
+    if (!generateWithImages) throw new Error('Image extraction is unavailable right now.');
+    const aiResult = await analyzeWithVision(generateWithImages, contract, [{ mimeType: imageMime, data: buffer.toString('base64') }]);
+    candidateRows = aiResult.rows;
+    insights = aiResult.insights;
+  } else if (isPdf) {
     let pdfText = '';
+    let usedPassword = '';
     const manualPassword = password?.trim() ? password : '';
     if (manualPassword) {
       pdfText = await extractPdfText(buffer, manualPassword);
+      usedPassword = manualPassword;
     } else {
       try {
         pdfText = await extractPdfText(buffer);
@@ -569,6 +812,7 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
         for (const secret of vaultSecrets) {
           try {
             pdfText = await extractPdfText(buffer, secret);
+            usedPassword = secret;
             unlocked = true;
             break;
           } catch {
@@ -580,15 +824,35 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
         }
       }
     }
-    if (!pdfText.trim()) {
-      throw new Error('PDF contains no extractable text (try exporting as CSV).');
+    if (pdfText.replace(/\s+/g, ' ').trim().length < SCANNED_TEXT_THRESHOLD) {
+      // Scanned or image-only PDF: render pages and let the multimodal generator read them.
+      if (!generateWithImages) throw new Error('PDF contains no extractable text (try exporting as CSV).');
+      const images = await renderPdfPages(buffer, usedPassword || undefined);
+      if (images.length === 0) throw new Error('PDF contains no extractable text and its pages could not be rendered (try exporting as CSV).');
+      const total = await pdfInfoPageCount(buffer, usedPassword || undefined);
+      pageCount = Math.max(total, images.length);
+      truncated = pageCount > images.length;
+      const aiResult = await analyzeWithVision(generateWithImages, contract, images);
+      candidateRows = aiResult.rows;
+      insights = aiResult.insights;
+    } else {
+      if (!generate) {
+        throw new Error('AI extraction is unavailable for PDF documents; please upload a CSV.');
+      }
+      const split = splitIntoChunks(pdfText);
+      pageCount = split.pageCount;
+      chunkCount = split.chunks.length;
+      truncated = split.truncated;
+      const lists: Record<string, unknown>[][] = [];
+      const allInsights: string[] = [];
+      for (const chunk of split.chunks) {
+        const result = await analyzeWithGenerator(generate, contract, chunk);
+        lists.push(result.rows);
+        for (const note of result.insights) if (!allInsights.includes(note)) allInsights.push(note);
+      }
+      candidateRows = mergeExtractedRows(lists);
+      insights = allInsights.slice(0, 6);
     }
-    if (!generate) {
-      throw new Error('AI extraction is unavailable for PDF documents; please upload a CSV.');
-    }
-    const aiResult = await analyzeWithGenerator(generate, contract, pdfText);
-    candidateRows = aiResult.rows;
-    insights = aiResult.insights;
   } else if (isJson) {
     const text = buffer.toString('utf8');
     let rawJson: unknown;
@@ -636,13 +900,9 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
       }
     }
     try {
+      applyRangeFlag(contract, coerced);
       const parsed = parseEntryValues(contract, coerced);
-      const retryKey =
-        'doc-' +
-        createHash('sha256')
-          .update(trackerId + canonicalJson(parsed))
-          .digest('hex')
-          .slice(0, 24);
+      const retryKey = rowRetryKey(keyBase, parsed);
       validRows.push({
         values: parsed,
         occurredAt: rowOccurredAt(contract, parsed),
@@ -654,7 +914,7 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
   }
 
   const existingKeys = new Set<string>();
-  if (validRows.length > 0) {
+  if (validRows.length > 0 && trackerId) {
     const allKeys = [...new Set(validRows.map(r => r.retryKey))];
     const { rows: existing } = await pool.query<{ retry_key: string }>(
       'SELECT retry_key FROM tracker_entries WHERE workspace=$1 AND owner=$2 AND retry_key = ANY($3::text[])',
@@ -704,9 +964,14 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
     owner,
     trackerId,
     tableName: contract.name,
+    proposedContract,
     timeZone,
     rows: newRows,
     duplicateCount,
+    fileName,
+    mimeType: isPdf ? 'application/pdf' : imageMime || declaredMime || 'application/octet-stream',
+    fileKind: isImage ? 'scan' : 'report',
+    buffer,
     expiresAt: Date.now() + PREVIEW_TTL_MS
   });
 
@@ -721,7 +986,13 @@ export async function parseDocumentForTracker(input: ParseDocumentInput): Promis
     skippedInvalid,
     sampleRows: newRows.slice(0, 25).map(r => r.values),
     insights,
-    archiveFolder
+    archiveFolder,
+    pageCount,
+    chunkCount,
+    truncated,
+    flaggedCount: newRows.filter(r => isFlagged(r.values)).length,
+    proposedTable: proposedContract !== null,
+    fileKind: isImage ? 'scan' : 'report'
   };
 }
 
@@ -739,18 +1010,61 @@ export async function commitDocumentPreview(
     throw new Error('Import preview not found or expired. Please upload the document again.');
   }
 
+  let trackerId = preview.trackerId;
+  let createdTable = false;
+  let contract: TrackerContract | null = preview.proposedContract;
+  if (!trackerId) {
+    // The table was only proposed. Reuse one that appeared since, otherwise create it now.
+    const trackers = await listTrackers(pool, workspace, owner);
+    const same = trackers.find(t => t.name.toLowerCase() === preview.tableName.toLowerCase());
+    if (same) {
+      trackerId = same.id;
+      contract = trackerContract.parse({ name: same.name, timeField: same.timeField, fields: same.fields });
+    } else {
+      if (!contract) throw new Error('Import preview is missing its table.');
+      trackerId = (await saveTracker(pool, workspace, owner, contract)).id;
+      createdTable = true;
+    }
+  } else {
+    const trackers = await listTrackers(pool, workspace, owner);
+    const found = trackers.find(t => t.id === trackerId);
+    if (!found) throw new Error('Target table not found.');
+    contract = trackerContract.parse({ name: found.name, timeField: found.timeField, fields: found.fields });
+  }
+
+  let fileUrl: string | null = null;
+  let archiveProvider: string | undefined;
+  if (input.archiveFile && preview.rows.length > 0) {
+    try {
+      const stored = await input.archiveFile({
+        fileName: preview.fileName,
+        mimeType: preview.mimeType,
+        buffer: preview.buffer,
+        kind: preview.fileKind
+      });
+      if (stored?.fileUrl) {
+        fileUrl = stored.fileUrl;
+        archiveProvider = fileUrl.startsWith('local:') ? 'local' : 'gdrive';
+      }
+    } catch {
+      // Archiving never blocks saving the rows.
+    }
+  }
+  const linkField = contract?.fields.some(f => f.name === 'file_url' && f.type === 'text') === true;
+
   let imported = 0;
   for (const row of preview.rows) {
+    const values = fileUrl && linkField && !row.values.file_url ? { ...row.values, file_url: fileUrl } : row.values;
     await saveEntry(
       pool,
       workspace,
       owner,
       owner,
-      preview.trackerId,
-      row.values,
+      trackerId,
+      values,
       row.occurredAt,
       preview.timeZone,
-      row.retryKey
+      preview.trackerId ? row.retryKey : rowRetryKey(trackerId, row.values)
     );
     imported += 1;
   }
@@ -760,7 +1074,11 @@ export async function commitDocumentPreview(
     ok: true,
     imported,
     skippedDuplicates: preview.duplicateCount,
-    tableName: preview.tableName
+    tableName: preview.tableName,
+    trackerId,
+    createdTable,
+    fileUrl,
+    ...(archiveProvider ? { archiveProvider } : {})
   };
 }
 

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
+import { buildDriveArchivePath, normalizeRootFolder } from '../apps/health-web/src/drive-vault.js';
 import {
   commitDocumentPreview,
+  computeNumericRangeFlag,
+  mergeExtractedRows,
+  splitIntoChunks,
   deletePdfUnlockRule,
   listPdfUnlockRules,
   parseDelimitedText,
@@ -151,7 +155,7 @@ describe('parseDocumentForTracker & commitDocumentPreview', () => {
       previewId: preview.previewId
     });
 
-    expect(committed).toEqual({
+    expect(committed).toMatchObject({
       ok: true,
       imported: 2,
       skippedDuplicates: 1,
@@ -234,5 +238,108 @@ describe('PDF unlock vault (AES-256-GCM)', () => {
       if (prevKey === undefined) delete process.env.LIFE_OS_BACKUP_KEY;
       else process.env.LIFE_OS_BACKUP_KEY = prevKey;
     }
+  });
+});
+
+describe('computeNumericRangeFlag', () => {
+  it('flags low, high and normal from numeric limits and stays blank when it cannot judge', () => {
+    expect(computeNumericRangeFlag(3, 4, 10)).toBe('low');
+    expect(computeNumericRangeFlag(11.5, 4, 10)).toBe('high');
+    expect(computeNumericRangeFlag(10, 4, 10)).toBe('normal');
+    expect(computeNumericRangeFlag('7', '4', '10')).toBe('normal');
+    expect(computeNumericRangeFlag(2, undefined, 10)).toBe('normal');
+    expect(computeNumericRangeFlag(12, null, 10)).toBe('high');
+    expect(computeNumericRangeFlag(5, '', '')).toBe('');
+    expect(computeNumericRangeFlag('n/a', 1, 2)).toBe('');
+    expect(computeNumericRangeFlag(undefined, 1, 2)).toBe('');
+  });
+});
+
+describe('multi-page chunking', () => {
+  it('keeps every page, packs pages into chunks of at most 10,000 chars, and reports no truncation', () => {
+    const pages = Array.from({ length: 12 }, (_, i) => `row ${i}\n` + 'x'.repeat(3_000));
+    const split = splitIntoChunks(pages.join('\f'));
+    expect(split.pageCount).toBe(12);
+    expect(split.truncated).toBe(false);
+    expect(split.chunks.length).toBeGreaterThan(1);
+    for (const chunk of split.chunks) expect(chunk.length).toBeLessThanOrEqual(10_000);
+    const joined = split.chunks.join('\n');
+    for (let i = 0; i < 12; i += 1) expect(joined).toContain(`row ${i}`);
+  });
+
+  it('cuts an oversized page on line breaks and flags truncation past 8 chunks', () => {
+    const bigPage = Array.from({ length: 4_000 }, (_, i) => `line ${i} ${'y'.repeat(30)}`).join('\n');
+    const split = splitIntoChunks(bigPage);
+    expect(split.chunks.length).toBe(8);
+    expect(split.truncated).toBe(true);
+    for (const chunk of split.chunks) expect(chunk.length).toBeLessThanOrEqual(10_000);
+  });
+
+  it('merges rows from several chunks and drops exact repeats', () => {
+    const merged = mergeExtractedRows([
+      [{ parameter: 'a', value: 1 }, { parameter: 'b', value: 2 }],
+      [{ parameter: 'b', value: 2 }, { parameter: 'c ', value: 3 }],
+      [{ parameter: 'c', value: 3 }, { parameter: 'd', value: 4 }]
+    ]);
+    expect(merged.map(r => String(r.parameter).trim())).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('buildDriveArchivePath', () => {
+  const now = new Date('2026-03-09T10:00:00Z');
+  it('puts reports and scans in their own month folders', () => {
+    expect(buildDriveArchivePath('AppData/Vantage', 'report', 'panel.pdf', now)).toBe('AppData/Vantage/Reports-PDF/2026-03/panel.pdf');
+    expect(buildDriveArchivePath('AppData/Vantage', 'scan', 'scan one.png', now)).toBe('AppData/Vantage/Scans-and-Imaging/2026-03/scan one.png');
+  });
+  it('cleans file names and root folders so nothing escapes the vault', () => {
+    expect(buildDriveArchivePath('/AppData//Vantage/', 'report', '../../etc/passwd', now)).toBe('AppData/Vantage/Reports-PDF/2026-03/passwd');
+    expect(normalizeRootFolder('../x/..')).not.toContain('..');
+    expect(normalizeRootFolder('')).toBe('AppData/Vantage');
+  });
+});
+
+describe('auto-proposed table and image reports', () => {
+  it('proposes a long-format table, fills blank flags from limits, and reads an image through the vision generator', async () => {
+    const { pool, entries } = createMockPool();
+    const rows = {
+      rows: [
+        { on_date: '2026-03-01', parameter: 'alpha', value: 12, unit: 'u', ref_low: 4, ref_high: 10 },
+        { on_date: '2026-03-01', parameter: 'beta', value: 7, unit: 'u', ref_low: 4, ref_high: 10 },
+        { on_date: '2026-03-01', parameter: 'gamma', value: 1, unit: 'u', ref_low: 4, ref_high: 10 }
+      ],
+      insights: ['one image page']
+    };
+    let seenImages = 0;
+    const preview = await parseDocumentForTracker({
+      pool,
+      workspace: 'personal-1234567890abcdef',
+      owner: 'tester',
+      autoProposeTable: true,
+      fileName: 'report.png',
+      mimeType: 'image/png',
+      base64: Buffer.from('not-really-a-png').toString('base64'),
+      generateWithImages: async (_prompt, images) => {
+        seenImages = images.length;
+        return JSON.stringify(rows);
+      }
+    });
+    expect(seenImages).toBe(1);
+    expect(entries).toHaveLength(0);
+    expect(preview.proposedTable).toBe(true);
+    expect(preview.trackerId).toBe('');
+    expect(preview.fileKind).toBe('scan');
+    expect(preview.chunkCount).toBe(1);
+    expect(preview.truncated).toBe(false);
+    expect(preview.totalParsed).toBe(3);
+    expect(preview.flaggedCount).toBe(2);
+    const flags = Object.fromEntries(preview.sampleRows.map(r => [r.parameter, r.flag]));
+    expect(flags).toEqual({ alpha: 'high', beta: 'normal', gamma: 'low' });
+  });
+
+  it('refuses a missing table unless auto-propose is on', async () => {
+    const { pool } = createMockPool();
+    await expect(parseDocumentForTracker({
+      pool, workspace: 'w', owner: 'o', fileName: 'a.csv', base64: Buffer.from('a,b\n1,2').toString('base64')
+    })).rejects.toThrow(/Target table/);
   });
 });

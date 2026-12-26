@@ -48,7 +48,8 @@ import {
   syncConnectorSamples
 } from './connector-sync.js';
 import { parsePortfolioStatementCsv } from './portfolio-connector.js';
-import { extractPhotoNote } from './photo-extract.js';
+import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
+import { archiveToDrive, readDriveVault, saveDriveVault } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
 import { buildSiriVoiceUnauthorizedPayload, handleSiriVoiceHttpRequest } from './siri-voice.js';
@@ -1568,7 +1569,9 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/documents/parse') {
       const parsed = z.strictObject({
-        trackerId: z.string().trim().min(1).max(120),
+        trackerId: z.string().trim().min(1).max(120).optional(),
+        autoProposeTable: z.boolean().optional(),
+        proposedTableName: z.string().trim().min(1).max(40).optional(),
         fileName: z.string().trim().min(1).max(200),
         mimeType: z.string().trim().max(120).optional(),
         base64: z.string().min(1).max(7_500_000),
@@ -1583,14 +1586,17 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
           pool,
           workspace: session.workspace,
           owner: session.username,
-          trackerId: parsed.data.trackerId,
+          ...(parsed.data.trackerId ? { trackerId: parsed.data.trackerId } : {}),
+          ...(parsed.data.autoProposeTable !== undefined ? { autoProposeTable: parsed.data.autoProposeTable } : {}),
+          ...(parsed.data.proposedTableName ? { proposedTableName: parsed.data.proposedTableName } : {}),
           fileName: parsed.data.fileName,
           ...(parsed.data.mimeType ? { mimeType: parsed.data.mimeType } : {}),
           base64: parsed.data.base64,
           ...(parsed.data.password ? { password: parsed.data.password } : {}),
           ...(parsed.data.archive !== undefined ? { archive: parsed.data.archive } : {}),
           ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {}),
-          ...(gen ? { generate: (msgs, seed) => gen(msgs, seed) } : {})
+          ...(gen ? { generate: (msgs, seed) => gen(msgs, seed) } : {}),
+          generateWithImages: (prompt, images) => generateTextWithImages(prompt, images)
         });
         return json(200, result);
       } catch (error) {
@@ -1607,11 +1613,87 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
           pool,
           workspace: session.workspace,
           owner: session.username,
-          previewId: parsed.data.previewId
+          previewId: parsed.data.previewId,
+          archiveFile: async file => {
+            const config = await readDriveVault(pool, session.workspace, session.username);
+            if (!config.enabled) return null;
+            const stored = await archiveToDrive({
+              pool,
+              workspace: session.workspace,
+              owner: session.username,
+              kind: file.kind,
+              fileName: file.fileName,
+              buffer: file.buffer
+            });
+            return { fileUrl: stored.fileUrl };
+          }
         });
         return json(200, result);
       } catch (error) {
         return json(400, { error: error instanceof Error ? error.message : 'Unable to commit document' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault') {
+      return json(200, await readDriveVault(pool, session.workspace, session.username));
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault') {
+      const parsed = z.strictObject({
+        enabled: z.boolean().optional(),
+        rcloneRemote: z.string().trim().max(41).optional(),
+        rootFolder: z.string().trim().max(200).optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid Drive vault settings' });
+      try {
+        return json(200, await saveDriveVault(pool, session.workspace, session.username, parsed.data));
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to save Drive vault settings' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/media/archive') {
+      const parsed = z.strictObject({
+        fileName: z.string().trim().min(1).max(200),
+        mimeType: z.string().trim().max(120).optional(),
+        base64: z.string().min(1).max(25_000_000),
+        kind: z.enum(['scan', 'report']).optional(),
+        trackerId: z.string().trim().min(1).max(120).optional(),
+        entryId: z.string().trim().min(1).max(120).optional(),
+        timeZone: z.string().trim().max(80).optional()
+      }).safeParse(await body(req, 26_000_000).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid media archive request' });
+      const buffer = Buffer.from(parsed.data.base64.replace(/^data:[^;]+;base64,/, ''), 'base64');
+      if (buffer.length === 0) return json(400, { error: 'Uploaded file is empty' });
+      try {
+        const stored = await archiveToDrive({
+          pool,
+          workspace: session.workspace,
+          owner: session.username,
+          kind: parsed.data.kind ?? 'scan',
+          fileName: parsed.data.fileName,
+          buffer
+        });
+        let linked: { trackerId: string; entryId: string } | null = null;
+        if (parsed.data.trackerId) {
+          const trackers = await listTrackers(pool, session.workspace, session.username);
+          const tr = trackers.find(t => t.id === parsed.data.trackerId);
+          const linkField = tr?.fields.find(f => f.name === 'file_url' && f.type === 'text');
+          if (tr && linkField) {
+            if (parsed.data.entryId) {
+              await correctEntry(pool, session.workspace, session.username, parsed.data.entryId, { file_url: stored.fileUrl });
+              linked = { trackerId: tr.id, entryId: parsed.data.entryId };
+            } else {
+              const tz = parsed.data.timeZone || 'UTC';
+              const saved = await saveEntry(
+                pool, session.workspace, session.username, session.username, tr.id,
+                { [tr.timeField]: dateInZone(new Date().toISOString(), tz), file_url: stored.fileUrl },
+                new Date().toISOString(), tz, `media-${randomBytes(12).toString('hex')}`
+              );
+              linked = { trackerId: tr.id, entryId: saved.id };
+            }
+          }
+        }
+        return json(200, { ok: true, ...stored, linked });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to archive file' });
       }
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/documents/vault') {

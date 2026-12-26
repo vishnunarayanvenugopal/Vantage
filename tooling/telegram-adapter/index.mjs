@@ -488,6 +488,69 @@ async function handleDriveCommand(chatId, linked, arg) {
   });
 }
 
+async function handleEmailCommand(chatId, linked, arg) {
+  const sub = String(arg || 'connect').trim().toLowerCase().split(/\s+/)[0];
+  if (sub === 'status') {
+    const st = await vantageDriveCall(linked.token, '/api/v1/email-sync');
+    if (!st) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read email sync status right now.' }); return; }
+    const rules = (st.rules || []).filter(r => r.enabled);
+    const lines = [
+      st.enabled ? '✅ Gmail: connected (read-only)' : '⚪ Gmail: not connected',
+      ...(st.googleEmail ? [`Account: ${st.googleEmail}`] : []),
+      ...(st.lastSyncedAt ? [`Last sync: ${st.lastSyncedAt}`] : []),
+      ...(rules.length ? ['Active rules:', ...rules.map(r => `• ${r.label} (${r.action})`)] : []),
+      ...(!st.enabled ? ['Send /email connect to link Gmail.'] : [])
+    ];
+    await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
+    return;
+  }
+  if (sub === 'disconnect') {
+    const out = await vantageDriveCall(linked.token, '/api/v1/email-sync/disconnect', 'POST');
+    await tgCall('sendMessage', { chat_id: chatId, text: out ? 'Gmail disconnected. Vantage no longer has access to your mail.' : 'Could not disconnect Gmail right now.' });
+    return;
+  }
+  if (sub === 'sync') {
+    await tgCall('sendMessage', { chat_id: chatId, text: '📧 Checking your mail…' });
+    const res = await vantagePostJson(linked, '/api/v1/email-sync/run', {}, 240_000);
+    if (!res.ok || !res.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not run the email sync right now.' }); return; }
+    const d = res.data;
+    const lines = [
+      `📧 Checked ${d.syncedCount} new message${d.syncedCount === 1 ? '' : 's'}.`,
+      ...((d.archivedFiles || []).length ? [`📁 Archived: ${d.archivedFiles.join(', ')}`] : []),
+      ...((d.errors || []).slice(0, 3).map(e => `⚠️ ${e}`))
+    ];
+    await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
+    for (const p of (d.queuedPreviews || [])) {
+      const saveAid = putAction('doc_commit', { previewId: p.previewId, fileName: p.fileName });
+      const cancelAid = putAction('doc_cancel', {});
+      await tgCall('sendMessage', {
+        chat_id: chatId,
+        text: `📄 ${p.fileName}: ${p.newRowCount} new row${p.newRowCount === 1 ? '' : 's'} for ${p.targetTable}.`,
+        reply_markup: { inline_keyboard: [
+          ...(p.newRowCount > 0 ? [[{ text: 'Save All Rows', callback_data: `act:${saveAid}` }]] : []),
+          [{ text: 'Cancel', callback_data: `act:${cancelAid}` }]
+        ] }
+      });
+    }
+    return;
+  }
+  if (sub !== 'connect') {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /email connect, /email status, /email sync or /email disconnect.' });
+    return;
+  }
+  const start = await vantageDriveCall(linked.token, '/api/v1/email-sync/oauth/start');
+  if (!start) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not start Gmail sign-in right now.' }); return; }
+  if (!start.configured || !start.authUrl) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Gmail sign-in is not set up on this server yet. The server owner needs to set the Google client id and secret.' });
+    return;
+  }
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: 'Tap to sign in with Google. Vantage asks for read-only mail access and can never send, delete or change mail. The link expires in 15 minutes.',
+    reply_markup: { inline_keyboard: [[{ text: '📧 Connect Gmail (Read-Only)', url: start.authUrl }]] }
+  });
+}
+
 async function showLocationMenu(chatId, linked) {
   const st = await vantageLocationStatus(linked.token);
   const myLoc = st?.myLocation;
@@ -4227,6 +4290,11 @@ async function handleMessage(msg) {
     if (cmd === '/route' || cmd === '/places' || cmd === '/timeline') {
       await reactSeen(chatId, msg.message_id);
       await showRouteTimelineMessage(chatId, linked);
+      return;
+    }
+    if (cmd === '/email') {
+      await reactSeen(chatId, msg.message_id);
+      await handleEmailCommand(chatId, linked, arg);
       return;
     }
     if (cmd === '/drive') {

@@ -50,6 +50,7 @@ import {
 import { parsePortfolioStatementCsv } from './portfolio-connector.js';
 import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
 import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
+import { buildGmailAuthUrl, changeEmailRules, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { connectDriveOAuth, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
@@ -1181,6 +1182,33 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return page(500, 'Google Drive not connected', 'Something went wrong while connecting. Please try again.');
       }
     }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync/oauth/callback') {
+      const page = (status: number, title: string, message: string) => {
+        const esc = (t: string) => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+        res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+        return res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>`
+          + '<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f7f9;color:#1a1d21}'
+          + 'main{max-width:420px;margin:16px;padding:28px 24px;background:#fff;border-radius:16px;box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5;margin:8px 0;color:#444}</style></head>'
+          + `<body><main><h1>${esc(title)}</h1><p>${esc(message)}</p><p>You can close this tab and return to Vantage.</p></main></body></html>`
+        );
+      };
+      try {
+        const signed = verifyOAuthState(url.searchParams.get('state') ?? '');
+        if (!signed) return page(400, 'Link expired', 'This Gmail sign-in link is invalid or has expired. Start again with /email connect.');
+        if (url.searchParams.get('error')) return page(400, 'Gmail not connected', 'Google sign-in was cancelled or declined.');
+        const code = url.searchParams.get('code') ?? '';
+        if (!code || !isDriveOAuthConfigured()) return page(400, 'Gmail not connected', 'Gmail sign-in is not available right now.');
+        allowWorkspace(signed.workspaceId);
+        const tokens = await exchangeCodeForTokens({ code, redirectUri: gmailRedirectUri(oauthOrigin) });
+        if (!tokens.refreshToken) return page(400, 'Gmail not connected', 'Google did not grant offline access. Remove Vantage under your Google account permissions and try again.');
+        const email = await fetchGoogleUserEmail(tokens.accessToken);
+        await connectEmailSync(pool, signed.workspaceId, signed.owner, { refreshToken: tokens.refreshToken, googleEmail: email });
+        return page(200, `Gmail Connected${email ? ` (${email})` : ''}`, 'Vantage can now read (never change) your mail to find attachments that match your rules.');
+      } catch {
+        return page(500, 'Gmail not connected', 'Something went wrong while connecting. Please try again.');
+      }
+    }
     const session = cookieLive ? sessions.get(cookieLive) : cookieDevice?.record ?? device?.record ?? sessions.get(key);
     if (!session || session.expiresAt <= Date.now()) {
       if (url.pathname === '/api/v1/siri/voice') {
@@ -1740,6 +1768,58 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       } catch (error) {
         return json(400, { error: error instanceof Error ? error.message : 'Unable to commit document' });
       }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync') {
+      return json(200, { ...(await readEmailSync(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync/oauth/start') {
+      if (!isDriveOAuthConfigured()) return json(200, { configured: false, authUrl: null });
+      const current = await readEmailSync(pool, session.workspace, session.username);
+      const state = createOAuthState({ workspaceId: session.workspace, owner: session.username, exp: Date.now() + OAUTH_STATE_TTL_MS });
+      const authUrl = buildGmailAuthUrl({ state, redirectUri: gmailRedirectUri(oauthOrigin), ...(current.googleEmail ? { loginHint: current.googleEmail } : {}) });
+      if (url.searchParams.get('redirect') === '1') {
+        res.writeHead(302, { location: authUrl }).end();
+        return;
+      }
+      return json(200, { configured: true, authUrl });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/disconnect') {
+      return json(200, { ...(await disconnectEmailSync(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/rules') {
+      const parsed = z.discriminatedUnion('op', [
+        z.strictObject({
+          op: z.literal('upsert'),
+          id: z.string().trim().max(60).optional(),
+          label: z.string().trim().max(80).optional(),
+          query: z.string().trim().min(1).max(500),
+          action: z.enum(['archive_and_parse_pdf', 'archive_attachment', 'notify_only']),
+          targetTable: z.string().trim().max(80).optional(),
+          enabled: z.boolean().optional()
+        }),
+        z.strictObject({ op: z.literal('delete'), id: z.string().trim().min(1).max(60) })
+      ]).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid sync rule' });
+      try {
+        const { op, ...rest } = parsed.data;
+        const result = op === 'delete'
+          ? await changeEmailRules(pool, session.workspace, session.username, { op: 'delete', id: (rest as { id: string }).id })
+          : await changeEmailRules(pool, session.workspace, session.username, { op: 'upsert', rule: rest });
+        return json(200, result);
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to save rule' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/run') {
+      const gen = adaptiveChat?.generate;
+      const summary = await runEmailSyncForUser({
+        pool,
+        workspace: session.workspace,
+        owner: session.username,
+        ...(gen ? { generate: (msgs, seed) => gen(msgs, seed) } : {}),
+        generateWithImages: (prompt, images) => generateTextWithImages(prompt, images)
+      });
+      return json(200, summary);
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault') {
       return json(200, { ...(await readDriveVault(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });
@@ -4899,6 +4979,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
   if (!address || typeof address === 'string') throw new Error('expected TCP address');
   host = `${bindHost.includes(':') ? `[${bindHost}]` : bindHost}:${address.port}`;
   let limitNoticesStarted = false;
+  let stopEmailSyncPoller: (() => void) | null = null;
   if (mode === 'personal') {
     for (const owner of accounts) {
       void syncJournalIntoExistingTables(pool, owner.workspace, owner.username).catch(error => {
@@ -4909,6 +4990,8 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     registerAssetValuationFillSource();
     startLimitNotices(pool);
     startEchoBriefings(pool);
+    // Background mail sync only archives files. Reading a file with the model happens on an explicit /run.
+    stopEmailSyncPoller = startEmailSyncPoller({ pool, depsFor: () => ({}), onError: () => undefined });
     startReminderNotifications(pool);
     const digestTimer = setInterval(() => {
       void runScheduledDigestsAndWatchdog(pool).catch(() => null);
@@ -4938,6 +5021,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         stopLimitNotices();
         stopEchoBriefings();
         stopReminderNotifications();
+        stopEmailSyncPoller?.();
         stopDailyAudits();
       }
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

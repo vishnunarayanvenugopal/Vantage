@@ -484,9 +484,25 @@ async function handleDriveCommand(chatId, linked, arg) {
       ...(st.googleEmail ? [`Account: ${st.googleEmail}`] : []),
       `Folder: My Drive/${st.rootFolder || 'AppData/Vantage'}`,
       ...(st.connectedAt ? [`Connected: ${st.connectedAt}`] : []),
+      ...(st.lastBackupDate ? [`Last backup: ${st.lastBackupDate} (${st.lastBackupRowCount ?? 0} rows)`] : []),
       ...(!on ? ['Send /drive connect to link your Google Drive.'] : [])
     ];
     await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
+    return;
+  }
+  if (sub === 'backup') {
+    const out = await vantageDriveCall(linked.token, '/api/v1/drive-vault/backup-now', 'POST');
+    if (!out || typeof out.totalRows !== 'number') {
+      await tgCall('sendMessage', { chat_id: chatId, text: 'Could not back up to Drive right now. Check /drive status and connect Drive first.' });
+      return;
+    }
+    const tableCount = Object.keys(out.tableCounts || {}).length;
+    const kb = Math.max(1, Math.round((out.bytes || 0) / 1024));
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text: `💾 Backup saved to Drive\n${out.totalRows} rows across ${tableCount} tables\nSize: ${kb} KB\nSHA-256: ${String(out.sha256 || '').slice(0, 12)}…\nFile: ${out.folderPath}/${out.fileName}${out.webViewLink ? `\n${out.webViewLink}` : ''}`,
+      ...(out.webViewLink ? { reply_markup: { inline_keyboard: [[{ text: '📂 Open backup in Drive', url: out.webViewLink }]] } } : {})
+    });
     return;
   }
   if (sub === 'index') {
@@ -507,7 +523,7 @@ async function handleDriveCommand(chatId, linked, arg) {
     return;
   }
   if (sub !== 'connect') {
-    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /drive connect, /drive status, /drive index, /drive cleanup or /drive disconnect.' });
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /drive connect, /drive status, /drive backup, /drive index, /drive cleanup or /drive disconnect.' });
     return;
   }
   const start = await vantageDriveCall(linked.token, '/api/v1/drive-vault/oauth/start');

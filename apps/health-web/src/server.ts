@@ -55,6 +55,7 @@ import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
 import { sanitizeConnectedIntegrations } from './chat-context.js';
 import { fetchRecentGmailSummariesForUser, archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
+import { runDriveBackupForUser, startDailyDriveBackupScheduler } from './drive-backup.js';
 import { analyzeDriveCleanupSuggestions, autoIndexDriveFilesForUser, connectDriveOAuth, listLiveDriveFilesForUser, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
@@ -1979,6 +1980,13 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return;
       }
       return json(200, { configured: true, authUrl, rootFolder: current.rootFolder });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault/backup-now') {
+      try {
+        return json(200, await runDriveBackupForUser(pool, { workspaceId: session.workspace, owner: session.username }));
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to back up to Drive' });
+      }
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault/auto-index') {
       try {
@@ -5156,6 +5164,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     }
     registerAssetValuationFillSource();
     startLimitNotices(pool);
+    startDailyDriveBackupScheduler(pool);
     startEchoBriefings(pool);
     // Background mail sync only archives files. Reading a file with the model happens on an explicit /run.
     stopEmailSyncPoller = startEmailSyncPoller({ pool, depsFor: () => ({}), onError: () => undefined });

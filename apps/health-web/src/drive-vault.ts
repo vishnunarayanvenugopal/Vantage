@@ -33,6 +33,12 @@ export type DriveVaultConfig = {
   googleEmail?: string;
   connectedAt?: string;
   updatedAt: string;
+  lastBackupAt?: string;
+  lastBackupDate?: string;
+  lastBackupFileId?: string;
+  lastBackupWebViewLink?: string;
+  lastBackupBytes?: number;
+  lastBackupRowCount?: number;
 };
 
 /** The stored record. Only this file reads the encrypted token. */
@@ -103,6 +109,12 @@ function readConfigFrom(value: unknown, owner: string): StoredDriveVault {
     ...(typeof mine.googleEmail === 'string' && mine.googleEmail ? { googleEmail: mine.googleEmail } : {}),
     ...(typeof mine.connectedAt === 'string' && mine.connectedAt ? { connectedAt: mine.connectedAt } : {}),
     ...(token ? { encryptedRefreshToken: token } : {}),
+    ...(typeof mine.lastBackupAt === 'string' && mine.lastBackupAt ? { lastBackupAt: mine.lastBackupAt } : {}),
+    ...(typeof mine.lastBackupDate === 'string' && mine.lastBackupDate ? { lastBackupDate: mine.lastBackupDate } : {}),
+    ...(typeof mine.lastBackupFileId === 'string' && mine.lastBackupFileId ? { lastBackupFileId: mine.lastBackupFileId } : {}),
+    ...(typeof mine.lastBackupWebViewLink === 'string' && mine.lastBackupWebViewLink ? { lastBackupWebViewLink: mine.lastBackupWebViewLink } : {}),
+    ...(typeof mine.lastBackupBytes === 'number' ? { lastBackupBytes: mine.lastBackupBytes } : {}),
+    ...(typeof mine.lastBackupRowCount === 'number' ? { lastBackupRowCount: mine.lastBackupRowCount } : {}),
     updatedAt: typeof mine.updatedAt === 'string' ? mine.updatedAt : ''
   };
 }
@@ -173,6 +185,20 @@ function guessMimeType(fileName: string): string {
 async function oauthAccessToken(config: StoredDriveVault): Promise<string> {
   const refreshed = await refreshAccessToken(decryptSecret(config.encryptedRefreshToken ?? ''));
   return refreshed.accessToken;
+}
+
+/** What a backup run needs: the vault record and a fresh access token. Only for a connected OAuth vault; otherwise null. */
+export async function readDriveVaultForBackup(pool: Pool, workspace: string, owner: string): Promise<{ config: DriveVaultConfig; accessToken: string } | null> {
+  const stored = await readStored(pool, workspace, owner);
+  if (stored.mode !== 'oauth' || !stored.enabled || !stored.encryptedRefreshToken) return null;
+  return { config: toPublic(stored), accessToken: await oauthAccessToken(stored) };
+}
+
+export type DriveBackupStatus = { lastBackupAt: string; lastBackupDate: string; lastBackupFileId: string; lastBackupWebViewLink: string; lastBackupBytes: number; lastBackupRowCount: number };
+
+/** Records the result of one backup on this person's vault record. Nothing else on the record changes. */
+export async function recordDriveBackup(pool: Pool, workspace: string, owner: string, status: DriveBackupStatus): Promise<DriveVaultConfig> {
+  return toPublic(await writeStored(pool, workspace, owner, current => ({ ...current, ...status })));
 }
 
 /** Reads this person's Drive settings from personal_profile.value.driveVault[owner]. */

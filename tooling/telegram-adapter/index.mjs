@@ -568,6 +568,98 @@ async function handleVaultCommand(chatId, linked, arg, messageId) {
   await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
 }
 
+async function vantageJsonCall(linked, method, path, body) {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${linked.token}`, 'content-type': 'application/json', origin: VANTAGE_LOCAL_URL },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(30_000)
+  }).catch(() => null);
+  if (!res) return { ok: false, status: 0, data: null };
+  return { ok: res.ok, status: res.status, data: await res.json().catch(() => null) };
+}
+
+function calTime(iso, timeZone) {
+  try { return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone }); } catch { return String(iso).slice(11, 16); }
+}
+
+async function handleCalendarCommand(chatId, linked, arg, messageId) {
+  const text = String(arg || '').trim();
+  const m = /^(\S+)\s*([\s\S]*)$/.exec(text);
+  const sub = (m?.[1] || 'today').toLowerCase();
+  const rest = (m?.[2] || '').trim();
+  if (sub === 'add-ics') {
+    // Remove the message first so the private feed address never stays in chat history.
+    await tgDeleteMessage(chatId, messageId);
+    const bar = rest.indexOf('|');
+    const label = bar > 0 ? rest.slice(0, bar).trim() : '';
+    const url = bar > 0 ? rest.slice(bar + 1).trim() : '';
+    if (!label || !url) { await tgCall('sendMessage', { chat_id: chatId, text: 'Use /cal add-ics <label> | <url> (your message is auto-deleted).' }); return; }
+    const out = await vantageJsonCall(linked, 'POST', '/api/v1/calendar/ics', { label, url });
+    await tgCall('sendMessage', { chat_id: chatId, text: out.ok ? `✅ Added calendar "${label}" (your message was deleted for security).` : (out.data?.error || 'Could not save that calendar right now.') });
+    return;
+  }
+  if (sub === 'sources') {
+    const out = await vantageJsonCall(linked, 'GET', '/api/v1/calendar/sources');
+    if (!out.ok || !out.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read your calendars right now.' }); return; }
+    const list = out.data.sources || [];
+    await tgCall('sendMessage', { chat_id: chatId, text: [
+      list.length ? `📅 Your calendars (${list.length}):` : '📅 No calendars connected yet.',
+      ...list.map(s => `• ${s.label} — ${s.type === 'google_oauth' ? `Google${s.googleEmail ? ` (${s.googleEmail})` : ''}` : 'ICS link'}${s.enabled ? '' : ' (off)'}\n  id: ${s.id}`),
+      '', 'Add: /cal connect <label> or /cal add-ics <label> | <url>'
+    ].join('\n') });
+    return;
+  }
+  if (sub === 'connect') {
+    const label = rest || 'Personal';
+    const start = await vantageJsonCall(linked, 'GET', `/api/v1/calendar/oauth/start?label=${encodeURIComponent(label)}`);
+    if (!start.ok || !start.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not start calendar sign-in right now.' }); return; }
+    if (!start.data.configured || !start.data.authUrl) { await tgCall('sendMessage', { chat_id: chatId, text: 'Google sign-in is not set up on this server yet. If your work account blocks it, use /cal add-ics <label> | <url>.' }); return; }
+    await tgCall('sendMessage', {
+      chat_id: chatId,
+      text: 'Tap to sign in with Google. Vantage only reads your calendar and can never change it. The link expires in 15 minutes.',
+      reply_markup: { inline_keyboard: [[{ text: `📅 Connect Google Calendar (${label})`.slice(0, 60), url: start.data.authUrl }]] }
+    });
+    return;
+  }
+  if (sub !== 'today') { await tgCall('sendMessage', { chat_id: chatId, text: 'Use /cal, /cal connect [label], /cal add-ics <label> | <url> or /cal sources.' }); return; }
+  const out = await vantageJsonCall(linked, 'GET', '/api/v1/calendar/today');
+  if (!out.ok || !out.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read your calendars right now.' }); return; }
+  const d = out.data;
+  if (!(d.sources || []).length) { await tgCall('sendMessage', { chat_id: chatId, text: 'No calendars connected. Use /cal connect <label> or /cal add-ics <label> | <url>.' }); return; }
+  const lines = [`📅 ${d.day}`];
+  if (!d.events.length) lines.push('Nothing scheduled.');
+  for (const e of d.events) {
+    lines.push(`${e.allDay ? 'All day' : `${calTime(e.start, d.timeZone)}–${calTime(e.end, d.timeZone)}`}  ${e.title} [${e.source}]${e.location ? ` @ ${e.location}` : ''}`);
+  }
+  if (d.freeSlots.length) {
+    lines.push('', '🟢 Free:');
+    for (const f of d.freeSlots) lines.push(`${calTime(f.start, d.timeZone)}–${calTime(f.end, d.timeZone)} (${f.minutes} min)`);
+  }
+  for (const s of d.sources.filter(x => !x.ok)) lines.push('', `⚠️ ${s.label}: could not be read.`);
+  await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n').slice(0, 4000) });
+}
+
+async function handleWatchdogCommand(chatId, linked) {
+  const out = await vantageJsonCall(linked, 'GET', '/api/v1/watchdog/upcoming');
+  if (!out.ok || !out.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not run the watchdog right now.' }); return; }
+  const items = out.data.items || [];
+  if (!items.length) { await tgCall('sendMessage', { chat_id: chatId, text: '✅ Nothing is due or expiring in the next 30 days.' }); return; }
+  const groups = [['overdue', '🔴 Overdue'], ['due_1d', '🟠 Within 1 day'], ['due_7d', '🟡 Within 7 days'], ['due_30d', '🟢 Within 30 days']];
+  const lines = [`⏰ ${out.data.totalUpcoming} upcoming`];
+  const buttons = [];
+  for (const [key, title] of groups) {
+    const rows = items.filter(i => i.urgency === key);
+    if (!rows.length) continue;
+    lines.push('', title);
+    for (const i of rows) {
+      lines.push(`• ${i.title} — ${i.date} (${i.daysAway < 0 ? `${-i.daysAway}d ago` : i.daysAway === 0 ? 'today' : `in ${i.daysAway}d`})${i.tableName ? ` [${i.tableName}]` : ''}`);
+      if (i.document?.webViewLink && /^https?:/.test(i.document.webViewLink) && buttons.length < 8) buttons.push([{ text: `📄 ${i.document.name}`.slice(0, 40), url: i.document.webViewLink }]);
+    }
+  }
+  await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n').slice(0, 4000), ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}) });
+}
+
 async function handleEmailCommand(chatId, linked, arg) {
   const sub = String(arg || 'connect').trim().toLowerCase().split(/\s+/)[0];
   if (sub === 'status') {
@@ -4407,6 +4499,15 @@ async function handleMessage(msg) {
     if (cmd === '/email') {
       await reactSeen(chatId, msg.message_id);
       await handleEmailCommand(chatId, linked, arg);
+      return;
+    }
+    if (cmd === '/cal' || cmd === '/calendar') {
+      await handleCalendarCommand(chatId, linked, text.replace(/^\S+\s*/, ''), msg.message_id);
+      return;
+    }
+    if (cmd === '/watchdog') {
+      await reactSeen(chatId, msg.message_id);
+      await handleWatchdogCommand(chatId, linked);
       return;
     }
     if (cmd === '/vault') {

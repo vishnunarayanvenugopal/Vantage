@@ -50,6 +50,8 @@ import {
 import { parsePortfolioStatementCsv } from './portfolio-connector.js';
 import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
 import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
+import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogleCalendar, listCalendarSources, listUpcomingCalendarEventsForUser, removeCalendarSource } from './calendar-sync.js';
+import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
 import { archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { connectDriveOAuth, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
@@ -1182,6 +1184,34 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return page(500, 'Google Drive not connected', 'Something went wrong while connecting. Please try again.');
       }
     }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/calendar/oauth/callback') {
+      const page = (status: number, title: string, message: string) => {
+        const esc = (t: string) => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+        res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+        return res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>`
+          + '<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f7f9;color:#1a1d21}'
+          + 'main{max-width:420px;margin:16px;padding:28px 24px;background:#fff;border-radius:16px;box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5;margin:8px 0;color:#444}</style></head>'
+          + `<body><main><h1>${esc(title)}</h1><p>${esc(message)}</p><p>You can close this tab and return to Vantage.</p></main></body></html>`
+        );
+      };
+      try {
+        const signed = verifyOAuthState(url.searchParams.get('state') ?? '');
+        if (!signed) return page(400, 'Link expired', 'This calendar sign-in link is invalid or has expired. Start again with /cal connect.');
+        if (url.searchParams.get('error')) return page(400, 'Calendar not connected', 'Google sign-in was cancelled or declined.');
+        const code = url.searchParams.get('code') ?? '';
+        if (!code || !isDriveOAuthConfigured()) return page(400, 'Calendar not connected', 'Calendar sign-in is not available right now.');
+        allowWorkspace(signed.workspaceId);
+        const tokens = await exchangeCodeForTokens({ code, redirectUri: calendarRedirectUri(oauthOrigin) });
+        if (!tokens.refreshToken) return page(400, 'Calendar not connected', 'Google did not grant offline access. Remove Vantage under your Google account permissions and try again.');
+        const email = await fetchGoogleUserEmail(tokens.accessToken);
+        const label = signed.label || 'Personal';
+        await connectGoogleCalendar(pool, signed.workspaceId, signed.owner, { label, refreshToken: tokens.refreshToken, googleEmail: email });
+        return page(200, `Calendar Connected (${label})${email ? ` – ${email}` : ''}`, 'Vantage can now read (never change) this calendar to show your day and free time.');
+      } catch {
+        return page(500, 'Calendar not connected', 'Something went wrong while connecting. Please try again.');
+      }
+    }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync/oauth/callback') {
       const page = (status: number, title: string, message: string) => {
         const esc = (t: string) => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -1768,6 +1798,49 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       } catch (error) {
         return json(400, { error: error instanceof Error ? error.message : 'Unable to commit document' });
       }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/calendar/sources') {
+      return json(200, { sources: await listCalendarSources(pool, session.workspace, session.username), oauthConfigured: isDriveOAuthConfigured() });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/calendar/oauth/start') {
+      if (!isDriveOAuthConfigured()) return json(200, { configured: false, authUrl: null });
+      const label = (url.searchParams.get('label') ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60) || 'Personal';
+      const state = createOAuthState({ workspaceId: session.workspace, owner: session.username, exp: Date.now() + OAUTH_STATE_TTL_MS, label });
+      const authUrl = buildCalendarAuthUrl({ state, redirectUri: calendarRedirectUri(oauthOrigin) });
+      if (url.searchParams.get('redirect') === '1') {
+        res.writeHead(302, { location: authUrl }).end();
+        return;
+      }
+      return json(200, { configured: true, authUrl, label });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/calendar/ics') {
+      const parsed = z.strictObject({ label: z.string().trim().min(1).max(60), url: z.string().trim().min(8).max(2000) }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'A calendar needs a label and a link.' });
+      try {
+        return json(200, { sources: await addIcsCalendar(pool, session.workspace, session.username, parsed.data) });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to add that calendar' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/calendar/sources') {
+      const parsed = z.strictObject({ id: z.string().trim().min(1).max(60) }).safeParse(await body(req, 4_096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid calendar remove request' });
+      return json(200, { sources: await removeCalendarSource(pool, session.workspace, session.username, parsed.data.id) });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/calendar/today') {
+      const prefs = await readEchoBriefingStatus(pool, session.workspace, session.username).catch(() => null);
+      let timeZone = prefs?.timeZone || 'UTC';
+      let day: string;
+      try { day = dateInZone(new Date().toISOString(), timeZone); } catch { timeZone = 'UTC'; day = dateInZone(new Date().toISOString(), 'UTC'); }
+      const requested = url.searchParams.get('date') ?? '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(requested)) day = requested;
+      return json(200, await listUpcomingCalendarEventsForUser(pool, session.workspace, session.username, { day, timeZone }));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/watchdog/upcoming') {
+      const prefs = await readEchoBriefingStatus(pool, session.workspace, session.username).catch(() => null);
+      let today: string;
+      try { today = dateInZone(new Date().toISOString(), prefs?.timeZone || 'UTC'); } catch { today = dateInZone(new Date().toISOString(), 'UTC'); }
+      return json(200, await runExpiryWatchdogForUser(pool, session.workspace, session.username, today));
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync') {
       return json(200, { ...(await readEmailSync(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });

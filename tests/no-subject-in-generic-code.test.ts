@@ -44,7 +44,7 @@ function genericFiles(): string[] {
     'measures.ts', 'memory-context.ts', 'memory-select.ts', 'memory-writer.ts', 'personal-adaptive.ts',
     'photo-extract.ts', 'privacy-settings.ts', 'profile-read.ts', 'promote-block.ts', 'request-limit.ts',
     'room-left.ts', 'setup-export.ts', 'siri-voice.ts', 'split-across-tables.ts', 'statement-import.ts', 'target-alignment.ts', 'tracker-rules.ts',
-    'trackers.ts', 'user-memory.ts', 'user-notes.ts', 'drive-vault.ts', 'gmail-sync.ts',
+    'trackers.ts', 'user-memory.ts', 'user-notes.ts', 'drive-vault.ts', 'gmail-sync.ts', 'calendar-sync.ts', 'expiry-watchdog.ts',
     'goal-forecast.ts', 'quick-presets.ts', 'session-runner.ts', 'cross-correlations.ts', 'date-watchdog.ts', 'family-care.ts', 'reminder-notifications.ts',
     'unresolved-followup.ts', 'qr-login.ts', 'remaining-solver.ts', 'micro-sprint.ts', 'sinking-fund.ts', 'journey-logbook.ts', 'daily-wisdom.ts', 'state-pulse-correlations.ts',
     '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js', '../public/legos/forecast.js'

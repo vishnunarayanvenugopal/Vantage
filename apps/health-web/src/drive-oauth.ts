@@ -66,7 +66,7 @@ export function decryptSecret(ciphertext: string): string {
 
 /* ---------- Signed state ---------- */
 
-export type OAuthStatePayload = { workspaceId: string; owner: string; exp: number };
+export type OAuthStatePayload = { workspaceId: string; owner: string; exp: number; /** Optional free-text tag the caller wants back after sign-in. */ label?: string };
 
 function signState(data: string): string {
   return createHmac('sha256', encryptionKey()).update(`drive-oauth:${data}`).digest('base64url');
@@ -74,7 +74,7 @@ function signState(data: string): string {
 
 /** `exp` is an epoch-millisecond deadline. Callers normally pass now + OAUTH_STATE_TTL_MS. */
 export function createOAuthState(payload: OAuthStatePayload): string {
-  const data = Buffer.from(JSON.stringify({ w: payload.workspaceId, o: payload.owner, e: payload.exp }), 'utf8').toString('base64url');
+  const data = Buffer.from(JSON.stringify({ w: payload.workspaceId, o: payload.owner, e: payload.exp, ...(payload.label ? { l: payload.label.slice(0, 80) } : {}) }), 'utf8').toString('base64url');
   return `${data}.${signState(data)}`;
 }
 
@@ -86,10 +86,10 @@ export function verifyOAuthState(state: string, now: number = Date.now()): OAuth
   const given = Buffer.from(sig);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as { w?: unknown; o?: unknown; e?: unknown };
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as { w?: unknown; o?: unknown; e?: unknown; l?: unknown };
     if (typeof parsed.w !== 'string' || typeof parsed.o !== 'string' || typeof parsed.e !== 'number') return null;
     if (parsed.e <= now || parsed.e > now + OAUTH_STATE_TTL_MS + 60_000) return null;
-    return { workspaceId: parsed.w, owner: parsed.o, exp: parsed.e };
+    return { workspaceId: parsed.w, owner: parsed.o, exp: parsed.e, ...(typeof parsed.l === 'string' && parsed.l ? { label: parsed.l } : {}) };
   } catch {
     return null;
   }

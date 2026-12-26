@@ -27,6 +27,7 @@ import { addFileRecord } from './file-store.js';
 import { promoteBlock } from './promote-block.js';
 import type { AdaptiveComposer } from './composer-agent.js';
 import { fillFromRules, filledSentence, unresolvedFillWarning } from './field-fill.js';
+import { bareAcknowledgement, deliveriesPromptBlock, integrationsPromptBlock, mailSummaryText, speakerPinLine, type ConnectedIntegrations, type MailSummary } from './chat-context.js';
 import { buildEntryA2uiSurface, buildPendingA2uiSurface, type A2uiSurface } from './a2ui-protocol.js';
 import { readTableSettings } from './table-settings.js';
 import { saveMeasureLink } from './measures.js';
@@ -138,6 +139,12 @@ export type ConversationTurnInput = {
   registered: boolean;
   switchProfile?: ((name: string) => Promise<{ ok: boolean; label?: string; message: string }>) | undefined;
   householdContext?: { activeProfile: string; linkedProfiles: readonly string[] } | undefined;
+  /** Which outside services are connected. Booleans and a count only; never a token. */
+  integrations?: ConnectedIntegrations | undefined;
+  /** Read-only recent mail for the person. Set only when Gmail is connected. */
+  readRecentMail?: ((opts: { query?: string; maxResults?: number }) => Promise<MailSummary[]>) | undefined;
+  /** The newest delivery records for this person, read when the turn starts. */
+  recentDeliveries?: (() => Promise<Array<{ at: string; title: string; summary: string; status: string }>>) | undefined;
   allowUi: boolean;
   interrupted?: boolean | undefined;
   voice?: boolean | undefined;
@@ -564,6 +571,7 @@ const toolInputSchema = z.object({
   add: z.unknown().optional(),
   remove: z.string().trim().min(1).max(32).optional(),
   limit: z.unknown().optional(),
+  maxResults: z.number().int().min(1).max(25).optional(),
   convert: z.strictObject({
     from: z.string().trim().min(1).max(80),
     to: z.string().trim().min(1).max(80)
@@ -1218,6 +1226,17 @@ async function undoNow(input: ConversationTurnInput, record: UndoRecord): Promis
 }
 
 async function runTool(input: ConversationTurnInput, name: string, args: ToolInput, memory: Memory): Promise<ToolOutcome> {
+  if (name === 'email.recent') {
+    if (!input.integrations?.gmailConnected || !input.readRecentMail) {
+      return { summary: 'Gmail is not connected. Tell the person to send /email connect, then ask again.' };
+    }
+    try {
+      const mail = await input.readRecentMail({ ...(args.query ? { query: args.query } : {}), maxResults: args.maxResults ?? 10 });
+      return { summary: `${mail.length} recent message(s). Read only; nothing was changed.\n${mailSummaryText(mail)}` };
+    } catch {
+      return { summary: 'Recent mail could not be read just now. Nothing was changed. The person can send /email connect again if it keeps failing.' };
+    }
+  }
   if (name === 'profile.switch') {
     const target = (args.name ?? '').trim();
     if (!target) return { summary: 'Specify the name of the profile to switch to.' };
@@ -1233,11 +1252,12 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       let table: string | undefined;
       let anySaved = false;
       let rejectedCount = 0;
+      let savedRowCount = 0;
       for (const values of args.rows) {
         if (!values || typeof values !== 'object' || Array.isArray(values)) continue;
         const outcome = await proposeEntry(input, { ...args, values }, memory, 'tracker');
         if (outcome.table) table = outcome.table;
-        if (outcome.saved) anySaved = true;
+        if (outcome.saved) { anySaved = true; savedRowCount += 1; }
         else if (!/^ready to /i.test(outcome.summary.trim())) rejectedCount += 1;
         if (outcome.preview) previews.push(outcome.preview);
         if (outcome.a2ui?.length) surfaces.push(...outcome.a2ui);
@@ -1246,6 +1266,7 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       if (rejectedCount > 0) {
         parts.push(`${rejectedCount} row(s) above were NOT saved — split or fix those items and call tracker.propose for them before replying.`);
       }
+      if (savedRowCount > 0) parts.unshift(`${savedRowCount} of ${args.rows.length} row(s) were saved. Name every saved row in the reply.`);
       return {
         summary: parts.join('\n') || 'Nothing was added yet.',
         ...(table ? { table } : {}),
@@ -2830,6 +2851,7 @@ async function modelLoop(
     ].filter(Boolean).join('\n');
   } catch { /* knowledge is optional when the tables are missing */ }
   const activeView = turnCurrent.get(input) ?? input.current;
+  const deliveriesBlock = deliveriesPromptBlock(await (input.recentDeliveries?.() ?? Promise.resolve([])).catch(() => []));
   const system = [
     `${staticSystemPrefix(config, extraTools)}\n<!--DYNAMIC_TURN_CONTEXT-->`,
     advisoryTurn ? advisoryModeDirective : '',
@@ -2843,6 +2865,10 @@ async function modelLoop(
       ? 'IMPORTANT: The user explicitly asked to add/log/record an entry right now. Call tracker.propose (or the matching propose tool) in this turn even if similar items were discussed in earlier chat messages.'
       : '',
     dateAnswer(input.day),
+    speakerPinLine(input.workspace, input.owner),
+    integrationsPromptBlock(input.integrations),
+    deliveriesBlock,
+    'Never say a row was logged, saved or removed unless a tool result in this turn shows it. When a tool result lists several saved rows, name every one of them. A new request that is unrelated to a waiting change is answered on its own; do not answer it with a reminder that a change is waiting.',
     knowledge,
     input.interrupted ? 'The user interrupted the previous spoken reply. Acknowledge briefly if useful, then answer the new request.' : '',
     input.voice ? 'The person is listening, not reading. Spoken input comes from speech-to-text, so interpret phonetic near-matches (such as "lock" for "log" or "oral" for "overall") sensibly against their tables and actions. Put a short spoken line in "spoken": at most two sentences, no lists, no dates in ISO form, units as words. The "reply" field stays the screen text.' : '',
@@ -4416,6 +4442,13 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
     const undone = await undoNow(input, record);
     if (undone.ui) input.onProgress?.({ type: 'ui', ui: withCompact(undone.ui) });
     return { reply: undone.reply, ...(undone.ui ? { ui: undone.ui } : {}) };
+  }
+  if (!pending) {
+    const ack = bareAcknowledgement(text);
+    if (ack) {
+      noteTool(tools, input, 'ack');
+      return { reply: ack === 'thanks' ? 'You’re welcome.' : 'Okay.' };
+    }
   }
   const chartAnswer = await answerChartQuestion(input, text, memory).catch(() => undefined);
   if (chartAnswer) {

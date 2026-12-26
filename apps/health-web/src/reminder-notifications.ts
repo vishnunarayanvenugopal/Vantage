@@ -1317,6 +1317,29 @@ export async function createReminder(
   const initialFiredSlots: ReminderFiredSlotsState =
     appliesToday && elapsedSlots.length > 0 ? { date: clock.localDate, slots: elapsedSlots } : {};
 
+  // A retry or a restart must not stack a second identical reminder. Same title, time and day made in the last minute is the same one.
+  if (enabled) {
+    const recent = await pool.query<Record<string, unknown>>(
+      `SELECT * FROM reminder_schedules
+        WHERE workspace = $1 AND owner = $2 AND enabled = true AND created_at > now() - interval '1 minute'
+        ORDER BY created_at DESC LIMIT 20`,
+      [workspace, owner]
+    );
+    const twin = recent.rows.find(row => isDuplicateReminder(
+      {
+        title: String(row.title ?? ''),
+        timeOfDay: String(row.time_of_day ?? ''),
+        onceDate: row.once_date ? String(row.once_date).slice(0, 10) : null,
+        daysOfWeek: Array.isArray(row.days_of_week) ? (row.days_of_week as unknown[]).map(Number) : [],
+        enabled: row.enabled !== false,
+        createdAtMs: row.created_at instanceof Date ? row.created_at.getTime() : Date.parse(String(row.created_at ?? ''))
+      },
+      { title: cleanTitle, timeOfDay: primaryTime, onceDate, daysOfWeek: days },
+      Date.now()
+    ));
+    if (twin) return mapReminderRow(twin, now);
+  }
+
   const id = randomUUID();
   const { rows } = await pool.query<Record<string, unknown>>(
     `INSERT INTO reminder_schedules
@@ -1357,6 +1380,49 @@ export async function createReminder(
     ]
   );
   return mapReminderRow(rows[0]!, now);
+}
+
+export type ReminderIdentity = { title: string; timeOfDay: string; onceDate: string | null; daysOfWeek: readonly number[] };
+
+/** True when an active reminder made less than a minute ago says the same thing at the same time. */
+export function isDuplicateReminder(
+  existing: ReminderIdentity & { enabled: boolean; createdAtMs: number },
+  candidate: ReminderIdentity,
+  nowMs: number
+): boolean {
+  if (!existing.enabled || !Number.isFinite(existing.createdAtMs)) return false;
+  if (nowMs - existing.createdAtMs >= 60_000) return false;
+  const norm = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+  const days = (list: readonly number[]) => [...list].sort((a, b) => a - b).join(',');
+  return norm(existing.title) === norm(candidate.title)
+    && existing.timeOfDay === candidate.timeOfDay
+    && (existing.onceDate ?? '') === (candidate.onceDate ?? '')
+    && days(existing.daysOfWeek) === days(candidate.daysOfWeek);
+}
+
+export type DeliveryRecord = { at: string; title: string; summary: string; status: string };
+
+/** The newest delivery records, so "did it fire" is answered from what was sent, not from the schedule. */
+export async function listRecentDeliveries(pool: Pool, workspace: string, owner: string, limit = 5): Promise<DeliveryRecord[]> {
+  try {
+    const { rows } = await pool.query<Record<string, unknown>>(
+      `SELECT title, body, status, created_at, delivered_at FROM notification_outbox
+        WHERE workspace = $1 AND owner = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [workspace, owner, Math.max(1, Math.min(20, limit))]
+    );
+    return rows.map(row => {
+      const when = row.delivered_at ?? row.created_at;
+      return {
+        at: when instanceof Date ? when.toISOString() : String(when ?? ''),
+        title: String(row.title ?? '').slice(0, 120),
+        summary: String(row.body ?? '').slice(0, 160),
+        status: String(row.status ?? '')
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
 export async function updateReminder(

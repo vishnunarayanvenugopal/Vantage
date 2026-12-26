@@ -511,6 +511,43 @@ export async function generateEmailDigestForUser(deps: { pool: Pool; workspace: 
   return classifyDigestMessages(messages);
 }
 
+/** Read-only recent mail for chat. Headers and snippet only; never a body, attachment or token. */
+export async function fetchRecentGmailSummariesForUser(opts: {
+  pool?: Pool;
+  workspaceId: string;
+  owner: string;
+  query?: string;
+  maxResults?: number;
+  accessToken?: string;
+}): Promise<DigestItem[]> {
+  const cap = Math.max(1, Math.min(25, Math.round(Number(opts.maxResults ?? 10)) || 10));
+  let accessToken = opts.accessToken;
+  if (!accessToken) {
+    if (!opts.pool) throw new Error('Gmail is not connected.');
+    accessToken = await gmailAccessTokenForUser(opts.pool, opts.workspaceId, opts.owner);
+  }
+  const query = clean(opts.query, 200) || 'in:inbox';
+  const ids = await listGmailMessages(accessToken, query, cap);
+  const items: DigestItem[] = [];
+  for (const id of ids.slice(0, cap)) {
+    const params = new URLSearchParams({ format: 'metadata' });
+    for (const h of ['From', 'Subject', 'Date']) params.append('metadataHeaders', h);
+    try {
+      const message = await gmailJson(accessToken, `${GMAIL_API}/messages/${encodeURIComponent(id)}?${params}`);
+      items.push({
+        id,
+        from: clean(headerValue(message, 'From'), 200),
+        subject: clean(headerValue(message, 'Subject'), 200),
+        date: clean(headerValue(message, 'Date'), 80),
+        snippet: clean(message.snippet, 240)
+      });
+    } catch {
+      // One unreadable message must not hide the rest.
+    }
+  }
+  return items;
+}
+
 /** Removes the inbox label only. Mail is never deleted. */
 export async function archiveGmailMessagesForUser(accessToken: string, messageIds: string[]): Promise<number> {
   const ids = [...new Set(messageIds.filter(id => typeof id === 'string' && id !== ''))].slice(0, ARCHIVE_MAX_IDS);

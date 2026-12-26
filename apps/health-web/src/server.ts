@@ -53,7 +53,8 @@ import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolde
 import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogleCalendar, listCalendarSources, listUpcomingCalendarEventsForUser, removeCalendarSource } from './calendar-sync.js';
 import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
-import { archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
+import { sanitizeConnectedIntegrations } from './chat-context.js';
+import { fetchRecentGmailSummariesForUser, archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { analyzeDriveCleanupSuggestions, autoIndexDriveFilesForUser, connectDriveOAuth, listLiveDriveFilesForUser, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
@@ -73,6 +74,7 @@ import {
   createReminder,
   deleteReminder,
   fireReminderNow,
+  listRecentDeliveries,
   listReminders,
   normalizeChannelList,
   normalizeDaysOfWeek,
@@ -273,6 +275,28 @@ const scryptAsync = promisify(scrypt);
 const sessionLifetime = 30 * 24 * 60 * 60 * 1000;
 export const deviceSessionLifetime = 30 * 24 * 60 * 60 * 1000;
 const tokenDigest = (token: string) => createHash('sha256').update(token).digest('hex');
+
+/** What chat may know about the person's connected services. Status only; the stored tokens are never read here. */
+async function chatServiceContext(pool: Pool, workspace: string, owner: string) {
+  const [gmail, drive, calendars] = await Promise.all([
+    readEmailSync(pool, workspace, owner).catch(() => null),
+    readDriveVault(pool, workspace, owner).catch(() => null),
+    listCalendarSources(pool, workspace, owner).catch(() => [])
+  ]);
+  const integrations = sanitizeConnectedIntegrations({
+    gmailConnected: gmail?.enabled === true,
+    driveConnected: drive?.enabled === true,
+    calendarCount: calendars.filter(source => source.enabled).length
+  });
+  return {
+    integrations,
+    ...(integrations.gmailConnected ? {
+      readRecentMail: (opts: { query?: string; maxResults?: number }) =>
+        fetchRecentGmailSummariesForUser({ pool, workspaceId: workspace, owner, ...opts })
+    } : {}),
+    recentDeliveries: () => listRecentDeliveries(pool, workspace, owner, 5)
+  };
+}
 
 async function eraseAccountRowSet(client: PoolClient, sql: string, params: unknown[], fallbackSql?: string) {
   await client.query('SAVEPOINT account_erase_step');
@@ -4193,6 +4217,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         composer: useLocal ? createComposerAgent(null) : adaptiveComposer,
         generate, registered, allowUi: control.enabled, interrupted: input.interrupted === true,
         voice: input.voice,
+        ...(await chatServiceContext(pool, session.workspace, session.username)),
         ...(resolvedThread ? { threadId: resolvedThread } : {})
       };
       if (input.stream || input.voice) {

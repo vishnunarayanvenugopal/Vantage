@@ -52,6 +52,7 @@ import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
 import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
 import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogleCalendar, listCalendarSources, listUpcomingCalendarEventsForUser, removeCalendarSource } from './calendar-sync.js';
 import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
+import { buildEveningBriefForUser, buildMorningBriefForUser, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
 import { archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { analyzeDriveCleanupSuggestions, autoIndexDriveFilesForUser, connectDriveOAuth, listLiveDriveFilesForUser, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
@@ -1841,6 +1842,33 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       let today: string;
       try { today = dateInZone(new Date().toISOString(), prefs?.timeZone || 'UTC'); } catch { today = dateInZone(new Date().toISOString(), 'UTC'); }
       return json(200, await runExpiryWatchdogForUser(pool, session.workspace, session.username, today));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/daily-rhythm') {
+      const config = await readDailyRhythm(pool, session.workspace, session.username);
+      return json(200, { ...config, due: dueBriefKind(config, new Date()) });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/daily-rhythm') {
+      const parsed = z.strictObject({
+        enabled: z.boolean().optional(),
+        morningTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+        eveningTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+        timeZone: z.string().trim().min(1).max(64).optional(),
+        markSentKind: z.enum(['morning', 'evening']).optional(),
+        markSentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+      }).safeParse(await body(req, 4096).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Send enabled, morningTime and eveningTime as HH:MM, timeZone, or markSentKind with markSentDate' });
+      try {
+        const config = await updateDailyRhythm(pool, session.workspace, session.username, parsed.data);
+        return json(200, { ...config, due: dueBriefKind(config, new Date()) });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to save the daily rhythm' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/daily-rhythm/brief') {
+      const kind = url.searchParams.get('kind');
+      if (kind !== 'morning' && kind !== 'evening') return json(400, { error: 'kind must be morning or evening' });
+      const deps = { pool, workspace: session.workspace, owner: session.username };
+      return json(200, kind === 'morning' ? await buildMorningBriefForUser(deps) : await buildEveningBriefForUser(deps));
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync') {
       return json(200, { ...(await readEmailSync(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });

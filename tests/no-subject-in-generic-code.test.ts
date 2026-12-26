@@ -46,7 +46,7 @@ function genericFiles(): string[] {
     'room-left.ts', 'setup-export.ts', 'siri-voice.ts', 'split-across-tables.ts', 'statement-import.ts', 'target-alignment.ts', 'tracker-rules.ts',
     'trackers.ts', 'user-memory.ts', 'user-notes.ts', 'drive-vault.ts', 'gmail-sync.ts', 'calendar-sync.ts', 'expiry-watchdog.ts',
     'goal-forecast.ts', 'quick-presets.ts', 'session-runner.ts', 'cross-correlations.ts', 'date-watchdog.ts', 'family-care.ts', 'reminder-notifications.ts',
-    'unresolved-followup.ts', 'qr-login.ts', 'remaining-solver.ts', 'micro-sprint.ts', 'sinking-fund.ts', 'journey-logbook.ts', 'daily-wisdom.ts', 'state-pulse-correlations.ts',
+    'unresolved-followup.ts', 'qr-login.ts', 'remaining-solver.ts', 'micro-sprint.ts', 'sinking-fund.ts', 'journey-logbook.ts', 'daily-rhythm.ts', 'daily-wisdom.ts', 'state-pulse-correlations.ts',
     '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js', '../public/legos/forecast.js'
   ];
   const matched = all.filter(file => /^page-from-.*\.ts$/.test(file) || /^table-.*\.ts$/.test(file));

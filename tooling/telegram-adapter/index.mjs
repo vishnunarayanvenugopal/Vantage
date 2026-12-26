@@ -1265,6 +1265,74 @@ function startOutboxDeliveryLoop() {
   if (typeof timer.unref === 'function') timer.unref();
 }
 
+
+// ---------------------------------------------------------------------------
+// Proactive daily rhythm: morning brief and evening close-the-loop. No model calls.
+// ---------------------------------------------------------------------------
+async function sendBriefMessage(chatId, linked, brief) {
+  const ids = Array.isArray(brief.archivableMessageIds) ? brief.archivableMessageIds : [];
+  const markup = ids.length ? { inline_keyboard: [[
+    { text: `✅ Archive ${ids.length} Emails`, callback_data: `emailarchive:${putEmailArchive(ids)}` },
+    { text: 'Keep in Inbox', callback_data: 'emailarchive:cancel' }
+  ]] } : undefined;
+  return tgCall('sendMessage', { chat_id: chatId, text: String(brief.text || '').slice(0, 4000), ...(markup ? { reply_markup: markup } : {}) });
+}
+
+async function handleBriefCommand(chatId, linked, arg) {
+  const sub = String(arg || '').trim().toLowerCase();
+  if (sub === 'on' || sub === 'off') {
+    const res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { enabled: sub === 'on' });
+    await tgCall('sendMessage', { chat_id: chatId, text: res.ok ? (sub === 'on' ? '✅ Daily briefs are on.' : '🔕 Daily briefs are off.') : (res.data?.error || 'Could not change this right now.') });
+    return;
+  }
+  let kind = sub === 'morning' || sub === 'evening' ? sub : '';
+  if (!kind) {
+    const cfg = await vantageJsonCall(linked, 'GET', '/api/v1/personal/daily-rhythm');
+    const zone = cfg.data?.timeZone || DEFAULT_TZ;
+    let hour = 0;
+    try { hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', hourCycle: 'h23' }).format(new Date())); } catch { /* keep 0 */ }
+    kind = hour < 15 ? 'morning' : 'evening';
+  }
+  const res = await vantageJsonCall(linked, 'GET', `/api/v1/personal/daily-rhythm/brief?kind=${kind}`);
+  if (!res.ok || !res.data?.text) { await tgCall('sendMessage', { chat_id: chatId, text: res.data?.error || 'Could not build your brief right now.' }); return; }
+  await sendBriefMessage(chatId, linked, res.data);
+}
+
+let dailyRhythmBusy = false;
+async function runDailyRhythmOnce() {
+  if (dailyRhythmBusy) return;
+  dailyRhythmBusy = true;
+  try {
+    const store = loadLinks();
+    for (const [tgUserId, linked] of Object.entries(store.users || {})) {
+      try {
+        if (!linked || !linked.token) continue;
+        const chatId = linked.chatId || Number(tgUserId);
+        if (!chatId || !Number.isFinite(Number(chatId))) continue;
+        const cfg = await vantageJsonCall(linked, 'GET', '/api/v1/personal/daily-rhythm');
+        const kind = cfg.ok ? cfg.data?.due : null;
+        if (kind !== 'morning' && kind !== 'evening') continue;
+        const brief = await vantageJsonCall(linked, 'GET', `/api/v1/personal/daily-rhythm/brief?kind=${kind}`);
+        if (!brief.ok || !brief.data?.text) continue;
+        const sent = await sendBriefMessage(chatId, linked, brief.data).catch(() => null);
+        if (sent?.ok) {
+          await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { markSentKind: kind, markSentDate: brief.data.date });
+        }
+      } catch (err) {
+        console.error('[vantage-telegram] daily rhythm error:', err instanceof Error ? err.message : String(err));
+      }
+    }
+  } finally {
+    dailyRhythmBusy = false;
+  }
+}
+
+function startDailyRhythmLoop() {
+  setTimeout(() => { void runDailyRhythmOnce().catch(() => null); }, 20_000);
+  const timer = setInterval(() => { void runDailyRhythmOnce().catch(() => null); }, 15 * 60_000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
 async function vantageTurnStream(token, text, timeZone = DEFAULT_TZ, onProgress = undefined) {
   const res = await fetch(`${VANTAGE_LOCAL_URL}/api/chat`, {
     method: 'POST',
@@ -4540,6 +4608,11 @@ async function handleMessage(msg) {
       await handleCalendarCommand(chatId, linked, text.replace(/^\S+\s*/, ''), msg.message_id);
       return;
     }
+    if (cmd === '/brief') {
+      await reactSeen(chatId, msg.message_id);
+      await handleBriefCommand(chatId, linked, arg);
+      return;
+    }
     if (cmd === '/watchdog') {
       await reactSeen(chatId, msg.message_id);
       await handleWatchdogCommand(chatId, linked);
@@ -4892,6 +4965,7 @@ async function startPollingLoop() {
         { command: 'location', description: 'Family location sharing & live GPS status' },
         { command: 'align', description: 'Evaluate & realign targets or change objective' },
         { command: 'help', description: 'QR/barcode scan, photo, voice & Mini App guide' },
+        { command: 'brief', description: 'Morning or evening brief (on/off)' },
         { command: 'undo', description: 'Undo last saved entry' }
       ]
     },
@@ -4899,6 +4973,7 @@ async function startPollingLoop() {
   ).catch(() => null);
 
   startOutboxDeliveryLoop();
+  startDailyRhythmLoop();
 
   let offset = 0;
   while (true) {

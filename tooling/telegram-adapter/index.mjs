@@ -440,6 +440,54 @@ async function vantageLocationStatus(token) {
   return res.json().catch(() => null);
 }
 
+async function vantageDriveCall(token, path, method = 'GET') {
+  const res = await fetch(`${VANTAGE_LOCAL_URL}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, origin: VANTAGE_LOCAL_URL },
+    signal: AbortSignal.timeout(15_000)
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+}
+
+async function handleDriveCommand(chatId, linked, arg) {
+  const sub = String(arg || 'connect').trim().toLowerCase().split(/\s+/)[0];
+  if (sub === 'status') {
+    const st = await vantageDriveCall(linked.token, '/api/v1/drive-vault');
+    if (!st) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read Drive status right now.' }); return; }
+    const on = st.enabled === true;
+    const lines = [
+      on ? `✅ Google Drive: connected${st.mode ? ` (${st.mode})` : ''}` : '⚪ Google Drive: not connected',
+      ...(st.googleEmail ? [`Account: ${st.googleEmail}`] : []),
+      `Folder: My Drive/${st.rootFolder || 'AppData/Vantage'}`,
+      ...(st.connectedAt ? [`Connected: ${st.connectedAt}`] : []),
+      ...(!on ? ['Send /drive connect to link your Google Drive.'] : [])
+    ];
+    await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
+    return;
+  }
+  if (sub === 'disconnect') {
+    const out = await vantageDriveCall(linked.token, '/api/v1/drive-vault/disconnect', 'POST');
+    await tgCall('sendMessage', { chat_id: chatId, text: out ? 'Google Drive disconnected. New files will stay in private local storage.' : 'Could not disconnect Drive right now.' });
+    return;
+  }
+  if (sub !== 'connect') {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /drive connect, /drive status or /drive disconnect.' });
+    return;
+  }
+  const start = await vantageDriveCall(linked.token, '/api/v1/drive-vault/oauth/start');
+  if (!start) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not start Google Drive sign-in right now.' }); return; }
+  if (!start.configured || !start.authUrl) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Google Drive sign-in is not set up on this server yet. The server owner needs to set the Google Drive client id and secret.' });
+    return;
+  }
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: `Tap to sign in with Google. Vantage will store backups in My Drive/${start.rootFolder || 'AppData/Vantage'}. The link expires in 15 minutes.`,
+    reply_markup: { inline_keyboard: [[{ text: '🔗 Connect Google Drive', url: start.authUrl }]] }
+  });
+}
+
 async function showLocationMenu(chatId, linked) {
   const st = await vantageLocationStatus(linked.token);
   const myLoc = st?.myLocation;
@@ -4179,6 +4227,11 @@ async function handleMessage(msg) {
     if (cmd === '/route' || cmd === '/places' || cmd === '/timeline') {
       await reactSeen(chatId, msg.message_id);
       await showRouteTimelineMessage(chatId, linked);
+      return;
+    }
+    if (cmd === '/drive') {
+      await reactSeen(chatId, msg.message_id);
+      await handleDriveCommand(chatId, linked, arg);
       return;
     }
     if (cmd === '/help' || cmd === '/capabilities') {

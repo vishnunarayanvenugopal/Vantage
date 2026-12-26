@@ -49,7 +49,8 @@ import {
 } from './connector-sync.js';
 import { parsePortfolioStatementCsv } from './portfolio-connector.js';
 import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
-import { archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
+import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
+import { connectDriveOAuth, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
 import { buildSiriVoiceUnauthorizedPayload, handleSiriVoiceHttpRequest } from './siri-voice.js';
@@ -510,6 +511,8 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     const proto = forwardedProto === 'https' ? 'https' : 'http';
     const expectedOrigin = `${proto}://${activeHost}`;
     const url = new URL(req.url ?? '/', expectedOrigin);
+    // Calls from the local chat adapter arrive on a loopback address; the Google redirect must use the public address.
+    const oauthOrigin = publicHost && !/^(localhost|127\.|\[::1\])/.test(publicHost) ? `https://${publicHost}` : expectedOrigin;
     if (url.origin !== expectedOrigin) return json(400, { error: 'Invalid address' });
     const cookieToken = /(?:^|;\s*)health_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
     const authorization = req.headers.authorization;
@@ -1149,6 +1152,35 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       res.end();
       return;
     }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault/oauth/callback') {
+      const page = (status: number, title: string, message: string) => {
+        const esc = (t: string) => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+        res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+        return res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>`
+          + '<style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f6f7f9;color:#1a1d21}'
+          + 'main{max-width:420px;margin:16px;padding:28px 24px;background:#fff;border-radius:16px;box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center}h1{font-size:1.25rem;margin:0 0 12px}p{line-height:1.5;margin:8px 0;color:#444}</style></head>'
+          + `<body><main><h1>${esc(title)}</h1><p>${esc(message)}</p><p>You can close this tab and return to Vantage.</p></main></body></html>`
+        );
+      };
+      const signed = verifyOAuthState(url.searchParams.get('state') ?? '');
+      if (!signed) return page(400, 'Link expired', 'This Google Drive sign-in link is invalid or has expired. Start again with /drive connect.');
+      if (url.searchParams.get('error')) return page(400, 'Google Drive not connected', 'Google sign-in was cancelled or declined.');
+      const code = url.searchParams.get('code') ?? '';
+      if (!code || !isDriveOAuthConfigured()) return page(400, 'Google Drive not connected', 'Google Drive sign-in is not available right now.');
+      try {
+        allowWorkspace(signed.workspaceId);
+        const tokens = await exchangeCodeForTokens({ code, redirectUri: driveRedirectUri(oauthOrigin) });
+        if (!tokens.refreshToken) return page(400, 'Google Drive not connected', 'Google did not grant offline access. Remove Vantage under your Google account permissions and try again.');
+        const email = await fetchGoogleUserEmail(tokens.accessToken);
+        const current = await readDriveVault(pool, signed.workspaceId, signed.owner);
+        await ensureDriveFolderPath(tokens.accessToken, current.rootFolder);
+        await connectDriveOAuth(pool, signed.workspaceId, signed.owner, { refreshToken: tokens.refreshToken, googleEmail: email });
+        return page(200, `Google Drive Connected${email ? ` (${email})` : ''}`, `Your Vantage backups & files will sync to My Drive/${current.rootFolder}.`);
+      } catch {
+        return page(500, 'Google Drive not connected', 'Something went wrong while connecting. Please try again.');
+      }
+    }
     const session = cookieLive ? sessions.get(cookieLive) : cookieDevice?.record ?? device?.record ?? sessions.get(key);
     if (!session || session.expiresAt <= Date.now()) {
       if (url.pathname === '/api/v1/siri/voice') {
@@ -1510,6 +1542,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
               name: fileName, mimeType: parsed.data.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
               remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
               webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+              driveFileId: stored.driveFileId,
               category: 'scan', notes: parsed.data.caption ?? '',
               documentDate: dateInZone(new Date().toISOString(), parsed.data.timeZone || 'UTC')
             }]).catch(() => []);
@@ -1697,6 +1730,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
               name: file.fileName, mimeType: file.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
               remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
               webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+              driveFileId: stored.driveFileId,
               category: file.kind
             }]).catch(() => []);
             return { fileUrl: stored.fileUrl };
@@ -1708,7 +1742,22 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       }
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault') {
-      return json(200, await readDriveVault(pool, session.workspace, session.username));
+      return json(200, { ...(await readDriveVault(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault/oauth/start') {
+      const configured = isDriveOAuthConfigured();
+      const current = await readDriveVault(pool, session.workspace, session.username);
+      if (!configured) return json(200, { configured: false, authUrl: null, rootFolder: current.rootFolder });
+      const state = createOAuthState({ workspaceId: session.workspace, owner: session.username, exp: Date.now() + OAUTH_STATE_TTL_MS });
+      const authUrl = buildDriveAuthUrl({ state, redirectUri: driveRedirectUri(oauthOrigin), ...(current.googleEmail ? { loginHint: current.googleEmail } : {}) });
+      if (url.searchParams.get('redirect') === '1') {
+        res.writeHead(302, { location: authUrl }).end();
+        return;
+      }
+      return json(200, { configured: true, authUrl, rootFolder: current.rootFolder });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault/disconnect') {
+      return json(200, { ...(await disconnectDriveOAuth(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault') {
       const parsed = z.strictObject({
@@ -1749,6 +1798,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
           name: parsed.data.fileName, mimeType: parsed.data.mimeType, folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
           remotePath: stored.remotePath, provider: stored.provider, hasLocalCopy: stored.provider === 'local',
           webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+              driveFileId: stored.driveFileId,
           category: parsed.data.kind ?? 'scan',
           documentDate: dateInZone(new Date().toISOString(), parsed.data.timeZone || 'UTC')
         }]).catch(() => []);

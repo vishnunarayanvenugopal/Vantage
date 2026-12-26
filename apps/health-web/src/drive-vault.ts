@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Pool } from 'pg';
 import { lifeOsDir } from './blocks.js';
+import { decryptSecret, downloadFileFromDriveOAuth, encryptSecret, refreshAccessToken, uploadFileToDriveOAuth } from './drive-oauth.js';
 
 /**
  * Per-user Drive storage for archived documents and scans.
@@ -21,18 +22,28 @@ export const SCANS_FOLDER = 'Scans-and-Imaging';
 
 export type DriveArchiveKind = 'report' | 'scan';
 
+export type DriveVaultMode = 'oauth' | 'rclone';
+
+/** What may leave the server. It never carries the refresh token. */
 export type DriveVaultConfig = {
   enabled: boolean;
+  mode?: DriveVaultMode;
   rcloneRemote: string;
   rootFolder: string;
+  googleEmail?: string;
+  connectedAt?: string;
   updatedAt: string;
 };
+
+/** The stored record. Only this file reads the encrypted token. */
+type StoredDriveVault = DriveVaultConfig & { encryptedRefreshToken?: string };
 
 export type DriveArchiveResult = {
   archived: boolean;
   provider: 'gdrive' | 'local';
   remotePath: string;
   fileUrl: string;
+  driveFileId?: string;
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -70,46 +81,47 @@ export function buildDriveArchivePath(rootFolder: string, kind: DriveArchiveKind
   return `${root}/${folder}/${month}/${safeArchiveName(filename)}`;
 }
 
-function emptyConfig(): DriveVaultConfig {
+function emptyConfig(): StoredDriveVault {
   return { enabled: false, rcloneRemote: '', rootFolder: DEFAULT_DRIVE_ROOT, updatedAt: '' };
 }
 
-function readConfigFrom(value: unknown, owner: string): DriveVaultConfig {
+function readConfigFrom(value: unknown, owner: string): StoredDriveVault {
   const record = isPlainRecord(value) ? value : {};
   const byUser = isPlainRecord(record.driveVault) ? record.driveVault : {};
   const mine = isPlainRecord(byUser[owner]) ? byUser[owner] : null;
   if (!mine) return emptyConfig();
   let remote = '';
   try { remote = normalizeRemoteName(mine.rcloneRemote); } catch { remote = ''; }
+  const token = typeof mine.encryptedRefreshToken === 'string' ? mine.encryptedRefreshToken : '';
+  const mode: DriveVaultMode | undefined = mine.mode === 'oauth' ? 'oauth' : mine.mode === 'rclone' ? 'rclone' : remote ? 'rclone' : undefined;
+  const ready = mode === 'oauth' ? token !== '' : remote !== '';
   return {
-    enabled: mine.enabled === true && remote !== '',
+    enabled: mine.enabled === true && ready,
+    ...(mode ? { mode } : {}),
     rcloneRemote: remote,
     rootFolder: normalizeRootFolder(mine.rootFolder),
+    ...(typeof mine.googleEmail === 'string' && mine.googleEmail ? { googleEmail: mine.googleEmail } : {}),
+    ...(typeof mine.connectedAt === 'string' && mine.connectedAt ? { connectedAt: mine.connectedAt } : {}),
+    ...(token ? { encryptedRefreshToken: token } : {}),
     updatedAt: typeof mine.updatedAt === 'string' ? mine.updatedAt : ''
   };
 }
 
-/** Reads this person's Drive settings from personal_profile.value.driveVault[owner]. */
-export async function readDriveVault(pool: Pool, workspace: string, owner: string): Promise<DriveVaultConfig> {
+/** Drops the token so the record is safe to return. */
+function toPublic(stored: StoredDriveVault): DriveVaultConfig {
+  const { encryptedRefreshToken: _token, ...open } = stored;
+  return open;
+}
+
+async function readStored(pool: Pool, workspace: string, owner: string): Promise<StoredDriveVault> {
   const { rows } = await pool.query<{ value: unknown }>('SELECT value FROM personal_profile WHERE workspace=$1', [workspace]);
   return readConfigFrom(rows[0]?.value, owner);
 }
 
-export type DriveVaultPatch = { enabled?: boolean | undefined; rcloneRemote?: string | undefined; rootFolder?: string | undefined };
-
-/** Saves this person's Drive settings, leaving every other person's and every other profile key untouched. */
-export async function saveDriveVault(pool: Pool, workspace: string, owner: string, patch: DriveVaultPatch): Promise<DriveVaultConfig> {
+async function writeStored(pool: Pool, workspace: string, owner: string, update: (current: StoredDriveVault) => StoredDriveVault): Promise<StoredDriveVault> {
   const { rows } = await pool.query<{ value: unknown }>('SELECT value FROM personal_profile WHERE workspace=$1', [workspace]);
   const profile = isPlainRecord(rows[0]?.value) ? { ...rows[0].value } : {};
-  const current = readConfigFrom(profile, owner);
-  const remote = patch.rcloneRemote !== undefined ? normalizeRemoteName(patch.rcloneRemote) : current.rcloneRemote;
-  const enabled = patch.enabled ?? (patch.rcloneRemote !== undefined ? remote !== '' : current.enabled);
-  const next: DriveVaultConfig = {
-    enabled: enabled && remote !== '',
-    rcloneRemote: remote,
-    rootFolder: patch.rootFolder !== undefined ? normalizeRootFolder(patch.rootFolder) : current.rootFolder,
-    updatedAt: new Date().toISOString()
-  };
+  const next = update(readConfigFrom(profile, owner));
   const byUser = isPlainRecord(profile.driveVault) ? { ...profile.driveVault } : {};
   byUser[owner] = next;
   profile.driveVault = byUser;
@@ -118,6 +130,80 @@ export async function saveDriveVault(pool: Pool, workspace: string, owner: strin
     [workspace, JSON.stringify(profile)]
   );
   return next;
+}
+
+/** Saves a finished Google sign-in: the encrypted refresh token, the linked email, and OAuth mode on. */
+export async function connectDriveOAuth(pool: Pool, workspace: string, owner: string, input: { refreshToken: string; googleEmail: string | null; rootFolder?: string }): Promise<DriveVaultConfig> {
+  const now = new Date().toISOString();
+  const encrypted = encryptSecret(input.refreshToken);
+  const saved = await writeStored(pool, workspace, owner, current => ({
+    ...current,
+    enabled: true,
+    mode: 'oauth',
+    encryptedRefreshToken: encrypted,
+    rootFolder: input.rootFolder !== undefined ? normalizeRootFolder(input.rootFolder) : current.rootFolder,
+    ...(input.googleEmail ? { googleEmail: input.googleEmail } : {}),
+    connectedAt: now,
+    updatedAt: now
+  }));
+  return toPublic(saved);
+}
+
+/** Clears the token and turns the vault off. A set-up rclone remote is kept but stays off. */
+export async function disconnectDriveOAuth(pool: Pool, workspace: string, owner: string): Promise<DriveVaultConfig> {
+  const saved = await writeStored(pool, workspace, owner, current => {
+    const { encryptedRefreshToken: _token, googleEmail: _email, connectedAt: _at, ...rest } = current;
+    return { ...rest, enabled: false, ...(current.mode === 'oauth' ? { mode: undefined } : {}), updatedAt: new Date().toISOString() } as StoredDriveVault;
+  });
+  return toPublic(saved);
+}
+
+/** The folder name and the My Drive folder path for one archive path. */
+function splitRemotePath(remotePath: string): { fileName: string; folderPath: string } {
+  const parts = remotePath.split('/');
+  return { fileName: parts.pop() ?? 'file', folderPath: parts.join('/') };
+}
+
+function guessMimeType(fileName: string): string {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  const known: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', heic: 'image/heic', csv: 'text/csv', txt: 'text/plain', json: 'application/json' };
+  return known[ext] ?? 'application/octet-stream';
+}
+
+async function oauthAccessToken(config: StoredDriveVault): Promise<string> {
+  const refreshed = await refreshAccessToken(decryptSecret(config.encryptedRefreshToken ?? ''));
+  return refreshed.accessToken;
+}
+
+/** Reads this person's Drive settings from personal_profile.value.driveVault[owner]. */
+export async function readDriveVault(pool: Pool, workspace: string, owner: string): Promise<DriveVaultConfig> {
+  return toPublic(await readStored(pool, workspace, owner));
+}
+
+export type DriveVaultPatch = { enabled?: boolean | undefined; rcloneRemote?: string | undefined; rootFolder?: string | undefined };
+
+/** Saves this person's Drive settings, leaving every other person's and every other profile key untouched. */
+export async function saveDriveVault(pool: Pool, workspace: string, owner: string, patch: DriveVaultPatch): Promise<DriveVaultConfig> {
+  const remoteGiven = patch.rcloneRemote !== undefined ? normalizeRemoteName(patch.rcloneRemote) : undefined;
+  const saved = await writeStored(pool, workspace, owner, current => {
+    const remote = remoteGiven ?? current.rcloneRemote;
+    const switchingToRclone = remoteGiven !== undefined && remoteGiven !== '';
+    const mode: DriveVaultMode | undefined = switchingToRclone ? 'rclone' : current.mode;
+    const { encryptedRefreshToken: _token, ...rest } = current;
+    const keepToken = mode === 'oauth' && current.encryptedRefreshToken ? { encryptedRefreshToken: current.encryptedRefreshToken } : {};
+    const ready = mode === 'oauth' ? Boolean(current.encryptedRefreshToken) : remote !== '';
+    const wanted = patch.enabled ?? (remoteGiven !== undefined ? remote !== '' : current.enabled);
+    return {
+      ...rest,
+      ...keepToken,
+      ...(mode ? { mode } : {}),
+      enabled: wanted && ready,
+      rcloneRemote: remote,
+      rootFolder: patch.rootFolder !== undefined ? normalizeRootFolder(patch.rootFolder) : current.rootFolder,
+      updatedAt: new Date().toISOString()
+    };
+  });
+  return toPublic(saved);
 }
 
 function pathSegment(raw: string): string {
@@ -140,10 +226,19 @@ export type ArchiveToDriveInput = {
  */
 export async function archiveToDrive(input: ArchiveToDriveInput): Promise<DriveArchiveResult> {
   const { pool, workspace, owner, kind, fileName, buffer } = input;
-  const config = await readDriveVault(pool, workspace, owner);
+  const config = await readStored(pool, workspace, owner);
   const remotePath = buildDriveArchivePath(config.rootFolder, kind, fileName, input.now ?? new Date());
 
-  if (config.enabled && config.rcloneRemote) {
+  if (config.enabled && config.mode === 'oauth' && config.encryptedRefreshToken) {
+    try {
+      const split = splitRemotePath(remotePath);
+      const accessToken = await oauthAccessToken(config);
+      const uploaded = await uploadFileToDriveOAuth(accessToken, { fileName: split.fileName, mimeType: guessMimeType(split.fileName), bytes: buffer, folderPath: split.folderPath });
+      return { archived: true, provider: 'gdrive', remotePath, fileUrl: uploaded.webViewLink || `drive:${uploaded.driveFileId}`, driveFileId: uploaded.driveFileId };
+    } catch {
+      // Fall through to the local archive below.
+    }
+  } else if (config.enabled && config.rcloneRemote) {
     const workDir = await mkdtemp(join(tmpdir(), 'vantage-drive-'));
     try {
       const localCopy = join(workDir, 'upload.bin');
@@ -370,7 +465,15 @@ export async function readDocumentBytes(pool: Pool, workspace: string, owner: st
   if (doc.remotePath && (doc.hasLocalCopy || doc.provider === 'local')) {
     try { return await readFile(localArchivePath(workspace, owner, doc.remotePath)); } catch { /* try Drive next */ }
   }
-  const config = await readDriveVault(pool, workspace, owner);
+  const config = await readStored(pool, workspace, owner);
+  if (config.enabled && config.mode === 'oauth' && config.encryptedRefreshToken) {
+    if (!doc.driveFileId) return null;
+    try {
+      return await downloadFileFromDriveOAuth(await oauthAccessToken(config), doc.driveFileId);
+    } catch {
+      return null;
+    }
+  }
   if (!config.enabled || !config.rcloneRemote) return null;
   const workDir = await mkdtemp(join(tmpdir(), 'vantage-drive-dl-'));
   try {

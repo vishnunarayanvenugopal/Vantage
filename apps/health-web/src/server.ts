@@ -53,7 +53,7 @@ import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolde
 import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogleCalendar, listCalendarSources, listUpcomingCalendarEventsForUser, removeCalendarSource } from './calendar-sync.js';
 import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
 import { archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
-import { connectDriveOAuth, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
+import { analyzeDriveCleanupSuggestions, autoIndexDriveFilesForUser, connectDriveOAuth, listLiveDriveFilesForUser, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
 import { loadPendingRows } from './conversation-pending.js';
 import { buildSiriVoiceUnauthorizedPayload, handleSiriVoiceHttpRequest } from './siri-voice.js';
@@ -1927,6 +1927,28 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return;
       }
       return json(200, { configured: true, authUrl, rootFolder: current.rootFolder });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault/auto-index') {
+      try {
+        return json(200, await autoIndexDriveFilesForUser(pool, session.workspace, session.username, { pageSize: 100 }));
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to index Drive files' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault/cleanup-suggestions') {
+      try {
+        const files = url.searchParams.get('live') === '1'
+          ? await listLiveDriveFilesForUser(pool, session.workspace, session.username)
+          : (await listIndexedDocuments(pool, session.workspace, session.username)).filter(doc => doc.driveFileId).map(doc => ({
+            id: doc.driveFileId, archiveId: doc.archiveId, name: doc.name, mimeType: doc.mimeType, webViewLink: doc.webViewLink,
+            ...(doc.size !== undefined ? { size: doc.size } : {}), ...(doc.modifiedTime ? { modifiedTime: doc.modifiedTime } : {}),
+            ...(doc.md5Checksum ? { md5Checksum: doc.md5Checksum } : {}), ...(doc.documentDate ? { documentDate: doc.documentDate } : {}),
+            ...(typeof (doc as Record<string, unknown>).expiryDate === 'string' ? { expiryDate: (doc as Record<string, unknown>).expiryDate as string } : {})
+          }));
+        return json(200, analyzeDriveCleanupSuggestions(files));
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to analyse Drive files' });
+      }
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/drive-vault/disconnect') {
       return json(200, { ...(await disconnectDriveOAuth(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });

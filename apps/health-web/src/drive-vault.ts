@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Pool } from 'pg';
 import { lifeOsDir } from './blocks.js';
-import { decryptSecret, downloadFileFromDriveOAuth, encryptSecret, refreshAccessToken, uploadFileToDriveOAuth } from './drive-oauth.js';
+import { decryptSecret, downloadFileFromDriveOAuth, encryptSecret, listDriveFilesOAuth, refreshAccessToken, uploadFileToDriveOAuth } from './drive-oauth.js';
 
 /**
  * Per-user Drive storage for archived documents and scans.
@@ -283,6 +283,9 @@ export type DocumentArchive = {
   category: string;
   documentDate: string;
   notes: string;
+  size?: number;
+  modifiedTime?: string;
+  md5Checksum?: string;
   createdAt: string;
   updatedAt: string;
   /** Legacy fields kept so the statement importer's own reader still sees every record. */
@@ -307,6 +310,9 @@ export type DocumentArchiveInput = {
   category?: string | undefined;
   documentDate?: string | undefined;
   notes?: string | undefined;
+  size?: number | undefined;
+  modifiedTime?: string | undefined;
+  md5Checksum?: string | undefined;
 };
 
 export type DocumentSearchHit = Pick<DocumentArchive, 'archiveId' | 'name' | 'mimeType' | 'driveFileId' | 'webViewLink' | 'tags' | 'category' | 'documentDate' | 'hasLocalCopy'> & { score: number };
@@ -353,6 +359,11 @@ function readArchives(profile: Record<string, unknown>, owner: string): Document
   }).filter(doc => doc.archiveId && doc.name);
 }
 
+function pickOptional<K extends string>(key: K, next: string, prev: string | undefined): { [P in K]?: string } {
+  const value = next || prev || '';
+  return (value ? { [key]: value } : {}) as { [P in K]?: string };
+}
+
 /** Merges new metadata over an old record; empty new values never erase old ones. */
 export function mergeDocumentArchive(existing: DocumentArchive | undefined, input: DocumentArchiveInput, now: string, newId: () => string): DocumentArchive {
   const pick = (next: string, prev: string | undefined) => next || prev || '';
@@ -371,6 +382,9 @@ export function mergeDocumentArchive(existing: DocumentArchive | undefined, inpu
     category: pick(clean(input.category, 80), existing?.category),
     documentDate: pick(clean(input.documentDate, 40), existing?.documentDate),
     notes: pick(clean(input.notes, 1000), existing?.notes),
+    ...(input.size !== undefined && Number.isFinite(input.size) ? { size: input.size } : existing?.size !== undefined ? { size: existing.size } : {}),
+    ...pickOptional('modifiedTime', clean(input.modifiedTime, 40), existing?.modifiedTime),
+    ...pickOptional('md5Checksum', clean(input.md5Checksum, 64), existing?.md5Checksum),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
     ...(existing?.rowCount !== undefined ? { rowCount: existing.rowCount } : {})
@@ -492,4 +506,121 @@ export async function readDocumentBytes(pool: Pool, workspace: string, owner: st
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/* ---------- Drive auto-index and cleanup advisor (shapes only; no subject knowledge) ---------- */
+
+const INDEXABLE_MIME = /^(application\/pdf|image\/|application\/msword|application\/vnd\.(openxmlformats|ms-|oasis|google-apps\.))/;
+
+/** Lowercase name tokens, extension and copy markers dropped. */
+export function filenameTags(name: string): string[] {
+  const base = name.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+  const seen = new Set<string>();
+  for (const word of base.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (word.length > 1) seen.add(word);
+  return [...seen].slice(0, 12);
+}
+
+export type AutoIndexResult = { scannedCount: number; newlyIndexedCount: number; totalIndexedCount: number };
+
+/** Lists the person's Drive files with their own OAuth token and adds the document-like ones to their index. */
+export async function autoIndexDriveFilesForUser(pool: Pool, workspace: string, owner: string, opts: { pageSize?: number } = {}): Promise<AutoIndexResult> {
+  const config = await readStored(pool, workspace, owner);
+  if (!config.enabled || config.mode !== 'oauth' || !config.encryptedRefreshToken) throw new Error('Google Drive is not connected. Connect it first.');
+  const files = await listDriveFilesOAuth(await oauthAccessToken(config), { pageSize: opts.pageSize ?? 100 });
+  const before = await listIndexedDocuments(pool, workspace, owner);
+  const known = new Set(before.map(doc => doc.driveFileId).filter(Boolean));
+  const wanted = files.filter(file => INDEXABLE_MIME.test(file.mimeType));
+  if (wanted.length) {
+    await upsertDocumentArchives(pool, workspace, owner, wanted.map(file => ({
+      name: file.name, mimeType: file.mimeType, driveFileId: file.id, webViewLink: file.webViewLink, provider: 'gdrive' as const,
+      tags: filenameTags(file.name), size: file.size, modifiedTime: file.modifiedTime, md5Checksum: file.md5Checksum
+    })));
+  }
+  const newlyIndexedCount = new Set(wanted.map(file => file.id).filter(id => !known.has(id))).size;
+  return { scannedCount: files.length, newlyIndexedCount, totalIndexedCount: before.length + newlyIndexedCount };
+}
+
+export type CleanupFile = {
+  id?: string; archiveId?: string; name: string; mimeType?: string; size?: number; modifiedTime?: string;
+  md5Checksum?: string; webViewLink?: string; expiryDate?: string; documentDate?: string;
+};
+export type CleanupDuplicateGroup = { reason: 'same-content' | 'same-name'; keep: CleanupFile; candidates: CleanupFile[] };
+export type CleanupReport = {
+  totalScanned: number;
+  totalSuggestions: number;
+  reclaimableBytes: number;
+  duplicates: CleanupDuplicateGroup[];
+  emptyOrInvalid: CleanupFile[];
+  expiredOrStale: Array<CleanupFile & { why: 'expired' | 'stale' }>;
+  largeFiles: CleanupFile[];
+};
+
+export const LARGE_FILE_BYTES = 25 * 1024 * 1024;
+const STALE_DAYS = 365;
+const DAY_MS = 86_400_000;
+
+function normalizedBase(name: string): string {
+  return name.toLowerCase()
+    .replace(/\.[a-z0-9]{1,5}$/, '')
+    .replace(/^(copy of\s+)+/, '')
+    .replace(/\s*\(\d+\)\s*$/, '')
+    .replace(/\s+/g, '');
+}
+
+function newestFirst(a: CleanupFile, b: CleanupFile): number {
+  return (Date.parse(b.modifiedTime ?? '') || 0) - (Date.parse(a.modifiedTime ?? '') || 0);
+}
+
+/** Pure and deterministic. Suggests; never deletes. */
+export function analyzeDriveCleanupSuggestions(files: CleanupFile[], now: Date = new Date()): CleanupReport {
+  const duplicates: CleanupDuplicateGroup[] = [];
+  const grouped = new Set<CleanupFile>();
+  const addGroups = (keyOf: (f: CleanupFile) => string, reason: CleanupDuplicateGroup['reason']) => {
+    const buckets = new Map<string, CleanupFile[]>();
+    for (const file of files) {
+      if (grouped.has(file)) continue;
+      const key = keyOf(file);
+      if (key) buckets.set(key, [...(buckets.get(key) ?? []), file]);
+    }
+    for (const list of buckets.values()) {
+      if (list.length < 2) continue;
+      const sorted = [...list].sort(newestFirst);
+      for (const file of sorted) grouped.add(file);
+      duplicates.push({ reason, keep: sorted[0]!, candidates: sorted.slice(1) });
+    }
+  };
+  addGroups(f => f.md5Checksum ? `md5:${f.md5Checksum}` : '', 'same-content');
+  addGroups(f => { const base = normalizedBase(f.name); return base ? `${f.mimeType ?? ''}|${base}` : ''; }, 'same-name');
+
+  const emptyOrInvalid = files.filter(f => f.size === 0 || /^(untitled|new document|copy of|tmp|temp)/i.test(f.name.trim()));
+  const staleCutoff = now.getTime() - STALE_DAYS * DAY_MS;
+  const expiredOrStale: CleanupReport['expiredOrStale'] = [];
+  for (const file of files) {
+    const expiry = Date.parse(file.expiryDate ?? '');
+    if (Number.isFinite(expiry) && expiry < now.getTime()) { expiredOrStale.push({ ...file, why: 'expired' }); continue; }
+    const age = Date.parse(file.documentDate || file.modifiedTime || '');
+    if (Number.isFinite(age) && age < staleCutoff) expiredOrStale.push({ ...file, why: 'stale' });
+  }
+  const largeFiles = files.filter(f => (f.size ?? 0) >= LARGE_FILE_BYTES).sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
+
+  const flagged = new Set<CleanupFile>();
+  for (const group of duplicates) for (const file of group.candidates) flagged.add(file);
+  for (const file of emptyOrInvalid) flagged.add(file);
+  const reclaimable = new Set<CleanupFile>([...flagged]);
+  for (const file of largeFiles) flagged.add(file);
+  const flaggedKeys = new Set<string>();
+  for (const f of [...flagged, ...expiredOrStale]) flaggedKeys.add(f.id ?? f.archiveId ?? f.name);
+  return {
+    totalScanned: files.length,
+    totalSuggestions: flaggedKeys.size,
+    reclaimableBytes: [...reclaimable].reduce((sum, f) => sum + (f.size ?? 0), 0),
+    duplicates, emptyOrInvalid, expiredOrStale, largeFiles
+  };
+}
+
+/** Live Drive list for the cleanup report, using the person's own OAuth token. */
+export async function listLiveDriveFilesForUser(pool: Pool, workspace: string, owner: string, pageSize = 200): Promise<CleanupFile[]> {
+  const config = await readStored(pool, workspace, owner);
+  if (!config.enabled || config.mode !== 'oauth' || !config.encryptedRefreshToken) throw new Error('Google Drive is not connected. Connect it first.');
+  return listDriveFilesOAuth(await oauthAccessToken(config), { pageSize });
 }

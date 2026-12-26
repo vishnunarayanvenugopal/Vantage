@@ -444,10 +444,33 @@ async function vantageDriveCall(token, path, method = 'GET') {
   const res = await fetch(`${VANTAGE_LOCAL_URL}${path}`, {
     method,
     headers: { authorization: `Bearer ${token}`, origin: VANTAGE_LOCAL_URL },
-    signal: AbortSignal.timeout(15_000)
+    signal: AbortSignal.timeout(60_000)
   });
   if (!res.ok) return null;
   return res.json().catch(() => null);
+}
+
+function formatDriveBytes(n) {
+  if (!n) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0; let v = n;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v.toFixed(i ? 1 : 0)} ${units[i]}`;
+}
+
+function formatDriveCleanup(r) {
+  const list = (items, fmt, max = 5) => [...items.slice(0, max).map(fmt), ...(items.length > max ? [`  …and ${items.length - max} more`] : [])];
+  const lines = [`🧹 Drive cleanup review — ${r.totalScanned} files checked, ${r.totalSuggestions} suggestions`, `Estimated reclaimable: ${formatDriveBytes(r.reclaimableBytes)}`, ''];
+  lines.push(`📑 Duplicates (${r.duplicates.length} groups)`);
+  lines.push(...(r.duplicates.length ? list(r.duplicates, g => `  • keep "${g.keep.name}" · ${g.candidates.length} older copy/copies: ${g.candidates.map(c => c.name).slice(0, 3).join(', ')}`) : ['  none']));
+  lines.push('', `🗒 Empty / Untitled (${r.emptyOrInvalid.length})`);
+  lines.push(...(r.emptyOrInvalid.length ? list(r.emptyOrInvalid, f => `  • ${f.name}${f.size === 0 ? ' (0 bytes)' : ''}`) : ['  none']));
+  lines.push('', `⏳ Expired / Stale (${r.expiredOrStale.length}) — review only`);
+  lines.push(...(r.expiredOrStale.length ? list(r.expiredOrStale, f => `  • ${f.name} (${f.why})`) : ['  none']));
+  lines.push('', `📦 Large Files >25 MB (${r.largeFiles.length})`);
+  lines.push(...(r.largeFiles.length ? list(r.largeFiles, f => `  • ${f.name} — ${formatDriveBytes(f.size)}`) : ['  none']));
+  lines.push('', 'Nothing is deleted automatically. Review these in Google Drive yourself.');
+  return lines.join('\n');
 }
 
 async function handleDriveCommand(chatId, linked, arg) {
@@ -466,13 +489,25 @@ async function handleDriveCommand(chatId, linked, arg) {
     await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n') });
     return;
   }
+  if (sub === 'index') {
+    const out = await vantageDriveCall(linked.token, '/api/v1/drive-vault/auto-index', 'POST');
+    await tgCall('sendMessage', { chat_id: chatId, text: out && typeof out.scannedCount === 'number'
+      ? `📚 Scanned ${out.scannedCount} Drive files and newly indexed ${out.newlyIndexedCount} into your searchable vault (${out.totalIndexedCount} indexed in total).`
+      : 'Could not index Drive right now. Check /drive status and connect Drive first.' });
+    return;
+  }
+  if (sub === 'cleanup') {
+    const out = await vantageDriveCall(linked.token, '/api/v1/drive-vault/cleanup-suggestions?live=1');
+    await tgCall('sendMessage', { chat_id: chatId, text: out && typeof out.totalScanned === 'number' ? formatDriveCleanup(out) : 'Could not review Drive right now. Check /drive status and connect Drive first.' });
+    return;
+  }
   if (sub === 'disconnect') {
     const out = await vantageDriveCall(linked.token, '/api/v1/drive-vault/disconnect', 'POST');
     await tgCall('sendMessage', { chat_id: chatId, text: out ? 'Google Drive disconnected. New files will stay in private local storage.' : 'Could not disconnect Drive right now.' });
     return;
   }
   if (sub !== 'connect') {
-    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /drive connect, /drive status or /drive disconnect.' });
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /drive connect, /drive status, /drive index, /drive cleanup or /drive disconnect.' });
     return;
   }
   const start = await vantageDriveCall(linked.token, '/api/v1/drive-vault/oauth/start');

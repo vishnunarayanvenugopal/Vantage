@@ -215,3 +215,37 @@ export async function downloadFileFromDriveOAuth(accessToken: string, driveFileI
   if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
   return Buffer.from(await res.arrayBuffer());
 }
+
+export type DriveFileMeta = { id: string; name: string; mimeType: string; size?: number; modifiedTime?: string; webViewLink?: string; md5Checksum?: string };
+
+/** Lists the person's non-folder, non-trashed files, newest first. Follows pages until `pageSize` files are gathered. */
+export async function listDriveFilesOAuth(accessToken: string, opts: { pageSize?: number; query?: string } = {}): Promise<DriveFileMeta[]> {
+  const want = Math.max(1, Math.min(opts.pageSize ?? 100, 1000));
+  const q = `trashed = false and mimeType != '${FOLDER_MIME}'${opts.query ? ` and (${opts.query})` : ''}`;
+  const out: DriveFileMeta[] = [];
+  let pageToken = '';
+  do {
+    const params = new URLSearchParams({
+      q,
+      pageSize: String(Math.min(want - out.length, 1000)),
+      orderBy: 'modifiedTime desc',
+      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,md5Checksum)',
+      spaces: 'drive'
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+    const data = await driveJson(accessToken, `${DRIVE_API}/files?${params}`);
+    for (const raw of Array.isArray(data.files) ? data.files as Array<Record<string, unknown>> : []) {
+      if (typeof raw.id !== 'string' || typeof raw.name !== 'string') continue;
+      const size = typeof raw.size === 'string' ? Number(raw.size) : typeof raw.size === 'number' ? raw.size : undefined;
+      out.push({
+        id: raw.id, name: raw.name, mimeType: typeof raw.mimeType === 'string' ? raw.mimeType : '',
+        ...(size !== undefined && Number.isFinite(size) ? { size } : {}),
+        ...(typeof raw.modifiedTime === 'string' ? { modifiedTime: raw.modifiedTime } : {}),
+        ...(typeof raw.webViewLink === 'string' ? { webViewLink: raw.webViewLink } : {}),
+        ...(typeof raw.md5Checksum === 'string' ? { md5Checksum: raw.md5Checksum } : {})
+      });
+    }
+    pageToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
+  } while (pageToken && out.length < want);
+  return out.slice(0, want);
+}

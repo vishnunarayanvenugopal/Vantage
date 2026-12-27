@@ -265,6 +265,7 @@ import {
   rememberPersonalPlan, takePersonalPlan
 } from './personal-adaptive.js';
 import { personalFinanceRepository } from './personal-finance.js';
+import { deleteRoutine, listRoutines, routineNext, saveRoutine } from './routines.js';
 import { requestPrivateLego, listPrivateBuilds, listPrivateNotifications, setPrivateOptIn, findReusablePrivateLego,
   privateLegoAllowed, rawWeightPage } from './personal-private-legos.js';
 
@@ -301,10 +302,11 @@ function documentArchiver(pool: Pool, workspace: string, owner: string): Documen
 
 /** What chat may know about the person's connected services. Status only; the stored tokens are never read here. */
 async function chatServiceContext(pool: Pool, workspace: string, owner: string) {
-  const [gmail, drive, calendars] = await Promise.all([
+  const [gmail, drive, calendars, routines] = await Promise.all([
     readEmailSync(pool, workspace, owner).catch(() => null),
     readDriveVault(pool, workspace, owner).catch(() => null),
-    listCalendarSources(pool, workspace, owner).catch(() => [])
+    listCalendarSources(pool, workspace, owner).catch(() => []),
+    listRoutines(pool, workspace, owner).catch(() => [])
   ]);
   const integrations = sanitizeConnectedIntegrations({
     gmailConnected: gmail?.enabled === true,
@@ -313,6 +315,8 @@ async function chatServiceContext(pool: Pool, workspace: string, owner: string) 
   });
   return {
     integrations,
+    hasRoutines: routines.length > 0,
+    routineNext: (opts: { routineId?: string; routineName?: string; slotOverride?: string }) => routineNext({ pool, workspace, owner, ...opts }),
     ...(integrations.gmailConnected ? {
       readRecentMail: (opts: { query?: string; maxResults?: number }) =>
         fetchRecentGmailSummariesForUser({ pool, workspaceId: workspace, owner, ...opts })
@@ -2133,6 +2137,29 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       } catch (error) {
         return json(400, { error: error instanceof Error ? error.message : 'Unable to remove PDF unlock key' });
       }
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/routines') {
+      return json(200, { routines: await listRoutines(pool, session.workspace, session.username) });
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/routines') {
+      try {
+        const routines = await saveRoutine(pool, session.workspace, session.username, await body(req, 64_000).catch(() => null));
+        return json(200, { routines });
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to save the routine' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'DELETE' && url.pathname === '/api/v1/personal/routines') {
+      const id = (url.searchParams.get('id') ?? '').trim();
+      if (!id || id.length > 80) return json(400, { error: 'Send the routine id' });
+      return json(200, { ok: true, routines: await deleteRoutine(pool, session.workspace, session.username, id) });
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/routines/next') {
+      const id = (url.searchParams.get('id') ?? '').trim();
+      const slot = (url.searchParams.get('slot') ?? '').trim();
+      if (!id || id.length > 80 || slot.length > 120) return json(400, { error: 'Send the routine id, and optionally the slot title' });
+      const result = await routineNext({ pool, workspace: session.workspace, owner: session.username, routineId: id, ...(slot ? { slotOverride: slot } : {}) });
+      return json(result.found ? 200 : 404, result);
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/alexa/status') {
       return json(200, await readAlexaStatus(pool, session.workspace, session.username));

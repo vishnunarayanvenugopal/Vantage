@@ -28,6 +28,11 @@ export function integrationsPromptBlock(raw: unknown): string {
   ].filter(Boolean).join(' ');
 }
 
+/** One generic line when the person has stored rolling schedules. Empty otherwise. */
+export function routinesPromptBlock(hasRoutines: boolean): string {
+  return hasRoutines ? 'Stored rolling schedules exist: when the person asks what is planned for today or next, call routine.next.' : '';
+}
+
 /** Pins the active speaker so another person named in a stored message is never used as the speaker's name. */
 export function speakerPinLine(workspace: string, owner: string): string {
   return `Active speaker: the signed-in account "${owner}" in workspace "${workspace}". Address only this person. A name that appears in a stored location, family or note message belongs to someone else and is never the name of the person you are talking to.`;

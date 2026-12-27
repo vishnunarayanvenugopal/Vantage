@@ -27,7 +27,7 @@ import { addFileRecord } from './file-store.js';
 import { promoteBlock } from './promote-block.js';
 import type { AdaptiveComposer } from './composer-agent.js';
 import { fillFromRules, filledSentence, unresolvedFillWarning } from './field-fill.js';
-import { bareAcknowledgement, deliveriesPromptBlock, integrationsPromptBlock, isStrayConfirmation, nothingPendingReply, pendingDocumentsPromptBlock, type PendingDocumentSummary, mailSummaryText, speakerPinLine, type ConnectedIntegrations, type MailSummary } from './chat-context.js';
+import { bareAcknowledgement, deliveriesPromptBlock, integrationsPromptBlock, routinesPromptBlock, isStrayConfirmation, nothingPendingReply, pendingDocumentsPromptBlock, type PendingDocumentSummary, mailSummaryText, speakerPinLine, type ConnectedIntegrations, type MailSummary } from './chat-context.js';
 import { buildEntryA2uiSurface, buildPendingA2uiSurface, type A2uiSurface } from './a2ui-protocol.js';
 import { readTableSettings } from './table-settings.js';
 import { saveMeasureLink } from './measures.js';
@@ -45,6 +45,7 @@ import { weekContaining } from './chart-window.js';
 import { roomReply } from './room-left.js';
 import { columnForPhrase, splitAcrossTables } from './split-across-tables.js';
 import { runTableQuery, tableQueryRequest, type TableRow } from './table-query.js';
+import { describeRoutineNext, type RoutineNextResult } from './routines.js';
 import { evaluateGoal, limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
 import { calculationStarters, formulaLibrary, runFormula } from './table-formulas.js';
 import { profileValueMap, readProfile } from './profile-read.js';
@@ -141,6 +142,10 @@ export type ConversationTurnInput = {
   householdContext?: { activeProfile: string; linkedProfiles: readonly string[] } | undefined;
   /** Which outside services are connected. Booleans and a count only; never a token. */
   integrations?: ConnectedIntegrations | undefined;
+  /** Whether this person has any stored rolling schedule (routines). Read from the database when the turn starts. */
+  hasRoutines?: boolean | undefined;
+  /** Reads the next slot of one stored routine. Read only. */
+  routineNext?: ((opts: { routineId?: string; routineName?: string; slotOverride?: string }) => Promise<RoutineNextResult>) | undefined;
   /** Read-only recent mail for the person. Set only when Gmail is connected. */
   readRecentMail?: ((opts: { query?: string; maxResults?: number }) => Promise<MailSummary[]>) | undefined;
   /** Uploaded document previews waiting to be saved for this person. */
@@ -554,6 +559,7 @@ const toolInputSchema = z.object({
   note: z.string().trim().min(1).max(300).optional(),
   table: z.string().trim().min(1).max(40).optional(),
   id: z.string().trim().min(1).max(80).optional(),
+  slot: z.string().trim().min(1).max(120).optional(),
   where: z.unknown().optional(),
   match: z.enum(['all', 'any']).optional(),
   from: z.string().trim().min(1).max(40).optional(),
@@ -1231,6 +1237,19 @@ async function undoNow(input: ConversationTurnInput, record: UndoRecord): Promis
 }
 
 async function runTool(input: ConversationTurnInput, name: string, args: ToolInput, memory: Memory): Promise<ToolOutcome> {
+  if (name === 'routine.next') {
+    if (!input.routineNext) return { summary: 'Stored rolling schedules are not available here. Nothing was changed.' };
+    try {
+      const result = await input.routineNext({
+        ...(args.id ? { routineId: args.id } : {}),
+        ...(args.name ? { routineName: args.name } : {}),
+        ...(args.slot ? { slotOverride: args.slot } : {})
+      });
+      return { summary: `${describeRoutineNext(result)}\nRead only; nothing was changed.` };
+    } catch {
+      return { summary: 'The stored schedule could not be read just now. Nothing was changed.' };
+    }
+  }
   if (name === 'email.recent') {
     if (!input.integrations?.gmailConnected || !input.readRecentMail) {
       return { summary: 'Gmail is not connected. Tell the person to send /email connect, then ask again.' };
@@ -2882,6 +2901,7 @@ async function modelLoop(
     dateAnswer(input.day),
     speakerPinLine(input.workspace, input.owner),
     integrationsPromptBlock(input.integrations),
+    routinesPromptBlock(input.hasRoutines === true),
     pendingDocumentsPromptBlock(input.listPendingDocuments?.() ?? []),
     deliveriesBlock,
     'Never say a row was logged, saved or removed unless a tool result in this turn shows it. When a tool result lists several saved rows, name every one of them. A new request that is unrelated to a waiting change is answered on its own; do not answer it with a reminder that a change is waiting.',

@@ -52,7 +52,8 @@ import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
 import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
 import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogleCalendar, listCalendarSources, listUpcomingCalendarEventsForUser, removeCalendarSource } from './calendar-sync.js';
 import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
-import { buildEveningBriefForUser, buildMorningBriefForUser, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
+import { buildEveningBriefForUser, buildMorningBriefForUser, DAILY_SECTIONS, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
+import { buildTodayHomeForUser, quickRepeatLast } from './today-home.js';
 import { sanitizeConnectedIntegrations } from './chat-context.js';
 import { fetchRecentGmailSummariesForUser, archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { runDriveBackupForUser, startDailyDriveBackupScheduler } from './drive-backup.js';
@@ -1901,9 +1902,11 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         eveningTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
         timeZone: z.string().trim().min(1).max(64).optional(),
         markSentKind: z.enum(['morning', 'evening']).optional(),
-        markSentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+        markSentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        mutedSections: z.array(z.enum(DAILY_SECTIONS)).max(DAILY_SECTIONS.length).optional(),
+        skipDate: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.null()]).optional()
       }).safeParse(await body(req, 4096).catch(() => null));
-      if (!parsed.success) return json(400, { error: 'Send enabled, morningTime and eveningTime as HH:MM, timeZone, or markSentKind with markSentDate' });
+      if (!parsed.success) return json(400, { error: 'Send enabled, morningTime and eveningTime as HH:MM, timeZone, markSentKind with markSentDate, mutedSections from the known section names, or skipDate as YYYY-MM-DD' });
       try {
         const config = await updateDailyRhythm(pool, session.workspace, session.username, parsed.data);
         return json(200, { ...config, due: dueBriefKind(config, new Date()) });
@@ -1914,8 +1917,35 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/daily-rhythm/brief') {
       const kind = url.searchParams.get('kind');
       if (kind !== 'morning' && kind !== 'evening') return json(400, { error: 'kind must be morning or evening' });
-      const deps = { pool, workspace: session.workspace, owner: session.username };
+      const zone = (url.searchParams.get('timeZone') ?? '').trim();
+      const deps = { pool, workspace: session.workspace, owner: session.username, ...(zone ? { timeZone: zone } : {}) };
       return json(200, kind === 'morning' ? await buildMorningBriefForUser(deps) : await buildEveningBriefForUser(deps));
+    }
+    if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/today') {
+      const zone = (url.searchParams.get('timeZone') ?? '').trim();
+      if (zone.length > 64) return json(400, { error: 'timeZone is too long' });
+      return json(200, await buildTodayHomeForUser(pool, { workspace: session.workspace, owner: session.username, ...(zone ? { timeZone: zone } : {}) }));
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/quick-repeat') {
+      // A tap on a "Repeat last" chip: the person's yes. Values are the chip's stored values, checked again on save.
+      const parsed = z.strictObject({
+        trackerName: z.string().trim().min(1).max(120),
+        values: z.record(z.string().min(1).max(80), z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()])),
+        timeZone: z.string().trim().min(1).max(64).optional()
+      }).safeParse(await body(req, 8_192).catch(() => null));
+      if (!parsed.success || Object.keys(parsed.data.values).length > 40) return json(400, { error: 'Send trackerName and the values to repeat' });
+      try {
+        const saved = await quickRepeatLast(pool, {
+          workspace: session.workspace,
+          owner: session.username,
+          trackerName: parsed.data.trackerName,
+          values: parsed.data.values,
+          ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {})
+        });
+        return json(200, saved);
+      } catch (error) {
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to repeat that row' });
+      }
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/email-sync') {
       return json(200, { ...(await readEmailSync(pool, session.workspace, session.username)), oauthConfigured: isDriveOAuthConfigured() });

@@ -362,3 +362,43 @@ export function describeRoutineNext(result: RoutineNextResult): string {
   lines.push(routine.rules ? `Rules, as stored: ${routine.rules}` : 'No rules are stored.');
   return lines.join('\n');
 }
+
+// ---------------------------------------------------------------------------
+// Today's slot, as the screens and the session runner show it
+// ---------------------------------------------------------------------------
+
+/** The slot the person is on next, with each item's last logged values. Read by Today and by the session runner. */
+export type RoutineSlotPlan = {
+  routineId: string;
+  routineName: string;
+  dayIndex: number;
+  title: string;
+  summary: string;
+  isBlank: boolean;
+  items: Array<RoutineItem & { last: LastValues | null }>;
+};
+
+/** The next slot as a plan, or null when the position in the cycle is unknown (the person must be asked first). */
+export function todaySlotOf(result: RoutineNextResult): RoutineSlotPlan | null {
+  if (!result.found || 'needsAnswer' in result.position) return null;
+  const { position, items, routine } = result;
+  return {
+    routineId: routine.id,
+    routineName: routine.name,
+    dayIndex: position.next.dayIndex,
+    title: position.next.title,
+    summary: position.next.summary,
+    isBlank: Boolean(position.next.isBlank),
+    items
+  };
+}
+
+/**
+ * The slot plan for the one routine that links to this table. When no routine or more than one links to it,
+ * returns null: the table's screen then shows no routine rather than guessing which routine applies.
+ */
+export async function routineSlotForTable(pool: Pool, workspace: string, owner: string, trackerName: string): Promise<RoutineSlotPlan | null> {
+  const linked = (await listRoutines(pool, workspace, owner)).filter(item => sameText(item.linkedTrackerName, trackerName));
+  if (linked.length !== 1) return null;
+  return todaySlotOf(await routineNext({ pool, workspace, owner, routineId: linked[0]!.id }));
+}

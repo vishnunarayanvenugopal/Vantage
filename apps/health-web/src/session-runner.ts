@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { routineSlotForTable, type RoutineSlotPlan } from './routines.js';
 import { selectTrackerEntries } from './store-adapter.js';
 import { readTableSettings } from './table-settings.js';
 import {
@@ -56,6 +57,8 @@ export type SessionRunnerState = {
   tagFields: Array<{ name: string; label: string; choices: string[] }>;
   timerSeconds: number;
   groups: SessionGroupItem[];
+  /** The next slot of the one routine linked to this table, with each item's last values. Null when none applies. */
+  routineSlot: RoutineSlotPlan | null;
 };
 
 const numericSet = new Set<string>(['number', 'count', 'duration', 'money', 'percent', 'rating']);
@@ -380,6 +383,9 @@ export async function buildSessionRunnerState(
   // Put groups already started today at the very top so an active session stays focused
   groups.sort((a, b) => (b.todayRows.length > 0 ? 1 : 0) - (a.todayRows.length > 0 ? 1 : 0));
 
+  // The stored routine that links to this table, if exactly one does: today's slot and each item's last values.
+  const routineSlot = await routineSlotForTable(pool, workspace, owner, tracker.name).catch(() => null);
+
   return {
     tables: eligibleTables.map(e => ({ id: e.tracker.id, name: e.tracker.name })),
     active: {
@@ -392,7 +398,8 @@ export async function buildSessionRunnerState(
       numericFields: fieldSpecs,
       tagFields,
       timerSeconds,
-      groups
+      groups,
+      routineSlot
     }
   };
 }

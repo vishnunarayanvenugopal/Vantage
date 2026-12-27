@@ -2,8 +2,11 @@
 // It only reads status from the server; it knows shapes (connected / not connected), not subjects.
 const get = id => document.getElementById(id);
 
-async function call(path, method = 'GET') {
-  const response = await fetch(path, { method });
+async function call(path, method = 'GET', body) {
+  const response = await fetch(path, {
+    method,
+    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  });
   if (response.status === 401) { globalThis.location.replace('/'); return {}; }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw Error(result.error ?? 'Request failed.');
@@ -107,9 +110,247 @@ async function load() {
     mail.status === 'fulfilled' ? gmailRow(mail.value) : failed('Gmail', mail),
     calendar.status === 'fulfilled' ? calendarRow(calendar.value) : failed('Google Calendar', calendar)
   );
+  await Promise.allSettled([loadToday(), loadRhythm(), loadWatchdog(), loadRoutines()]);
 }
+
+// ---------------------------------------------------------------------------
+// Daily Rhythm, Watchdog & Routines. Shapes only: every title, table name and routine name shown is stored text.
+// ---------------------------------------------------------------------------
+
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** The browser's own zone. Used only when no zone is entered. */
+function browserTimeZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
+}
+
+/** The six brief sections, by the names the server accepts. The labels are the copy shown to the person. */
+const RHYTHM_SECTIONS = [
+  ['calendar', 'Calendar events'],
+  ['watchdog', 'Watchdog: due items'],
+  ['inbox', 'Inbox'],
+  ['routines', 'Routines'],
+  ['goals', 'Goals'],
+  ['stale', 'Stale tables']
+];
+
+/** The stored zone the server dates the skip by. Set from each saved config. */
+let rhythmZone = '';
+
+function buildRhythmSections() {
+  const box = get('rhythm-sections');
+  if (!box) return;
+  box.replaceChildren(...RHYTHM_SECTIONS.map(([key, label]) => {
+    const wrap = document.createElement('label');
+    wrap.className = 'memory-learn';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.dataset.rhythmSection = key;
+    input.addEventListener('change', () => { void saveSections(); });
+    wrap.append(input, document.createTextNode(` ${label}`));
+    return wrap;
+  }));
+}
+
+/** The day after today in a zone, as YYYY-MM-DD. Falls back to the browser's zone when the zone is not valid. */
+function tomorrowIn(zone) {
+  const options = { year: 'numeric', month: '2-digit', day: '2-digit' };
+  let parts;
+  try { parts = new Intl.DateTimeFormat('en-US', { ...options, timeZone: zone || undefined }).formatToParts(new Date()); }
+  catch { parts = new Intl.DateTimeFormat('en-US', options).formatToParts(new Date()); }
+  const part = type => Number(parts.find(item => item.type === type).value);
+  return new Date(Date.UTC(part('year'), part('month') - 1, part('day') + 1)).toISOString().slice(0, 10);
+}
+
+function fillRhythm(config) {
+  get('rhythm-enabled').checked = config.enabled === true;
+  get('rhythm-morning').value = config.morningTime ?? '';
+  get('rhythm-evening').value = config.eveningTime ?? '';
+  get('rhythm-timezone').value = config.timeZone || browserTimeZone();
+  rhythmZone = config.timeZone || '';
+  const muted = Array.isArray(config.mutedSections) ? config.mutedSections : [];
+  for (const input of document.querySelectorAll('[data-rhythm-section]')) {
+    input.checked = !muted.includes(input.dataset.rhythmSection);
+  }
+  const skip = typeof config.skipDate === 'string' ? config.skipDate : '';
+  const indicator = get('rhythm-skip-indicator');
+  indicator.hidden = !skip;
+  indicator.textContent = skip ? `Brief skipped on ${skip}` : '';
+  get('rhythm-skip-clear').hidden = !skip;
+}
+
+async function saveSections() {
+  const status = get('rhythm-status');
+  const muted = [...document.querySelectorAll('[data-rhythm-section]')]
+    .filter(input => !input.checked)
+    .map(input => input.dataset.rhythmSection);
+  status.textContent = 'Saving…';
+  try {
+    fillRhythm(await call('/api/v1/personal/daily-rhythm', 'POST', { mutedSections: muted }));
+    status.textContent = 'Saved';
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+/** Sets or clears the skip day. `null` clears it. */
+async function setSkip(skipDate) {
+  const status = get('rhythm-status');
+  status.textContent = 'Saving…';
+  try {
+    fillRhythm(await call('/api/v1/personal/daily-rhythm', 'POST', { skipDate }));
+    status.textContent = 'Saved';
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+async function loadRhythm() {
+  const status = get('rhythm-status');
+  try {
+    fillRhythm(await call('/api/v1/personal/daily-rhythm'));
+    status.textContent = '';
+  } catch (error) {
+    status.textContent = `Daily Rhythm unavailable: ${error.message}`;
+  }
+}
+
+async function saveRhythm() {
+  const status = get('rhythm-status');
+  const morningTime = get('rhythm-morning').value;
+  const eveningTime = get('rhythm-evening').value;
+  if (!TIME_OF_DAY.test(morningTime) || !TIME_OF_DAY.test(eveningTime)) {
+    status.textContent = 'Enter the morning and evening times as HH:MM.';
+    return;
+  }
+  const timeZone = get('rhythm-timezone').value.trim() || browserTimeZone();
+  status.textContent = 'Saving…';
+  try {
+    const saved = await call('/api/v1/personal/daily-rhythm', 'POST', {
+      enabled: get('rhythm-enabled').checked,
+      morningTime,
+      eveningTime,
+      timeZone
+    });
+    fillRhythm(saved);
+    status.textContent = 'Saved.';
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+function listItem(text) {
+  const item = document.createElement('li');
+  item.textContent = text;
+  return item;
+}
+
+function daysPhrase(daysAway) {
+  if (daysAway < 0) return `${-daysAway}d ago`;
+  return daysAway === 0 ? 'today' : `in ${daysAway}d`;
+}
+
+async function loadWatchdog() {
+  const list = get('watchdog-list');
+  try {
+    const data = await call('/api/v1/watchdog/upcoming');
+    const items = Array.isArray(data.items) ? data.items : [];
+    list.replaceChildren(...(items.length
+      ? items.map(item => listItem(`${item.title} — ${item.date} (${daysPhrase(item.daysAway)})${item.tableName ? ` [${item.tableName}]` : ''}`))
+      : [listItem('Nothing due in the next 30 days.')]));
+  } catch (error) {
+    list.replaceChildren(listItem(`Unavailable: ${error.message}`));
+  }
+}
+
+async function loadRoutines() {
+  const list = get('routines-list');
+  try {
+    const data = await call('/api/v1/personal/routines');
+    const routines = Array.isArray(data.routines) ? data.routines : [];
+    list.replaceChildren(...(routines.length
+      ? routines.map(routine => listItem(`${routine.name} — cycle length ${routine.cycleLength} · linked table: ${routine.linkedTrackerName}`))
+      : [listItem('No routines stored yet.')]));
+  } catch (error) {
+    list.replaceChildren(listItem(`Unavailable: ${error.message}`));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Today: one quiet card with the next routine slot, watchdog, goals and stale tables, and one-tap repeats.
+// A tap on a repeat writes one row: that tap is the person's yes. Every line is stored text.
+// ---------------------------------------------------------------------------
+
+function todayLines(today) {
+  const lines = [];
+  const routines = Array.isArray(today.routines) ? today.routines : [];
+  const next = routines.find(item => item.slot);
+  if (next) {
+    lines.push(`Next routine slot: ${next.name} — ${next.slot.title}`);
+  } else {
+    const asked = routines.find(item => item.ask);
+    lines.push(asked ? `Routine position: ${asked.ask.question}` : 'Next routine slot: none stored');
+  }
+  const watch = Array.isArray(today.watchdog) ? today.watchdog : [];
+  lines.push(watch.length ? `Watchdog: ${watch.length} due or overdue, starting with ${watch[0].title}` : 'Watchdog: nothing due soon');
+  const goals = Array.isArray(today.goals) ? today.goals : [];
+  if (goals.length) {
+    for (const goal of goals.slice(0, 3)) lines.push(`Goal: ${goal.tableName}: ${goal.label} — ${goal.target}`);
+  } else {
+    lines.push('Goals: none active');
+  }
+  const stale = Array.isArray(today.staleTrackers) ? today.staleTrackers : [];
+  for (const tracker of stale.slice(0, 3)) lines.push(`Stale table: ${tracker.trackerName}, last ${tracker.lastDay} (${tracker.daysAgo} days ago)`);
+  return lines;
+}
+
+function chipButton(chip) {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = 'quiet';
+  element.textContent = chip.label;
+  element.addEventListener('click', () => { void repeatChip(chip, element); });
+  return element;
+}
+
+async function repeatChip(chip, element) {
+  const status = get('today-status');
+  element.disabled = true;
+  status.textContent = 'Saving…';
+  try {
+    await call('/api/v1/personal/quick-repeat', 'POST', { trackerName: chip.trackerName, values: chip.lastValues });
+    status.textContent = 'Saved';
+    await loadToday();
+  } catch (error) {
+    status.textContent = error.message;
+    element.disabled = false;
+  }
+}
+
+async function loadToday() {
+  const list = get('today-list');
+  if (!list) return;
+  try {
+    const today = await call('/api/v1/personal/today');
+    list.replaceChildren(...todayLines(today).map(listItem));
+    const chips = Array.isArray(today.quickRepeatChips) ? today.quickRepeatChips : [];
+    get('today-chips').replaceChildren(...chips.slice(0, 6).map(chipButton));
+  } catch (error) {
+    list.replaceChildren(listItem(`Unavailable: ${error.message}`));
+  }
+}
+
+const rhythmSave = get('rhythm-save');
+if (rhythmSave) rhythmSave.addEventListener('click', () => { void saveRhythm(); });
+const skipTomorrow = get('rhythm-skip-tomorrow');
+if (skipTomorrow) skipTomorrow.addEventListener('click', () => { void setSkip(tomorrowIn(rhythmZone)); });
+const skipClear = get('rhythm-skip-clear');
+if (skipClear) skipClear.addEventListener('click', () => { void setSkip(null); });
+buildRhythmSections();
 
 const dialog = get('settings-dialog');
 if (dialog) {
-  new MutationObserver(() => { if (dialog.open) { say(''); void load(); } }).observe(dialog, { attributes: true, attributeFilter: ['open'] });
+  new MutationObserver(() => {
+    if (dialog.open) { say(''); get('today-status').textContent = ''; void load(); }
+  }).observe(dialog, { attributes: true, attributeFilter: ['open'] });
 }

@@ -768,6 +768,9 @@ import { formatValue } from '/legos/format.js';
     lastAutoGpsAt: 0,
     quickNotice: '',
     quickBusyId: '',
+    today: null,
+    todayNotice: '',
+    todayBusy: false,
     srLoading: false,
     srTables: [],
     srState: null,
@@ -1494,6 +1497,8 @@ import { formatValue } from '/legos/format.js';
         '<button class="btn-ghost" type="button" onclick="__launchStudio(0)">🖥 Studio ↗</button>' +
       '</div>' +
     '</div>';
+
+    html += safeTodayStrip();
 
     if (h.quickPresets && h.quickPresets.length) {
       html += '<div class="card" style="margin-bottom:12px;border-color:rgba(34,197,94,0.35)">' +
@@ -2825,6 +2830,67 @@ import { formatValue } from '/legos/format.js';
     render();
   };
 
+  // Today strip: next routine slot, watchdog count and one-tap "Repeat last" chips. Only stored text is shown.
+  async function loadToday() {
+    try {
+      state.today = await api('/api/today');
+    } catch (e) {
+      state.today = null;
+    }
+  }
+  function todayNextSlotText(t) {
+    const routines = t.routines || [];
+    for (const r of routines) {
+      if (r.slot) return (r.name || 'Routine') + ' · ' + (r.slot.title || 'next slot');
+    }
+    for (const r of routines) {
+      if (r.ask) return r.ask.question || 'Set your place in the routine';
+    }
+    return 'No routine slot stored';
+  }
+  function renderTodayStrip() {
+    const t = state.today;
+    if (!t) return '';
+    const watchCount = (t.watchdog || []).length;
+    let out = '<div class="card" style="margin-bottom:12px;border-color:rgba(56,189,248,0.4)">' +
+      '<div class="row-between"><span class="card-title" style="font-size:13.5px">📅 Today</span>' +
+      '<span class="muted" style="font-size:11.5px">' + esc(t.date || '') + '</span></div>' +
+      '<div style="font-size:12.5px;margin-top:6px">🔁 ' + esc(todayNextSlotText(t)) + '</div>' +
+      '<div style="font-size:12.5px;margin-top:4px">⏰ ' + (watchCount ? esc(watchCount) + ' due or overdue' : 'Nothing due soon') + '</div>';
+    const chips = (t.quickRepeatChips || []).slice(0, 4);
+    if (chips.length) {
+      out += '<div class="chips" style="margin-top:8px">';
+      chips.forEach(function (chip, i) {
+        out += '<button class="chip" type="button" onclick="__todayRepeat(' + i + ')"' + (state.todayBusy ? ' disabled' : '') + '>' + esc(chip.label) + '</button>';
+      });
+      out += '</div>';
+    }
+    if (state.todayNotice) out += '<div style="font-size:12px;color:var(--green);margin-top:6px">' + esc(state.todayNotice) + '</div>';
+    return out + '</div>';
+  }
+  function safeTodayStrip() {
+    try { return renderTodayStrip(); } catch (e) { return ''; }
+  }
+  window.__todayRepeat = async function (i) {
+    const chip = state.today && (state.today.quickRepeatChips || [])[i];
+    if (!chip || state.todayBusy) return;
+    state.todayBusy = true;
+    state.todayNotice = '';
+    render();
+    try {
+      await api('/api/quick-repeat', { method: 'POST', body: JSON.stringify({ trackerName: chip.trackerName, values: chip.lastValues }) });
+      try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light'); } catch (e) {}
+      state.todayNotice = 'Saved';
+      state.home = await api('/api/home').catch(() => state.home);
+      await loadToday();
+    } catch (e) {
+      state.todayNotice = e.message || 'Could not repeat';
+    } finally {
+      state.todayBusy = false;
+      render();
+    }
+  };
+
   window.__execQuickPreset = async function(id) {
     state.quickBusyId = id;
     state.quickNotice = '';
@@ -2949,6 +3015,32 @@ import { formatValue } from '/legos/format.js';
     }
   };
 
+  // Today's planned slot of the routine linked to this table. Shows only what is stored: names, targets, cues, last values.
+  function routineLastText(values) {
+    return Object.keys(values || {}).map(function (k) { return k + ' ' + values[k]; }).join(' · ');
+  }
+  function renderRoutineSlotBanner(slot) {
+    let out = '<div class="card" style="margin-bottom:10px;border-color:rgba(168,85,247,0.45)">' +
+      '<div class="row-between"><span class="card-title">🔁 ' + esc(slot.title || 'Routine slot') + '</span>' +
+      '<span class="badge badge-blue">' + esc(slot.routineName || 'Routine') + '</span></div>';
+    if (slot.summary) out += '<div class="muted" style="font-size:12.5px;margin-top:6px">' + esc(slot.summary) + '</div>';
+    const items = slot.items || [];
+    if (items.length) {
+      out += '<div style="margin-top:9px;display:flex;flex-direction:column;gap:7px">';
+      for (const it of items) {
+        out += '<div style="background:#0f172a;border:1px solid var(--border);border-radius:10px;padding:7px 10px;font-size:12.5px">' +
+          '<div><b>' + esc(it.name) + '</b>' +
+            (it.target ? ' · target <b>' + esc(it.target) + '</b>' : '') +
+            (it.startValue ? ' · start ' + esc(it.startValue) : '') + '</div>' +
+          (it.cue ? '<div class="muted" style="font-size:11.5px;margin-top:3px">' + esc(it.cue) + '</div>' : '') +
+          (it.last && it.last.values ? '<div class="muted" style="font-size:11.5px;margin-top:3px">Last ' + esc(it.last.at || '') + ': ' + esc(routineLastText(it.last.values)) + '</div>' : '') +
+        '</div>';
+      }
+      out += '</div>';
+    }
+    return out + '</div>';
+  }
+
   function renderSessionView() {
     const sr = state.srState;
     let html = '<div class="top">' +
@@ -2975,6 +3067,10 @@ import { formatValue } from '/legos/format.js';
         html += '<button class="' + (active ? 'btn' : 'chip') + '" type="button" onclick="__openSessionView(' + JSON.stringify(tb.name).replace(/"/g, '&quot;') + ')">' + esc(tb.name) + '</button>';
       }
       html += '</div>';
+    }
+
+    if (sr.routineSlot) {
+      html += renderRoutineSlotBanner(sr.routineSlot);
     }
 
     if (state.srTimerLeft > 0) {
@@ -4226,6 +4322,7 @@ import { formatValue } from '/legos/format.js';
   async function refreshHome() {
     try {
       state.home = await api('/api/home');
+      await loadToday();
       if (!state.selectedDay && state.home.localDate) {
         state.selectedDay = state.home.localDate;
       }
@@ -4562,6 +4659,35 @@ export function startTelegramMiniAppServer({
       });
       const d = await r.json().catch(() => ({}));
       return sendJson(r.status, d);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/today') {
+      const r = await fetch(`${vantageLocalUrl}/api/v1/personal/today?timeZone=${encodeURIComponent(tz)}`, {
+        headers: { authorization: `Bearer ${linked.token}` },
+        signal: AbortSignal.timeout(15_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/quick-repeat') {
+      const body = await readJsonBody(req).catch(() => ({}));
+      const r = await fetch(`${vantageLocalUrl}/api/v1/personal/quick-repeat`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${linked.token}`,
+          'content-type': 'application/json',
+          origin: vantageLocalUrl
+        },
+        body: JSON.stringify({
+          trackerName: String(body.trackerName || '').slice(0, 120),
+          values: body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values : {},
+          timeZone: tz
+        }),
+        signal: AbortSignal.timeout(15_000)
+      });
+      const data = await r.json().catch(() => ({}));
+      return sendJson(r.status, data);
     }
 
     if (req.method === 'GET' && url.pathname === '/api/targets/status') {

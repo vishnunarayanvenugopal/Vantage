@@ -37,7 +37,7 @@
   <script type="module" src="/daily-audit-panel.js?v=m33"></script>
   <script type="module" src="/voice-live.js?v=m31"></script>
   <script type="module" src="/document-import.js?v=m33"></script>
-  <script type="module" src="/connected-accounts.js?v=m1"></script>
+  <script type="module" src="/connected-accounts.js?v=m3"></script>
 </head>
 <body>
   <header>
@@ -627,10 +627,49 @@
     </div>
 
     <div id="settings-panel-privacy" class="qf-settings-panel" role="tabpanel" aria-labelledby="settings-tab-privacy" data-settings-panel="privacy" hidden>
+      <section id="today-card" class="qf-settings-group" aria-labelledby="today-card-title">
+        <h3 id="today-card-title">Today</h3>
+        <ul id="today-list" class="hint"></ul>
+        <div id="today-chips" class="setup-copy-actions"></div>
+        <p id="today-status" class="hint" role="status"></p>
+      </section>
       <section id="connected-accounts" class="qf-settings-group" aria-labelledby="connected-accounts-title">
         <h3 id="connected-accounts-title">Connected Accounts &amp; Cloud Backup</h3>
         <div id="connected-accounts-list" class="ca-list"></div>
         <p id="connected-accounts-status" class="hint" role="status"></p>
+      </section>
+      <section id="rhythm-watchdog-routines" class="qf-settings-group" aria-labelledby="rhythm-watchdog-routines-title">
+        <h3 id="rhythm-watchdog-routines-title">Daily Rhythm, Watchdog &amp; Routines</h3>
+        <div class="ca-row">
+          <strong>Daily Rhythm</strong>
+          <label class="memory-learn"><input id="rhythm-enabled" type="checkbox"> Send my morning and evening briefs</label>
+          <label class="hint">Morning brief <input id="rhythm-morning" type="time" required></label>
+          <label class="hint">Evening brief <input id="rhythm-evening" type="time" required></label>
+          <label class="hint">Time zone <input id="rhythm-timezone" type="text" maxlength="64" autocomplete="off" placeholder="e.g. Europe/London"></label>
+          <div class="setup-copy-actions"><button id="rhythm-save" type="button">Save Rhythm</button></div>
+          <p id="rhythm-status" class="hint" role="status"></p>
+        </div>
+        <div class="ca-row">
+          <strong>Quiet sections</strong>
+          <p class="hint">Untick a section to keep it out of the briefs.</p>
+          <div id="rhythm-sections" class="rhythm-sections"></div>
+        </div>
+        <div class="ca-row">
+          <strong>Skip a day</strong>
+          <div class="setup-copy-actions">
+            <button id="rhythm-skip-tomorrow" type="button" class="quiet">Skip tomorrow</button>
+            <span id="rhythm-skip-indicator" class="hint" hidden></span>
+            <button id="rhythm-skip-clear" type="button" class="quiet" hidden>Clear skip</button>
+          </div>
+        </div>
+        <div class="ca-row">
+          <strong>Upcoming Watchdog</strong>
+          <ul id="watchdog-list" class="hint"></ul>
+        </div>
+        <div class="ca-row">
+          <strong>Stored Routines</strong>
+          <ul id="routines-list" class="hint"></ul>
+        </div>
       </section>
       <section id="daily-audit-settings" class="qf-settings-group" aria-labelledby="daily-audit-settings-title">
         <h3 id="daily-audit-settings-title">Daily AI data check</h3>

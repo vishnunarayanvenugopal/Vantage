@@ -1287,11 +1287,144 @@ function startOutboxDeliveryLoop() {
 // ---------------------------------------------------------------------------
 async function sendBriefMessage(chatId, linked, brief) {
   const ids = Array.isArray(brief.archivableMessageIds) ? brief.archivableMessageIds : [];
-  const markup = ids.length ? { inline_keyboard: [[
+  const rows = [];
+  if (ids.length) rows.push([
     { text: `✅ Archive ${ids.length} Emails`, callback_data: `emailarchive:${putEmailArchive(ids)}` },
     { text: 'Keep in Inbox', callback_data: 'emailarchive:cancel' }
-  ]] } : undefined;
-  return tgCall('sendMessage', { chat_id: chatId, text: String(brief.text || '').slice(0, 4000), ...(markup ? { reply_markup: markup } : {}) });
+  ]);
+  // One tap to go quiet, for a brief sent on schedule or asked for with /brief.
+  rows.push([
+    { text: '⏭ Skip Tomorrow', callback_data: 'briefquiet:skip' },
+    { text: '🔕 Pause Briefs', callback_data: 'briefquiet:off' }
+  ]);
+  return tgCall('sendMessage', { chat_id: chatId, text: String(brief.text || '').slice(0, 4000), reply_markup: { inline_keyboard: rows } });
+}
+
+// ---------------------------------------------------------------------------
+// Today in Telegram, one-tap repeats and quiet buttons. Plain text only; every name shown is stored data.
+// ---------------------------------------------------------------------------
+
+const QUICK_REPEAT_CACHE_MS = 12 * 3600_000;
+const MAX_TODAY_REPEATS = 4;
+const quickRepeatCache = new Map(); // token -> { createdAt, trackerName, values }
+
+function putQuickRepeat(trackerName, values) {
+  const now = Date.now();
+  for (const [k, v] of quickRepeatCache) if (now - v.createdAt > QUICK_REPEAT_CACHE_MS) quickRepeatCache.delete(k);
+  const token = randomUUID().slice(0, 8);
+  quickRepeatCache.set(token, { createdAt: now, trackerName, values });
+  return token;
+}
+
+/** The calendar day (YYYY-MM-DD) of a moment in a time zone, or null when the zone is not valid. */
+function localDayIn(zone, when = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(when);
+    const part = type => parts.find(p => p.type === type)?.value ?? '';
+    return `${part('year')}-${part('month')}-${part('day')}`;
+  } catch { return null; }
+}
+
+/** The day after a YYYY-MM-DD day. Calendar arithmetic only, so no time zone or daylight-saving shift. */
+function nextDay(day) {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+function isDayText(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value);
+}
+
+function todayRepeatLabel(chip) {
+  const summary = String(chip.label || '').replace(/^Repeat last:\s*/, '');
+  return `⚡ Repeat: ${chip.trackerName} — ${summary}`.slice(0, 64);
+}
+
+async function handleTodayCommand(chatId, linked) {
+  const [today, rhythm] = await Promise.all([
+    vantageJsonCall(linked, 'GET', '/api/v1/personal/today'),
+    vantageJsonCall(linked, 'GET', '/api/v1/personal/daily-rhythm')
+  ]);
+  if (!today.ok || !today.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not load Today right now.' }); return; }
+  const d = today.data;
+  const zone = rhythm.data?.timeZone || linked.timeZone || DEFAULT_TZ;
+  const lines = [`🗓 Today · ${d.date}`];
+
+  lines.push('', '📅 Calendar');
+  if (!d.calendar?.enabled) lines.push('Not connected. Use /cal connect <label>.');
+  else if (!d.calendar.events?.length) lines.push('Nothing scheduled.');
+  else for (const e of d.calendar.events.slice(0, 8)) {
+    lines.push(`${e.allDay ? 'All day' : `${calTime(e.start, zone)}–${calTime(e.end, zone)}`}  ${e.title}`);
+  }
+
+  lines.push('', '⏰ Watchdog');
+  if (!d.watchdog?.length) lines.push('Nothing overdue or due in the next 7 days.');
+  else for (const w of d.watchdog.slice(0, 6)) {
+    lines.push(`• ${w.title} — ${w.date} (${w.daysAway < 0 ? `${-w.daysAway}d ago` : w.daysAway === 0 ? 'today' : `in ${w.daysAway}d`})${w.tableName ? ` [${w.tableName}]` : ''}`);
+  }
+
+  lines.push('', '🔁 Next Routine Slot');
+  if (!d.routines?.length) lines.push('No routine stored yet.');
+  for (const r of d.routines.slice(0, 2)) {
+    if (r.slot) lines.push(`${r.name}: ${r.slot.title}${r.slot.summary ? ` — ${r.slot.summary}` : ''}`);
+    else if (r.ask) lines.push(`${r.name}: ${r.ask.question}`);
+  }
+
+  lines.push('', '🎯 Active Goals');
+  if (!d.goals?.length) lines.push('No goals set.');
+  for (const g of d.goals.slice(0, 5)) {
+    lines.push(`• ${g.label} — ${g.target}${g.actual !== null && g.actual !== undefined ? ` · now ${g.actual}${g.unit ? ` ${g.unit}` : ''}` : ''}`);
+  }
+
+  lines.push('', '🧭 Stale Trackers');
+  if (!d.staleTrackers?.length) lines.push('All tables are up to date.');
+  for (const t of d.staleTrackers.slice(0, 3)) {
+    lines.push(`• ${t.trackerName} — last logged ${t.lastDay} (${t.daysAgo} days ago)`);
+  }
+
+  const keyboard = (d.quickRepeatChips || []).slice(0, MAX_TODAY_REPEATS).map(chip => [{
+    text: todayRepeatLabel(chip),
+    callback_data: `quickrepeat:${putQuickRepeat(chip.trackerName, chip.lastValues)}`
+  }]);
+  keyboard.push([{ text: '📊 Visual Card', callback_data: 'ui:card' }]);
+  await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n').slice(0, 4000), reply_markup: { inline_keyboard: keyboard } });
+}
+
+async function handleQuickRepeatCallback(chatId, linked, token) {
+  const entry = quickRepeatCache.get(token);
+  quickRepeatCache.delete(token); // one tap, one row: a second tap on the same button does nothing
+  if (!entry || Date.now() - entry.createdAt > QUICK_REPEAT_CACHE_MS) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'That repeat has expired. Send /today for fresh buttons.' });
+    return;
+  }
+  const res = await vantagePostJson(linked, '/api/v1/personal/quick-repeat', { trackerName: entry.trackerName, values: entry.values });
+  if (!res.ok || !res.data?.entryId) {
+    await tgCall('sendMessage', { chat_id: chatId, text: `Could not repeat that row: ${res.data?.error || 'please try again.'}` });
+    return;
+  }
+  const saved = Object.entries(res.data.values || {})
+    .filter(([, value]) => value !== null && value !== '' && !isDayText(value))
+    .map(([name, value]) => `${name} ${value}`)
+    .join(' · ');
+  await tgCall('sendMessage', { chat_id: chatId, text: `✅ Saved today to ${res.data.trackerName}: ${saved || 'row added'}` });
+}
+
+async function handleBriefQuietCallback(chatId, linked, action) {
+  const cfg = await vantageJsonCall(linked, 'GET', '/api/v1/personal/daily-rhythm');
+  if (!cfg.ok || !cfg.data) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not change your briefs right now.' }); return; }
+  let res;
+  let done;
+  if (action === 'skip') {
+    const tomorrow = nextDay(localDayIn(cfg.data.timeZone || DEFAULT_TZ) || localDayIn('UTC'));
+    res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { skipDate: tomorrow });
+    done = `⏭ No briefs tomorrow (${tomorrow}). They resume the day after.`;
+  } else if (action === 'off') {
+    res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { enabled: false });
+    done = '🔕 Briefs are paused. Send /brief on to turn them back on.';
+  } else {
+    return;
+  }
+  await tgCall('sendMessage', { chat_id: chatId, text: res.ok ? done : (res.data?.error || 'Could not change your briefs right now.') });
 }
 
 async function handleBriefCommand(chatId, linked, arg) {
@@ -3635,6 +3768,16 @@ async function handleCallbackQuery(cb) {
     return;
   }
 
+  if (data.startsWith('quickrepeat:')) {
+    await handleQuickRepeatCallback(chatId, linked, data.slice('quickrepeat:'.length).trim()).catch(() => null);
+    return;
+  }
+
+  if (data.startsWith('briefquiet:')) {
+    await handleBriefQuietCallback(chatId, linked, data.slice('briefquiet:'.length).trim()).catch(() => null);
+    return;
+  }
+
   if (data.startsWith('docfetch:')) {
     await handleDocFetchCallback(chatId, linked, data.slice('docfetch:'.length)).catch(() => null);
     return;
@@ -4654,7 +4797,12 @@ async function handleMessage(msg) {
       else await showAlignmentMenu(chatId);
       return;
     }
-    if (cmd === '/status' || cmd === '/card' || cmd === '/today') {
+    if (cmd === '/today') {
+      await reactSeen(chatId, msg.message_id);
+      await handleTodayCommand(chatId, linked);
+      return;
+    }
+    if (cmd === '/status' || cmd === '/card') {
       await handleCallbackQuery({ id: '0', from: tgUser, message: { chat: { id: chatId } }, data: 'ui:card' });
       return;
     }

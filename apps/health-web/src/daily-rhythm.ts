@@ -2,14 +2,20 @@ import type { Pool } from 'pg';
 import { dayWindow, listUpcomingCalendarEventsForUser, localDayOf, listCalendarSources } from './calendar-sync.js';
 import { runExpiryWatchdogForUser, type WatchItem } from './expiry-watchdog.js';
 import { generateEmailDigestForUser, readEmailSync } from './gmail-sync.js';
+import { listRoutines, routineNext } from './routines.js';
 import { listTrackers } from './trackers.js';
 import { selectTrackerEntriesBetween } from './store-adapter.js';
+import { readActiveGoals, readStaleTrackers } from './daily-signals.js';
 
 /**
  * A proactive morning and evening message per person. Code knows a day, a time window, an event, an item that is due
  * and a count of rows. It knows no subject: every name shown is stored data the person typed.
  * Nothing here calls a model. Every number comes from stored rows or a connected source.
  */
+
+/** The sections of the morning brief a person can mute. Each one is its own read; a muted one is never read. */
+export const DAILY_SECTIONS = ['calendar', 'watchdog', 'inbox', 'routines', 'goals', 'stale'] as const;
+export type DailySection = (typeof DAILY_SECTIONS)[number];
 
 export type DailyRhythmConfig = {
   enabled: boolean;
@@ -18,6 +24,10 @@ export type DailyRhythmConfig = {
   timeZone: string;
   lastMorningDate?: string;
   lastEveningDate?: string;
+  /** Sections of the morning brief the person has muted. Only names in DAILY_SECTIONS are kept. */
+  mutedSections?: string[];
+  /** A local day (YYYY-MM-DD) on which no brief is sent. */
+  skipDate?: string;
 };
 
 export type BriefKind = 'morning' | 'evening';
@@ -48,12 +58,30 @@ export function normalizeDailyRhythm(raw: unknown): DailyRhythmConfig {
   };
   if (typeof r.lastMorningDate === 'string' && DAY.test(r.lastMorningDate)) config.lastMorningDate = r.lastMorningDate;
   if (typeof r.lastEveningDate === 'string' && DAY.test(r.lastEveningDate)) config.lastEveningDate = r.lastEveningDate;
+  if (Array.isArray(r.mutedSections)) config.mutedSections = mutedList(r.mutedSections);
+  if (typeof r.skipDate === 'string' && DAY.test(r.skipDate)) config.skipDate = r.skipDate;
   return config;
+}
+
+/** Keeps only known section names, once each, in the order they are listed in DAILY_SECTIONS. */
+function mutedList(raw: unknown[]): string[] {
+  return DAILY_SECTIONS.filter(section => raw.includes(section));
+}
+
+function isMuted(config: DailyRhythmConfig, section: DailySection): boolean {
+  return (config.mutedSections ?? []).includes(section);
 }
 
 export function readDailyRhythmFrom(value: unknown, owner: string): DailyRhythmConfig {
   const byUser = isRecord(value) && isRecord(value.dailyRhythmByUser) ? value.dailyRhythmByUser : {};
   return normalizeDailyRhythm(byUser[owner]);
+}
+
+/** The record as it is stored for one owner, before defaults are applied. Undefined when nothing is stored. */
+function storedOwnerRecord(value: unknown, owner: string): Record<string, unknown> | undefined {
+  const byUser = isRecord(value) && isRecord(value.dailyRhythmByUser) ? value.dailyRhythmByUser : {};
+  const mine = byUser[owner];
+  return isRecord(mine) ? mine : undefined;
 }
 
 function localMinutes(now: Date, timeZone: string): { day: string; minutes: number } {
@@ -70,6 +98,7 @@ export function shouldTriggerBrief(config: DailyRhythmConfig, now: Date, kind: B
   if (!match || !isValidTimeZone(config.timeZone)) return false;
   const start = Number(match[1]) * 60 + Number(match[2]);
   const local = localMinutes(now, config.timeZone);
+  if (config.skipDate === local.day) return false;
   if (local.minutes < start || local.minutes > start + BRIEF_WINDOW_MINUTES) return false;
   const last = kind === 'morning' ? config.lastMorningDate : config.lastEveningDate;
   return last !== local.day;
@@ -91,25 +120,45 @@ export async function readDailyRhythm(pool: Pool, workspace: string, owner: stri
   return readDailyRhythmFrom(await readProfile(pool, workspace), owner);
 }
 
-export type DailyRhythmChange = { enabled?: boolean | undefined; morningTime?: string | undefined; eveningTime?: string | undefined; timeZone?: string | undefined; markSentKind?: BriefKind | undefined; markSentDate?: string | undefined };
+export type DailyRhythmChange = {
+  enabled?: boolean | undefined;
+  morningTime?: string | undefined;
+  eveningTime?: string | undefined;
+  timeZone?: string | undefined;
+  markSentKind?: BriefKind | undefined;
+  markSentDate?: string | undefined;
+  /** Replaces the muted list. Unknown names are dropped. */
+  mutedSections?: string[] | undefined;
+  /** A local day with no brief. null clears it. */
+  skipDate?: string | null | undefined;
+};
 
 export async function updateDailyRhythm(pool: Pool, workspace: string, owner: string, change: DailyRhythmChange): Promise<DailyRhythmConfig> {
   if (change.morningTime !== undefined && !TIME.test(change.morningTime)) throw new Error('Morning time must be HH:MM.');
   if (change.eveningTime !== undefined && !TIME.test(change.eveningTime)) throw new Error('Evening time must be HH:MM.');
   if (change.timeZone !== undefined && !isValidTimeZone(change.timeZone)) throw new Error('Unknown time zone.');
   if (change.markSentDate !== undefined && !DAY.test(change.markSentDate)) throw new Error('Sent date must be YYYY-MM-DD.');
+  if (typeof change.skipDate === 'string' && !DAY.test(change.skipDate)) throw new Error('Skip date must be YYYY-MM-DD.');
   const profile = await readProfile(pool, workspace);
+  const stored = storedOwnerRecord(profile, owner);
   const next = readDailyRhythmFrom(profile, owner);
   if (change.enabled !== undefined) next.enabled = change.enabled;
   if (change.morningTime !== undefined) next.morningTime = change.morningTime;
   if (change.eveningTime !== undefined) next.eveningTime = change.eveningTime;
   if (change.timeZone !== undefined) next.timeZone = change.timeZone;
+  if (change.mutedSections !== undefined) next.mutedSections = mutedList(change.mutedSections);
+  if (change.skipDate === null) delete next.skipDate;
+  else if (change.skipDate !== undefined) next.skipDate = change.skipDate;
   if (change.markSentKind) {
     const date = change.markSentDate ?? localDayOf(Date.now(), next.timeZone);
     if (change.markSentKind === 'morning') next.lastMorningDate = date; else next.lastEveningDate = date;
   }
+  // A time zone the person never chose is not written back: the default is applied on read, so a later
+  // zone from the device or the person still takes effect.
+  const toStore: Partial<DailyRhythmConfig> = { ...next };
+  if (change.timeZone === undefined && !isValidTimeZone(stored?.timeZone)) delete toStore.timeZone;
   const byUser = isRecord(profile.dailyRhythmByUser) ? { ...profile.dailyRhythmByUser } : {};
-  byUser[owner] = next;
+  byUser[owner] = toStore;
   profile.dailyRhythmByUser = byUser;
   await pool.query(
     'INSERT INTO personal_profile(workspace,value) VALUES($1,$2) ON CONFLICT(workspace) DO UPDATE SET value=EXCLUDED.value,updated_at=now()',
@@ -136,41 +185,89 @@ async function watchItems(pool: Pool, workspace: string, owner: string, today: s
   return scan.items.filter(i => urgencies.includes(i.urgency));
 }
 
-export type BriefDeps = { pool: Pool; workspace: string; owner: string; now?: Date };
+export type BriefDeps = {
+  pool: Pool;
+  workspace: string;
+  owner: string;
+  now?: Date;
+  /** The zone the person is in now, when the caller knows it. Used for this brief only; the stored zone is not changed. */
+  timeZone?: string;
+};
 
 export async function buildMorningBriefForUser(deps: BriefDeps): Promise<Brief> {
   const { pool, workspace, owner } = deps;
+  const now = deps.now ?? new Date();
   const config = await readDailyRhythm(pool, workspace, owner).catch(() => DEFAULT_DAILY_RHYTHM);
-  const timeZone = config.timeZone;
-  const date = localDayOf((deps.now ?? new Date()).getTime(), timeZone);
+  const timeZone = isValidTimeZone(deps.timeZone) ? deps.timeZone : config.timeZone;
+  const date = localDayOf(now.getTime(), timeZone);
   const sections: string[] = [`☀️ Good morning · ${date}`];
   let archivableMessageIds: string[] = [];
 
-  try {
-    const sources = await listCalendarSources(pool, workspace, owner);
-    if (sources.some(s => s.enabled)) {
-      const day = await listUpcomingCalendarEventsForUser(pool, workspace, owner, { day: date, timeZone, now: (deps.now ?? new Date()).getTime() });
-      const lines = day.events.length
-        ? day.events.map(e => `• ${e.allDay ? 'All day' : `${clock(e.start, timeZone)}–${clock(e.end, timeZone)}`} ${e.title}`)
-        : ['• Nothing scheduled'];
-      const free = day.freeSlots.slice(0, 3).map(s => `${clock(s.start, timeZone)}–${clock(s.end, timeZone)} (${s.minutes}m)`);
-      sections.push(['📅 Today', ...lines, ...(free.length ? [`Free: ${free.join(', ')}`] : [])].join('\n'));
-    }
-  } catch { /* Calendar is optional. */ }
+  if (!isMuted(config, 'calendar')) {
+    try {
+      const sources = await listCalendarSources(pool, workspace, owner);
+      if (sources.some(s => s.enabled)) {
+        const day = await listUpcomingCalendarEventsForUser(pool, workspace, owner, { day: date, timeZone, now: now.getTime() });
+        const lines = day.events.length
+          ? day.events.map(e => `• ${e.allDay ? 'All day' : `${clock(e.start, timeZone)}–${clock(e.end, timeZone)}`} ${e.title}`)
+          : ['• Nothing scheduled'];
+        const free = day.freeSlots.slice(0, 3).map(s => `${clock(s.start, timeZone)}–${clock(s.end, timeZone)} (${s.minutes}m)`);
+        sections.push(['📅 Today', ...lines, ...(free.length ? [`Free: ${free.join(', ')}`] : [])].join('\n'));
+      }
+    } catch { /* Calendar is optional. */ }
+  }
 
-  try {
-    const items = await watchItems(pool, workspace, owner, date, ['overdue', 'due_1d', 'due_7d']);
-    if (items.length) sections.push(['⏳ Coming up', ...items.slice(0, 8).map(dueLine)].join('\n'));
-  } catch { /* Watchdog is optional. */ }
+  if (!isMuted(config, 'routines')) {
+    try {
+      const routines = await listRoutines(pool, workspace, owner);
+      const lines: string[] = [];
+      for (const routine of routines) {
+        const result = await routineNext({ pool, workspace, owner, routineId: routine.id }).catch(() => null);
+        if (!result?.found) continue;
+        if ('needsAnswer' in result.position) lines.push(`• ${routine.name}: which slot are you on?`);
+        else lines.push(`• ${routine.name}: next ${result.position.next.title}${result.position.next.isBlank ? ' (blank)' : ` · ${result.items.length} ${result.items.length === 1 ? 'item' : 'items'}`}`);
+      }
+      if (lines.length) sections.push(['🔁 Next in routine', ...lines].join('\n'));
+    } catch { /* Routines are optional. */ }
+  }
 
-  try {
-    const sync = await readEmailSync(pool, workspace, owner);
-    if (sync.enabled) {
-      const digest = await generateEmailDigestForUser({ pool, workspace, owner });
-      archivableMessageIds = digest.archivableMessageIds;
-      sections.push(`📬 Inbox: ${digest.directItems.length} direct, ${digest.bulkItems.length} bulk${archivableMessageIds.length ? ` (${archivableMessageIds.length} can be archived)` : ''}`);
-    }
-  } catch { /* Gmail is optional. */ }
+  if (!isMuted(config, 'watchdog')) {
+    try {
+      const items = await watchItems(pool, workspace, owner, date, ['overdue', 'due_1d', 'due_7d']);
+      if (items.length) sections.push(['⏳ Coming up', ...items.slice(0, 8).map(dueLine)].join('\n'));
+    } catch { /* Watchdog is optional. */ }
+  }
+
+  if (!isMuted(config, 'goals')) {
+    try {
+      const goals = await readActiveGoals(pool, workspace, owner, date);
+      if (goals.length) {
+        const lines = goals.slice(0, 8).map(g => `• ${g.tableName} · ${g.label}: ${g.target}${g.actual === null ? '' : ` (now ${g.actual}${g.unit ? ` ${g.unit}` : ''})`}`);
+        sections.push(['🎯 Active goals', ...lines].join('\n'));
+      }
+    } catch { /* Goals are optional. */ }
+  }
+
+  if (!isMuted(config, 'stale')) {
+    try {
+      const stale = await readStaleTrackers(pool, workspace, owner, date, timeZone, 3);
+      if (stale.length) {
+        const lines = stale.slice(0, 8).map(t => `• ${t.trackerName}: last entry ${t.lastDay} (${t.daysAgo} days ago)`);
+        sections.push(['🕳️ Not logged recently', ...lines].join('\n'));
+      }
+    } catch { /* Stale check is optional. */ }
+  }
+
+  if (!isMuted(config, 'inbox')) {
+    try {
+      const sync = await readEmailSync(pool, workspace, owner);
+      if (sync.enabled) {
+        const digest = await generateEmailDigestForUser({ pool, workspace, owner });
+        archivableMessageIds = digest.archivableMessageIds;
+        sections.push(`📬 Inbox: ${digest.directItems.length} direct, ${digest.bulkItems.length} bulk${archivableMessageIds.length ? ` (${archivableMessageIds.length} can be archived)` : ''}`);
+      }
+    } catch { /* Gmail is optional. */ }
+  }
 
   if (sections.length === 1) sections.push('Nothing connected or due yet. Connect a calendar or inbox, or add a date to a table.');
   return { kind: 'morning', date, text: sections.join('\n\n'), archivableMessageIds };
@@ -180,7 +277,7 @@ export async function buildEveningBriefForUser(deps: BriefDeps): Promise<Brief> 
   const { pool, workspace, owner } = deps;
   const now = deps.now ?? new Date();
   const config = await readDailyRhythm(pool, workspace, owner).catch(() => DEFAULT_DAILY_RHYTHM);
-  const timeZone = config.timeZone;
+  const timeZone = isValidTimeZone(deps.timeZone) ? deps.timeZone : config.timeZone;
   const date = localDayOf(now.getTime(), timeZone);
   const sections: string[] = [`🌙 Evening check-in · ${date}`];
 

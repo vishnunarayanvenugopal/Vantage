@@ -1,7 +1,15 @@
 node_modules/
 dist/
 .DS_Store
+
+# Secrets & credentials: never commit real values or keys
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
+
 *.tsbuildinfo
 
 .phase-0.2-runs/
@@ -25,7 +33,6 @@ output/
 
 # Personal repository boundary: historical employer/provider experiments,
 # evidence captures and internal handoffs stay local and are never committed.
-README.md
 docs/
 evidence/
 handoffs/

@@ -81,6 +81,20 @@ export type NextSlotFound = {
 export type NextSlotAsk = { needsAnswer: string; slotTitles: string[] };
 export type NextSlot = NextSlotFound | NextSlotAsk;
 
+/** An item of the slot in progress today. `today` holds the values logged today for it. */
+export type CompletedItem = RoutineItem & { today: LastValues };
+export type RemainingItem = RoutineItem & { last: LastValues | null };
+
+/**
+ * The slot being worked on today, when the newest logged rows are on today's date (mid-session).
+ * completedItems are the slot's items matched in today's rows; remainingItems are the rest, each with its history.
+ */
+export type ActiveToday = {
+  slot: { dayIndex: number; title: string; summary: string; isBlank: boolean };
+  completedItems: CompletedItem[];
+  remainingItems: RemainingItem[];
+};
+
 export type RoutineNextResult =
   | { found: false; message: string }
   | {
@@ -88,6 +102,7 @@ export type RoutineNextResult =
       routine: Pick<Routine, 'id' | 'name' | 'linkedTrackerName' | 'cycleLength' | 'rules'>;
       position: NextSlot;
       items: Array<RoutineItem & { last: LastValues | null }>;
+      activeToday?: ActiveToday;
     };
 
 const ASK = 'which slot are you on?';
@@ -220,6 +235,50 @@ function latestDay(rows: RoutineRow[], timeField: string): string | undefined {
   return best;
 }
 
+/** The slot whose title the slot field of one day's rows names. The first row that names a slot wins. */
+function slotFieldHit(routine: Routine, onDay: RoutineRow[]): RoutineSlot | undefined {
+  const slotField = routine.link.slotField;
+  if (!slotField) return undefined;
+  for (const row of onDay) {
+    const value = textValue(row.values[slotField]);
+    const hit = value ? routine.slots.find(slot => sameText(slot.title, value)) : undefined;
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function loggedItemsOn(routine: Routine, onDay: RoutineRow[]): string[] {
+  return onDay.flatMap(row => {
+    const value = textValue(row.values[routine.link.itemField]);
+    return value ? [value] : [];
+  });
+}
+
+/** The slots whose items match the most logged items. Empty when nothing logged matches any slot. */
+function bestItemSlots(routine: Routine, logged: string[]): RoutineSlot[] {
+  if (logged.length === 0) return [];
+  const scored = routine.slots.map(slot => ({
+    slot,
+    score: slot.items.filter(item => logged.some(value => looseMatch(item.name, value))).length
+  }));
+  const best = Math.max(...scored.map(entry => entry.score));
+  if (best === 0) return [];
+  return scored.filter(entry => entry.score === best).map(entry => entry.slot);
+}
+
+function rowsOn(rows: RoutineRow[], timeField: string, day: string): RoutineRow[] {
+  return rows.filter(row => rowDay(row, timeField) === day);
+}
+
+/** The one slot a day's rows point to, or undefined when none fits or more than one fits equally. */
+function slotOnDay(routine: Routine, rows: RoutineRow[], day: string): RoutineSlot | undefined {
+  const onDay = rowsOn(rows, routine.link.timeField, day);
+  const byField = slotFieldHit(routine, onDay);
+  if (byField) return byField;
+  const top = bestItemSlots(routine, loggedItemsOn(routine, onDay));
+  return top.length === 1 ? top[0] : undefined;
+}
+
 /**
  * Finds where the person is in the cycle from the newest day in the linked table, then gives the slot after it.
  * 1. When link.slotField is set and the newest day has a value that names a slot title, that slot is the current one.
@@ -230,31 +289,74 @@ function latestDay(rows: RoutineRow[], timeField: string): string | undefined {
 export function nextSlot(routine: Routine, rows: RoutineRow[]): NextSlot {
   const day = latestDay(rows, routine.link.timeField);
   if (!day) return askSlot(routine);
-  const onDay = rows.filter(row => rowDay(row, routine.link.timeField) === day);
+  const onDay = rowsOn(rows, routine.link.timeField, day);
 
-  const slotField = routine.link.slotField;
-  if (slotField) {
-    for (const row of onDay) {
-      const value = textValue(row.values[slotField]);
-      const hit = value ? routine.slots.find(slot => sameText(slot.title, value)) : undefined;
-      if (hit) return advance(routine, hit, 'slot-field', day);
-    }
-  }
+  const byField = slotFieldHit(routine, onDay);
+  if (byField) return advance(routine, byField, 'slot-field', day);
 
-  const logged = onDay.flatMap(row => {
-    const value = textValue(row.values[routine.link.itemField]);
-    return value ? [value] : [];
-  });
-  if (logged.length === 0) return askSlot(routine);
-  const scored = routine.slots.map(slot => ({
-    slot,
-    score: slot.items.filter(item => logged.some(value => looseMatch(item.name, value))).length
-  }));
-  const best = Math.max(...scored.map(entry => entry.score));
-  if (best === 0) return askSlot(routine);
-  const top = scored.filter(entry => entry.score === best);
+  const top = bestItemSlots(routine, loggedItemsOn(routine, onDay));
   if (top.length !== 1) return askSlot(routine);
-  return advance(routine, top[0]!.slot, 'items', day);
+  return advance(routine, top[0]!, 'items', day);
+}
+
+/**
+ * The slot being worked on on `day`, for a mid-session read. Same reading as nextSlot, except that a tie between
+ * slots is broken by the most recent earlier day whose slot is known: that slot plus one, wrapping at the cycle end.
+ * The tie-break only counts when the predicted slot is one of the tied slots. Otherwise nothing is guessed.
+ */
+function activeSlotOn(routine: Routine, rows: RoutineRow[], day: string): RoutineSlot | undefined {
+  const onDay = rowsOn(rows, routine.link.timeField, day);
+  const byField = slotFieldHit(routine, onDay);
+  if (byField) return byField;
+  const tied = bestItemSlots(routine, loggedItemsOn(routine, onDay));
+  if (tied.length <= 1) return tied[0];
+  const earlier = [...new Set(rows.map(row => rowDay(row, routine.link.timeField)))]
+    .filter((candidate): candidate is string => Boolean(candidate) && candidate! < day)
+    .sort()
+    .reverse();
+  for (const prior of earlier) {
+    const previous = slotOnDay(routine, rows, prior);
+    if (!previous) continue;
+    const predicted = (previous.dayIndex + 1) % routine.cycleLength;
+    return tied.find(slot => slot.dayIndex === predicted);
+  }
+  return undefined;
+}
+
+/** Values of the routine's value fields on one row. Empty values are left out. */
+function valuesOf(row: RoutineRow, link: RoutineLink): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const field of link.valueFields) {
+    const value = row.values[field];
+    if (value !== undefined && value !== null && value !== '') values[field] = value;
+  }
+  return values;
+}
+
+/**
+ * The slot in progress on `asOfDate`, when the newest logged rows are on that day. Items logged that day are
+ * completed; the rest of the slot's items remain, each with its history. Null when today's slot cannot be read.
+ */
+export function activeTodayOf(routine: Routine, rows: RoutineRow[], asOfDate: string | undefined): ActiveToday | undefined {
+  if (!asOfDate || latestDay(rows, routine.link.timeField) !== asOfDate) return undefined;
+  const slot = activeSlotOn(routine, rows, asOfDate);
+  if (!slot) return undefined;
+  const onDay = rowsOn(rows, routine.link.timeField, asOfDate);
+  const completedItems: CompletedItem[] = [];
+  const remainingItems: RemainingItem[] = [];
+  for (const item of slot.items) {
+    const row = onDay.find(candidate => {
+      const value = textValue(candidate.values[routine.link.itemField]);
+      return value !== undefined && looseMatch(item.name, value);
+    });
+    if (row) completedItems.push({ ...item, today: { at: asOfDate, values: valuesOf(row, routine.link) } });
+    else remainingItems.push({ ...item, last: lastValues(rows, routine.link, item.name) });
+  }
+  return {
+    slot: { dayIndex: slot.dayIndex, title: slot.title, summary: slot.summary, isBlank: Boolean(slot.isBlank) },
+    completedItems,
+    remainingItems
+  };
 }
 
 /** The slot after the one the person named. Used when they answer the question from nextSlot. */
@@ -281,12 +383,7 @@ export function lastValues(rows: RoutineRow[], link: RoutineLink, itemName: stri
   );
   const hit = newest(candidates.filter(item => sameText(item.value, wanted))) ?? newest(candidates.filter(item => looseMatch(item.value, wanted)));
   if (!hit) return null;
-  const values: Record<string, unknown> = {};
-  for (const field of link.valueFields) {
-    const value = hit.row.values[field];
-    if (value !== undefined && value !== null && value !== '') values[field] = value;
-  }
-  return { at: hit.day, values };
+  return { at: hit.day, values: valuesOf(hit.row, link) };
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +398,8 @@ function occurredText(value: unknown): string {
  * Reads the stored rows of the linked table and works out the next slot.
  * Pick the routine by id, or by name. With one routine stored and nothing named, that one is used.
  * slotOverride is the slot title the person says they are on now; it skips the lookup.
+ * asOfDate is the person's local day (YYYY-MM-DD). When the newest rows are on that day, activeToday is added.
+ * canReadTable hides routines whose linked table the caller may not read; they are not listed or chosen.
  */
 export async function routineNext(input: {
   pool: Pool;
@@ -309,8 +408,11 @@ export async function routineNext(input: {
   routineId?: string;
   routineName?: string;
   slotOverride?: string;
+  asOfDate?: string;
+  canReadTable?: (tableName: string) => boolean;
 }): Promise<RoutineNextResult> {
-  const routines = await listRoutines(input.pool, input.workspace, input.owner);
+  const allRoutines = await listRoutines(input.pool, input.workspace, input.owner);
+  const routines = input.canReadTable ? allRoutines.filter(item => input.canReadTable!(item.linkedTrackerName)) : allRoutines;
   const names = routines.map(item => item.name).join(', ') || 'none';
   const named = Boolean(input.routineId || input.routineName);
   const routine = input.routineId
@@ -328,37 +430,64 @@ export async function routineNext(input: {
   const items = 'needsAnswer' in position
     ? []
     : position.next.items.map(item => ({ ...item, last: lastValues(rows, routine.link, item.name) }));
+  const activeToday = activeTodayOf(routine, rows, input.asOfDate);
   return {
     found: true,
     routine: { id: routine.id, name: routine.name, linkedTrackerName: routine.linkedTrackerName, cycleLength: routine.cycleLength, rules: routine.rules },
     position,
-    items
+    items,
+    ...(activeToday ? { activeToday } : {})
   };
+}
+
+/** Plain text for the chat model. Names the slot, its items, the last logged values and the rules, exactly as stored. */
+/** One item as a line: its stored target, start, gap and cue, then its last logged values. */
+function itemLine(item: RoutineItem, last: LastValues | null): string {
+  const parts = [
+    `target ${item.target || 'none'}`,
+    `start ${item.startValue || 'none'}`,
+    item.gap ? `gap ${item.gap}` : '',
+    item.cue ? `cue ${item.cue}` : '',
+    `last logged ${last ? `${last.at} ${JSON.stringify(last.values)}` : 'never'}`
+  ].filter(Boolean);
+  return `- ${item.name}: ${parts.join('; ')}.`;
+}
+
+function inProgressLines(active: ActiveToday): string[] {
+  const lines = [
+    `Today's In-Progress Slot (Completed vs Remaining): ${active.slot.title}${active.slot.isBlank ? ' (blank: nothing is planned)' : ''}.`
+  ];
+  if (active.slot.summary) lines.push(active.slot.summary);
+  lines.push(`Completed today (${active.completedItems.length} of ${active.completedItems.length + active.remainingItems.length}):`);
+  if (active.completedItems.length === 0) lines.push('- none yet.');
+  for (const item of active.completedItems) {
+    lines.push(`- ${item.name}: logged today ${item.today.at} ${JSON.stringify(item.today.values)}.`);
+  }
+  lines.push(`Remaining today (${active.remainingItems.length}):`);
+  if (active.remainingItems.length === 0) lines.push('- none: the slot is complete.');
+  for (const item of active.remainingItems) lines.push(itemLine(item, item.last));
+  return lines;
 }
 
 /** Plain text for the chat model. Names the slot, its items, the last logged values and the rules, exactly as stored. */
 export function describeRoutineNext(result: RoutineNextResult): string {
   if (!result.found) return result.message;
-  const { routine, position, items } = result;
+  const { routine, position, items, activeToday } = result;
   const lines = [`Routine "${routine.name}", cycle of ${routine.cycleLength}, read from the table "${routine.linkedTrackerName}".`];
   if ('needsAnswer' in position) {
-    lines.push(`The position in the cycle cannot be found from the stored rows. Ask the person: ${position.needsAnswer} Slots in order: ${position.slotTitles.join(', ')}. Then call routine.next again, passing as slot the title they name.`);
+    if (activeToday) {
+      lines.push(`Today's slot is ${activeToday.slot.title}, read from today's logged items. The next slot is not settled, so do not name one.`);
+    } else {
+      lines.push(`The position in the cycle cannot be found from the stored rows. Ask the person: ${position.needsAnswer} Slots in order: ${position.slotTitles.join(', ')}. Then call routine.next again, passing as slot the title they name.`);
+    }
   } else {
     const from = position.basis === 'named' ? 'the slot the person named' : position.lastDay ? `the stored rows on ${position.lastDay}` : 'the stored rows';
     lines.push(`Current slot: ${position.current.title} (from ${from}).`);
     lines.push(`Next slot: ${position.next.title}${position.next.isBlank ? ' (blank: nothing is planned)' : ''}.`);
     if (position.next.summary) lines.push(position.next.summary);
-    for (const item of items) {
-      const parts = [
-        `target ${item.target || 'none'}`,
-        `start ${item.startValue || 'none'}`,
-        item.gap ? `gap ${item.gap}` : '',
-        item.cue ? `cue ${item.cue}` : '',
-        `last logged ${item.last ? `${item.last.at} ${JSON.stringify(item.last.values)}` : 'never'}`
-      ].filter(Boolean);
-      lines.push(`- ${item.name}: ${parts.join('; ')}.`);
-    }
+    for (const item of items) lines.push(itemLine(item, item.last));
   }
+  if (activeToday) lines.push(...inProgressLines(activeToday));
   lines.push(routine.rules ? `Rules, as stored: ${routine.rules}` : 'No rules are stored.');
   return lines.join('\n');
 }

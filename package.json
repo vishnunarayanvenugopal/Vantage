@@ -34,6 +34,7 @@
     "web": "node --import tsx apps/health-web/src/serve.ts",
     "voyage": "node --import tsx apps/voyage/src/serve.ts",
     "web:demo": "node --import tsx apps/health-web/src/demo.ts",
+    "vantage:mcp": "node --import tsx apps/health-web/src/life-os-mcp.ts",
     "demo:adaptive": "node --import tsx apps/health-web/src/demo-adaptive.ts",
     "demo:raw-weight": "node --import tsx apps/health-web/src/raw-weight-demo.ts",
     "demo:stage-a": "node --import tsx apps/health-web/src/live-build-demo.ts",

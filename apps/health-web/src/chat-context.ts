@@ -30,7 +30,7 @@ export function integrationsPromptBlock(raw: unknown): string {
 
 /** One generic line when the person has stored rolling schedules. Empty otherwise. */
 export function routinesPromptBlock(hasRoutines: boolean): string {
-  return hasRoutines ? 'Stored rolling schedules exist: when the person asks what is planned for today or next, call routine.next.' : '';
+  return hasRoutines ? 'Stored rolling schedules exist: when the person asks what is planned for today, what is next, what else is left, or whether they are done, call routine.next.' : '';
 }
 
 /** Pins the active speaker so another person named in a stored message is never used as the speaker's name. */

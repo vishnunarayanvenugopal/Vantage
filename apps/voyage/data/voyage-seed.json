@@ -17,7 +17,8 @@
         { "capabilityId": "cap-run-checks", "ceiling": {} },
         { "capabilityId": "cap-reset-workspace", "ceiling": {} },
         { "capabilityId": "cap-desktop-bridge", "ceiling": { "ttlSec": 3600 } },
-        { "capabilityId": "cap-laptop-daemon", "ceiling": {} }
+        { "capabilityId": "cap-laptop-daemon", "ceiling": {} },
+        { "capabilityId": "cap-core-platform", "ceiling": {} }
       ]
     },
     {
@@ -31,7 +32,8 @@
         { "capabilityId": "cap-run-checks", "ceiling": {} },
         { "capabilityId": "cap-reset-workspace", "ceiling": {} },
         { "capabilityId": "cap-desktop-bridge", "ceiling": {} },
-        { "capabilityId": "cap-laptop-daemon", "ceiling": {} }
+        { "capabilityId": "cap-laptop-daemon", "ceiling": {} },
+        { "capabilityId": "cap-core-platform", "ceiling": {} }
       ]
     }
   ],
@@ -136,6 +138,19 @@
       "heartbeatTtlSec": 120,
       "secretKeys": [],
       "config": {}
+    },
+    {
+      "id": "cap-core-platform",
+      "version": "1.0.0",
+      "name": "Vantage Core Platform",
+      "kind": "mcp_server",
+      "risk": "read",
+      "description": "The personal platform's device API on this computer. Reads tables, entries, goals and routines. Writes need a one-time grant.",
+      "enabled": true,
+      "status": "online",
+      "endpoint": "http://127.0.0.1:4180/api/core/v1",
+      "secretKeys": ["deviceToken"],
+      "config": { "deviceToken": "" }
     }
   ],
   "agents": [
@@ -144,7 +159,7 @@
       "projectId": "project-starter",
       "name": "Vantage",
       "actor": "orchestrator",
-      "capabilityIds": ["cap-read-files", "cap-run-checks"],
+      "capabilityIds": ["cap-read-files", "cap-run-checks", "cap-core-platform"],
       "enabled": true,
       "sandboxMode": "read_only"
     },
@@ -153,7 +168,7 @@
       "projectId": "project-starter",
       "name": "Worker",
       "actor": "runner",
-      "capabilityIds": ["cap-read-files", "cap-write-files", "cap-run-checks", "cap-search-mcp"],
+      "capabilityIds": ["cap-read-files", "cap-write-files", "cap-run-checks", "cap-search-mcp", "cap-core-platform"],
       "enabled": true,
       "sandboxMode": "read_write"
     },
@@ -162,7 +177,7 @@
       "projectId": "project-starter",
       "name": "Atom",
       "actor": "runner",
-      "capabilityIds": ["cap-read-files", "cap-search-mcp"],
+      "capabilityIds": ["cap-read-files", "cap-search-mcp", "cap-core-platform"],
       "enabled": true,
       "sandboxMode": "read_only"
     },
@@ -171,7 +186,7 @@
       "projectId": "project-starter",
       "name": "Reviewer",
       "actor": "reviewer",
-      "capabilityIds": ["cap-read-files", "cap-run-checks"],
+      "capabilityIds": ["cap-read-files", "cap-run-checks", "cap-core-platform"],
       "enabled": true,
       "sandboxMode": "read_only"
     },
@@ -180,7 +195,7 @@
       "projectId": "project-starter",
       "name": "Fable",
       "actor": "verifier",
-      "capabilityIds": ["cap-read-files", "cap-run-checks"],
+      "capabilityIds": ["cap-read-files", "cap-run-checks", "cap-core-platform"],
       "enabled": true,
       "sandboxMode": "read_only"
     }

@@ -35,6 +35,8 @@ const DEFAULT_PORT = Number(process.env.LIFE_OS_WEB_PORT ?? 4173) || 4173;
 const VANTAGE_LOCAL_URL = (process.env.VANTAGE_LOCAL_URL ?? `http://127.0.0.1:${DEFAULT_PORT}`).replace(/\/+$/, '');
 const VANTAGE_PUBLIC_URL = (process.env.VANTAGE_PUBLIC_URL ?? VANTAGE_LOCAL_URL).replace(/\/+$/, '');
 const LINKS_FILE = (process.env.VANTAGE_TELEGRAM_LINKS_FILE ?? '/var/lib/vantage/telegram-links.json').trim();
+// Opt-in. Unset (the default) means no message is forwarded anywhere, and nothing else changes.
+const VOYAGE_INBOUND_URL = (process.env.VOYAGE_INBOUND_URL || '').trim();
 
 const DEBOUNCE_MS = Math.max(1_500, Number(process.env.VANTAGE_TELEGRAM_DEBOUNCE_MS ?? 3_200));
 const MAX_BATCH_WINDOW_MS = Math.max(6_000, Number(process.env.VANTAGE_TELEGRAM_MAX_WINDOW_MS ?? 14_000));
@@ -4669,12 +4671,32 @@ async function handleDocFetchCallback(chatId, linked, archiveId) {
   await sendIndexedDocument(chatId, linked, doc);
 }
 
+/**
+ * Copies one plain message to the Voyage channel inbound endpoint. Only called when VOYAGE_INBOUND_URL is set.
+ * Failures are swallowed: the Telegram reply path never waits on, or fails because of, this copy.
+ */
+async function forwardToVoyageChannel(userId, text) {
+  try {
+    const res = await fetch(VOYAGE_INBOUND_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ userId, text }),
+      signal: AbortSignal.timeout(5_000)
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function handleMessage(msg) {
   const chatId = msg.chat?.id;
   const tgUser = msg.from;
   if (!chatId || !tgUser) return;
 
   const text = String(msg.text ?? '').trim();
+  // Commands are not forwarded: a command can carry a pairing code.
+  if (VOYAGE_INBOUND_URL && text && !text.startsWith('/')) void forwardToVoyageChannel(String(tgUser.id), text);
 
   // Commands (/start, /pair, /whoami, /unlink, /status, /card, /log, /align, /help, /capabilities)
   if (text.startsWith('/')) {

@@ -11,7 +11,7 @@ const source = join(import.meta.dirname, '..', 'apps', 'health-web', 'src');
 
 const coreModules = [
   'trackers.ts', 'table-goals.ts', 'table-settings.ts', 'table-query.ts', 'calculation-run.ts',
-  'goal-forecast.ts', 'blocks.ts', 'routines.ts', 'core-ingest.ts'
+  'goal-forecast.ts', 'blocks.ts', 'routines.ts', 'core-ingest.ts', 'core-read.ts'
 ];
 
 const layerTwoModules = [

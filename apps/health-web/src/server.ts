@@ -56,6 +56,7 @@ import {
   CoreIngestError, createDeviceToken, createDeviceTokenInput, deviceIngestInput, ingestDeviceEvent,
   listDeviceTokens, revokeDeviceToken, verifyDeviceToken
 } from './core-ingest.js';
+import { isCoreReadRoute, runCoreRead } from './core-read.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, DAILY_SECTIONS, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
 import { buildTodayHomeForUser, quickRepeatLast } from './today-home.js';
 import { sanitizeConnectedIntegrations } from './chat-context.js';
@@ -1332,6 +1333,18 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return coreError(error);
       }
     }
+    if (mode === 'personal' && isCoreReadRoute(req.method ?? '', url.pathname) && typeof authorization === 'string' && authorization.startsWith('Bearer vnt_dev_')) {
+      const presented = /^Bearer (vnt_dev_[a-f0-9]{64})$/.exec(authorization)?.[1];
+      const verified = presented ? await verifyDeviceToken(pool, presented) : null;
+      if (!verified) return json(401, { error: 'Device token is missing, invalid or revoked.' });
+      const parsedBody = req.method === 'POST' ? await body(req, 4096).catch(() => null) : undefined;
+      const result = await runCoreRead(
+        pool,
+        { workspace: verified.workspace, owner: verified.owner, device: verified.device },
+        { pathname: url.pathname, search: url.searchParams, body: parsedBody }
+      );
+      return json(result.status, result.body);
+    }
     const session = cookieLive ? sessions.get(cookieLive) : cookieDevice?.record ?? device?.record ?? sessions.get(key);
     if (!session || session.expiresAt <= Date.now()) {
       if (url.pathname === '/api/v1/siri/voice') {
@@ -1366,6 +1379,15 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       } catch (error) {
         return coreError(error);
       }
+    }
+    if (mode === 'personal' && isCoreReadRoute(req.method ?? '', url.pathname)) {
+      const parsedBody = req.method === 'POST' ? await body(req, 4096).catch(() => null) : undefined;
+      const result = await runCoreRead(
+        pool,
+        { workspace: session.workspace, owner: session.username },
+        { pathname: url.pathname, search: url.searchParams, body: parsedBody }
+      );
+      return json(result.status, result.body);
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/connectors/catalog') {
       return json(200, readConnectorCatalog());

@@ -145,7 +145,7 @@ export type ConversationTurnInput = {
   /** Whether this person has any stored rolling schedule (routines). Read from the database when the turn starts. */
   hasRoutines?: boolean | undefined;
   /** Reads the next slot of one stored routine. Read only. */
-  routineNext?: ((opts: { routineId?: string; routineName?: string; slotOverride?: string }) => Promise<RoutineNextResult>) | undefined;
+  routineNext?: ((opts: { routineId?: string; routineName?: string; slotOverride?: string; asOfDate?: string }) => Promise<RoutineNextResult>) | undefined;
   /** Read-only recent mail for the person. Set only when Gmail is connected. */
   readRecentMail?: ((opts: { query?: string; maxResults?: number }) => Promise<MailSummary[]>) | undefined;
   /** Uploaded document previews waiting to be saved for this person. */
@@ -1243,7 +1243,8 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       const result = await input.routineNext({
         ...(args.id ? { routineId: args.id } : {}),
         ...(args.name ? { routineName: args.name } : {}),
-        ...(args.slot ? { slotOverride: args.slot } : {})
+        ...(args.slot ? { slotOverride: args.slot } : {}),
+        asOfDate: input.day.localDate
       });
       return { summary: `${describeRoutineNext(result)}\nRead only; nothing was changed.` };
     } catch {

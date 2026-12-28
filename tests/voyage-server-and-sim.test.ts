@@ -79,12 +79,12 @@ function capabilityOf(kind: string, risk?: string) {
 }
 
 describe('seed data', () => {
-  it('starts with one team, one project, five agents, eight capabilities across every kind, one work and one open escalation', () => {
+  it('starts with one team, one project, five agents, nine capabilities across every kind, one work and one open escalation', () => {
     const data = store.snapshot();
     expect(data.teams).toHaveLength(1);
     expect(data.projects).toHaveLength(1);
     expect(data.agents).toHaveLength(5);
-    expect(data.capabilities).toHaveLength(8);
+    expect(data.capabilities).toHaveLength(9);
     expect(new Set(data.capabilities.map(cap => cap.kind))).toEqual(new Set(['builtin_tool', 'mcp_server', 'command', 'local_daemon']));
     expect(data.capabilities.some(cap => cap.risk === 'write')).toBe(true);
     expect(data.capabilities.some(cap => cap.kind === 'local_daemon' && cap.heartbeatTtlSec === 60)).toBe(true);

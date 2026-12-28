@@ -1,8 +1,10 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
+import { CapabilityVerb, invokeCapability } from './capability-client.js';
+import { ChannelQueue } from './channel-queue.js';
 import { runSimulatedWorkScenario } from './sim-runner.js';
 import { EscalationDecision, SANDBOX_ACTORS, VoyageError, type VoyageStore } from './voyage-store.js';
 
@@ -18,7 +20,11 @@ export interface VoyageServerOptions {
   publicDir: string;
   /** Shared secret for daemon heartbeats. When missing or empty, every heartbeat is refused. */
   daemonToken?: string;
+  /** Channel message queues. A new empty queue is made when none is given. */
+  channels?: ChannelQueue;
 }
+
+type ResolvedOptions = VoyageServerOptions & { channels: ChannelQueue };
 
 const MAX_BODY_BYTES = 64 * 1024;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
@@ -62,6 +68,21 @@ const AccessBody = z.strictObject({
   simulate: z.boolean().optional()
 });
 const ResolveBody = z.strictObject({ decision: EscalationDecision });
+const InvokeBody = z.strictObject({
+  agentId: z.string().min(1),
+  capabilityId: z.string().min(1),
+  verb: CapabilityVerb,
+  args: z.record(z.string().min(1).max(120), z.unknown()).optional()
+});
+const ChannelId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'channel id is lower-case letters, digits and hyphens');
+const ChannelInboundBody = z.strictObject({
+  userId: z.string().min(1).max(120),
+  text: z.string().min(1).max(4000),
+  attachments: z
+    .array(z.strictObject({ name: z.string().min(1).max(200), type: z.string().min(1).max(120), size: z.number().int().min(0).optional() }))
+    .max(10)
+    .optional()
+});
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -77,6 +98,7 @@ interface Reply {
 interface Context {
   req: IncomingMessage;
   store: VoyageStore;
+  channels: ChannelQueue;
   daemonToken?: string;
   params: string[];
 }
@@ -151,20 +173,63 @@ const ROUTES: Route[] = [
     method: 'POST',
     pattern: /^\/api\/voyage\/sim\/run$/,
     run: ({ store }) => ({ status: 200, body: runSimulatedWorkScenario(store) })
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/voyage\/capabilities\/invoke$/,
+    run: async ({ req, store }) => {
+      const body = InvokeBody.parse(await readJson(req));
+      return { status: 200, body: await invokeCapability(store, body) };
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/voyage\/v1\/channels\/([^/]+)\/inbound$/,
+    run: async ({ req, store, channels, params }) => {
+      const channelId = ChannelId.parse(params[0]!);
+      const body = ChannelInboundBody.parse(await readJson(req));
+      channels.assertRoom('inbound', channelId);
+      const messageId = `msg-${randomUUID().slice(0, 12)}`;
+      store.recordChannelInbound({
+        channelId,
+        messageId,
+        userId: body.userId,
+        chars: body.text.length,
+        attachments: body.attachments?.length ?? 0
+      });
+      channels.pushInbound({
+        id: messageId,
+        channelId,
+        userId: body.userId,
+        text: body.text,
+        attachments: body.attachments ?? [],
+        at: store.now().toISOString()
+      });
+      return { status: 200, body: { ok: true, messageId, channelId, reply: 'Received by harness' } };
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/voyage\/v1\/channels\/([^/]+)\/outbound$/,
+    run: ({ channels, params }) => {
+      const channelId = ChannelId.parse(params[0]!);
+      return { status: 200, body: { ok: true, channelId, messages: channels.drainOutbound(channelId) } };
+    }
   }
 ];
 
 export function createVoyageServer(options: VoyageServerOptions): Server {
   const publicDir = resolve(options.publicDir);
+  const resolved: ResolvedOptions = { ...options, channels: options.channels ?? new ChannelQueue() };
   return createServer((req, res) => {
-    void handle(req, res, options, publicDir).catch(error => {
+    void handle(req, res, resolved, publicDir).catch(error => {
       if (!res.headersSent) sendError(res, error);
       else res.end();
     });
   });
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, options: VoyageServerOptions, publicDir: string): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, options: ResolvedOptions, publicDir: string): Promise<void> {
   if (!isLoopbackHost(req.headers.host) || !isLoopbackOrigin(req.headers.origin)) {
     return sendJson(res, 403, { error: 'only the local screen may use this server' });
   }
@@ -175,7 +240,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, options: Voyage
   return serveApi(req, res, url.pathname, method, options);
 }
 
-async function serveApi(req: IncomingMessage, res: ServerResponse, pathname: string, method: string, options: VoyageServerOptions): Promise<void> {
+async function serveApi(req: IncomingMessage, res: ServerResponse, pathname: string, method: string, options: ResolvedOptions): Promise<void> {
   if (method === 'POST' && !isJsonRequest(req)) {
     return sendJson(res, 415, { error: 'send JSON with content-type application/json' });
   }
@@ -186,7 +251,13 @@ async function serveApi(req: IncomingMessage, res: ServerResponse, pathname: str
     pathMatched = true;
     if (route.method !== method) continue;
     const params = match.slice(1).map(decodePathPart);
-    const reply = await route.run({ req, store: options.store, ...(options.daemonToken !== undefined ? { daemonToken: options.daemonToken } : {}), params });
+    const reply = await route.run({
+      req,
+      store: options.store,
+      channels: options.channels,
+      ...(options.daemonToken !== undefined ? { daemonToken: options.daemonToken } : {}),
+      params
+    });
     return sendJson(res, reply.status, reply.body);
   }
   if (pathMatched) return sendJson(res, 405, { error: 'method not allowed' });

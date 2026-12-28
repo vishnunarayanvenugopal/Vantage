@@ -222,6 +222,16 @@ export class VoyageStore {
     });
   }
 
+  /**
+   * Audits one inbound channel message. The audit keeps the message id and sizes, never the text, so the log
+   * does not become a copy of what people send.
+   */
+  recordChannelInbound(input: { channelId: string; messageId: string; userId: string; chars: number; attachments: number }): void {
+    this.mutate((draft, now) => {
+      audit(draft, now, { actor: 'human', action: 'channel.inbound', payload: { ...input } });
+    });
+  }
+
   upsertAgent(input: {
     id?: string | undefined;
     projectId: string;

@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { getMicroSprintOverview } from './micro-sprint.js';
 import { dispatchNotificationToChannels } from './reminder-notifications.js';
 import { selectTrackerEntries } from './store-adapter.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { listTrackers, trackerContract } from './trackers.js';
 
@@ -181,7 +181,7 @@ export async function extractBehaviouralSignals(
     }
 
     const storedGoals = await listGoals(pool, workspace, owner, tr.id).catch(() => [] as TableGoal[]);
-    const dayGoals = [...storedGoals, ...limitsAsGoals(contract)].filter(g => Boolean(g.field) && g.period === 'day');
+    const dayGoals = resolveEffectiveGoals(storedGoals, contract).filter(g => Boolean(g.field) && g.period === 'day');
     if (!dayGoals.length) continue;
 
     const tableRows: TableRow[] = stored.map(e => ({

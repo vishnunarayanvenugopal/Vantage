@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { calculationSeries, daysEnding, type CalculationInput, type SourceRow } from './calculation-run.js';
 import { profileValueMap, readProfile } from './profile-read.js';
 import { selectTrackerEntries } from './store-adapter.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { readTableSettings, type SettingsCalculation } from './table-settings.js';
 import { listTrackers, trackerContract, type TrackerContract, type TrackerField } from './trackers.js';
@@ -52,6 +52,18 @@ export type GoalForecastResult = {
 };
 
 const numericFieldTypes = new Set<string>(['number', 'count', 'duration', 'money', 'percent', 'rating']);
+
+/** A confident ETA needs at least this many observed days and a trend that explains enough of the spread. */
+export const MIN_TREND_DAYS = 7;
+export const MIN_TREND_R2 = 0.15;
+
+/**
+ * A day goal whose declared measure is a sum is a daily total, checked once for the anchor day.
+ * Every other goal reads a series. The route follows the declared measure, never how many rows the day has.
+ */
+export function goalUsesDailyTotal(goal: Pick<TableGoal, 'period' | 'measure'>): boolean {
+  return goal.period === 'day' && goal.measure === 'sum';
+}
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -153,10 +165,13 @@ export function computeForecastFromSeries(input: {
   targetValue: number;
   targetHigh?: number | null | undefined;
   anchorDate: string;
+  /** The declared measure of the series. A sum series is daily totals; the anchor day's total is still filling in. */
+  measure?: 'sum' | 'average' | 'latest';
   points: readonly DailyPoint[];
 }): GoalForecastResult | null {
   const cleanPoints = input.points
     .filter(p => /^\d{4}-\d{2}-\d{2}$/.test(p.day) && p.day <= input.anchorDate && Number.isFinite(p.value))
+    .filter(p => !(input.measure === 'sum' && p.day === input.anchorDate))
     .sort((a, b) => a.day.localeCompare(b.day));
 
   if (!cleanPoints.length) return null;
@@ -330,6 +345,39 @@ export function computeForecastFromSeries(input: {
     };
   }
 
+  // Noise and plateau gate: no confident ETA from too few days, or from a line that explains little of the spread.
+  const noiseStatus: GoalForecastStatus | null =
+    cleanPoints.length < MIN_TREND_DAYS ? 'insufficient_data'
+      : primaryTrend.rSquared < MIN_TREND_R2 ? 'steady'
+        : null;
+  if (noiseStatus) {
+    return {
+      tableName: input.tableName,
+      label: input.label,
+      fieldOrFormula: input.fieldOrFormula,
+      unit: input.unit,
+      comparator: input.comparator,
+      period: input.period,
+      currentValue,
+      targetValue: input.targetValue,
+      targetHigh,
+      remainingAbs,
+      velocityPerDay: round3(velocityPerDay),
+      velocityPerWeek,
+      velocity14dPerWeek: v14Wk,
+      velocity28dPerWeek: v28Wk,
+      rSquared,
+      observedDays: cleanPoints.length,
+      status: noiseStatus,
+      etaDate: null,
+      daysRemaining: null,
+      coneEarlyDate: null,
+      coneLateDate: null,
+      progressRatio: round2(progressRatio),
+      points: cleanPoints.slice(-30)
+    };
+  }
+
   const rawDays = Math.ceil(remainingAbs / Math.abs(velocityPerDay));
   if (rawDays > 1460) {
     return {
@@ -479,10 +527,7 @@ export async function computeWorkspaceGoalForecasts(
 
     const settings = await readTableSettings(pool, workspace, owner, tracker.id).catch(() => undefined);
     const storedGoals = await listGoals(pool, workspace, owner, tracker.id).catch(() => [] as TableGoal[]);
-    const combinedGoals: Array<Partial<TableGoal> & Pick<TableGoal, 'comparator' | 'value' | 'period'>> = [
-      ...storedGoals,
-      ...limitsAsGoals(contract)
-    ];
+    const combinedGoals = resolveEffectiveGoals(storedGoals, contract);
 
     const seenKeys = new Set<string>();
     for (const g of combinedGoals) {
@@ -495,7 +540,7 @@ export async function computeWorkspaceGoalForecasts(
         if (!fObj || !numericFieldTypes.has(fObj.type)) continue;
 
         // Evaluate daily goal if period === 'day' and measure === 'sum' (additive daily intake/activity)
-        const isAdditiveDaily = g.period === 'day' && (g.measure === 'sum' || todayRows.length > 1);
+        const isAdditiveDaily = goalUsesDailyTotal(g);
         if (isAdditiveDaily) {
           const parsedGoal = tableGoal.safeParse({
             ...g,
@@ -541,6 +586,7 @@ export async function computeWorkspaceGoalForecasts(
             targetValue: g.value,
             targetHigh: g.valueHigh,
             anchorDate,
+            ...(g.measure ? { measure: g.measure } : {}),
             points: series
           });
           if (fc) forecasts.push(fc);

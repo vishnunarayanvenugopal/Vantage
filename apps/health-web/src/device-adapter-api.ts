@@ -7,7 +7,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { Pool } from 'pg';
 import { loadSettingsPage } from './page-from-settings.js';
 import type { PageSpec } from './page-spec.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { readTableSettings } from './table-settings.js';
 import {
@@ -214,10 +214,7 @@ export async function readGenericWorkspaceSnapshot(
       .map(entry => ({ id: entry.id, values: entry.values ?? {} }));
 
     const storedGoals = await listGoals(pool, workspace, owner, tracker.id).catch(() => [] as TableGoal[]);
-    const rawGoals: Array<Partial<TableGoal> & Pick<TableGoal, 'comparator' | 'value' | 'period'>> = [
-      ...storedGoals,
-      ...limitsAsGoals(contract)
-    ];
+    const rawGoals: Array<Partial<TableGoal> & Pick<TableGoal, 'comparator' | 'value' | 'period'>> = resolveEffectiveGoals(storedGoals, contract);
     const evaluatedGoals: GenericEvaluatedGoal[] = [];
     const seenGoalKeys = new Set<string>();
 

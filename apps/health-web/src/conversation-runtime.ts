@@ -46,7 +46,7 @@ import { roomReply } from './room-left.js';
 import { columnForPhrase, splitAcrossTables } from './split-across-tables.js';
 import { runTableQuery, tableQueryRequest, type TableRow } from './table-query.js';
 import { describeRoutineNext, type RoutineNextResult } from './routines.js';
-import { evaluateGoal, limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, type TableGoal } from './table-goals.js';
 import { calculationStarters, formulaLibrary, runFormula } from './table-formulas.js';
 import { profileValueMap, readProfile } from './profile-read.js';
 import { runLegoFind } from './lego-find.js';
@@ -3445,10 +3445,9 @@ async function queryPage(
     const plainDay = Boolean(request.from && request.from === request.to && !request.groupBy?.length && !request.measures?.length && !request.where?.length);
     if (plainDay && stored) return (await settingsUi(input, trackerId, request.from ?? input.day.localDate, 'day', stored)).ui;
     const goals = await listGoals(input.pool, input.workspace, input.owner, trackerId).catch(() => [] as TableGoal[]);
-    const page = pageFromQuery(contract, request, result, [
-      ...goals.filter(goal => goal.field).map(goal => ({ field: goal.field, value: goal.value })),
-      ...limitsAsGoals(contract).map(goal => ({ field: goal.field, value: goal.value }))
-    ]);
+    const page = pageFromQuery(contract, request, result, resolveEffectiveGoals(goals, contract)
+      .filter(goal => goal.field)
+      .map(goal => ({ field: goal.field, value: goal.value })));
     const data = await executePageSpec(page, input.day, input.router, input.context, { registered: input.registered, pool: input.pool, workspace: input.workspace, owner: input.owner });
     return { kind: 'page', mode: 'inline', pageSpec: page, data, day: input.day };
   } catch {

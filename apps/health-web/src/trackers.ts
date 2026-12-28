@@ -52,6 +52,7 @@ export type TrackerRevision =
   | { add: TrackerField }
   | { remove: string }
   | { limit: TrackerLimitChange }
+  | { unlimit: string }
   | { convert: TrackerFieldConvert }
   | { choices: TrackerChoiceChange };
 export const trackerField = z.strictObject({
@@ -125,6 +126,20 @@ export function setFieldLimit(contract: TrackerContract, change: TrackerLimitCha
   if (!target) throw new Error(`No field named ${change.field}.`);
   const limit = fieldLimit.parse({ value: change.value, direction: change.direction, period: change.period });
   const fields = contract.fields.map(field => field.name === change.field ? { ...field, limit } : field);
+  return trackerContract.parse({ ...contract, fields });
+}
+
+/** Remove a field's limit. Used when a goal on that field replaces the limit, so the old limit cannot come back. */
+export function clearFieldLimit(contract: TrackerContract, field: string): TrackerContract {
+  const target = contract.fields.find(item => item.name === field);
+  if (!target) throw new Error(`No field named ${field}.`);
+  if (!target.limit) return contract;
+  const fields = contract.fields.map(item => {
+    if (item.name !== field) return item;
+    const cleared = { ...item };
+    delete cleared.limit;
+    return cleared;
+  });
   return trackerContract.parse({ ...contract, fields });
 }
 
@@ -896,8 +911,9 @@ export async function reviseTracker(
   const next = 'add' in revision ? addField(contract, revision.add)
     : 'remove' in revision ? removeField(contract, revision.remove)
       : 'limit' in revision ? setFieldLimit(contract, revision.limit)
-        : 'choices' in revision ? setFieldChoices(contract, revision.choices)
-          : contractForConvert(contract, revision.convert);
+        : 'unlimit' in revision ? clearFieldLimit(contract, revision.unlimit)
+          : 'choices' in revision ? setFieldChoices(contract, revision.choices)
+            : contractForConvert(contract, revision.convert);
   const id = randomUUID();
   const version = Number(current.version) + 1;
   await insertTrackerContract(pool, workspace, owner, {

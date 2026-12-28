@@ -68,6 +68,8 @@ describe('platform intelligence & generic capabilities', () => {
       targetValue: 100,
       anchorDate: '2026-12-25',
       points: [
+        // Seven days, so the trend is confident enough for an ETA (see MIN_TREND_DAYS in goal-forecast.ts).
+        { day: '2026-12-13', value: 320 },
         { day: '2026-12-15', value: 300 },
         { day: '2026-12-17', value: 280 },
         { day: '2026-12-19', value: 260 },

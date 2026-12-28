@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { cleanDisplayNameFromUsername } from './location-sharing.js';
 import { dispatchNotificationToChannels } from './reminder-notifications.js';
 import { selectTrackerEntries } from './store-adapter.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { listTrackers, trackerContract } from './trackers.js';
 
@@ -212,7 +212,7 @@ export async function buildOwnerSharedSnapshot(
     const recTime = timeF && latest.values?.[timeF] != null ? String(latest.values[timeF]) : null;
 
     const storedGoals = await listGoals(pool, ownerWorkspace, ownerUsername, tr.id).catch(() => [] as TableGoal[]);
-    const allGoals = [...storedGoals, ...limitsAsGoals(contract)];
+    const allGoals = resolveEffectiveGoals(storedGoals, contract);
     const tableRows: TableRow[] = stored.map(e => ({
       id: e.id,
       at: e.occurredAt instanceof Date ? e.occurredAt.toISOString() : String(e.occurredAt),

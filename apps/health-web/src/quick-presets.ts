@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { selectTrackerEntries } from './store-adapter.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { readTableSettings } from './table-settings.js';
 import {
@@ -446,7 +446,7 @@ export async function executeQuickPreset(
 
   // Evaluate updated daily goals for instant feedback bar
   const storedGoals = await listGoals(pool, workspace, owner, tr.id).catch(() => [] as TableGoal[]);
-  const combinedGoals = [...storedGoals, ...limitsAsGoals(contract)].filter(g => g.field && g.period === 'day');
+  const combinedGoals = resolveEffectiveGoals(storedGoals, contract).filter(g => g.field && g.period === 'day');
   const recentRows = await selectTrackerEntries(pool, workspace, owner, tr.name, '1970-01-01T00:00:00.000Z', 120).catch(
     () => []
   );

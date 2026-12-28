@@ -2,7 +2,7 @@
 
 import type { Pool } from 'pg';
 import { measureId } from './measures.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { readTableSettings } from './table-settings.js';
 import {
@@ -102,7 +102,7 @@ export async function roomReply(
   for (const tracker of ranked) {
     const contract = trackerContract.parse({ name: tracker.name, timeField: tracker.timeField, fields: tracker.fields });
     const storedGoals = await listGoals(pool, workspace, owner, tracker.id).catch(() => [] as TableGoal[]);
-    const goals = [...storedGoals, ...limitsAsGoals(contract)];
+    const goals = resolveEffectiveGoals(storedGoals, contract);
     if (!goals.length) continue;
     const { selectTrackerEntries } = await import('./store-adapter.js');
     const stored = await selectTrackerEntries(pool, workspace, owner, tracker.name, '1970-01-01T00:00:00.000Z', 500);

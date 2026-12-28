@@ -446,7 +446,8 @@ describe('generic multi-channel reminders and notification outbox', () => {
     expect(vp.tableName).toBe('Reading');
     const pagesMetric = vp.metrics.find(m => m.field === 'pages');
     expect(pagesMetric?.valueDisplay).toBe('48 p');
-    expect(pagesMetric?.deltaDisplay).toBe('↑ +12 p');
+    // The pages limit is a day-total goal, so the card judges the day's total (48) and shows this entry as its +delta.
+    expect(pagesMetric?.deltaDisplay).toBe('+48 p');
     expect(pagesMetric?.avg7Display).toBe('42 p');
     expect(pagesMetric?.deltaTone).toBe('good');
 

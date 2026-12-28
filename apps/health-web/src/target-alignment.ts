@@ -7,7 +7,7 @@ import { selectTrackerEntries } from './store-adapter.js';
 import { evaluateGoal, listGoals, removeGoal, saveGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { readTableSettings } from './table-settings.js';
-import { listTrackers, saveEntry, trackerContract } from './trackers.js';
+import { listTrackers, reviseTracker, saveEntry, trackerContract } from './trackers.js';
 
 /**
  * Generic Target Evaluation & Objective-Based Parameter Alignment Engine.
@@ -497,6 +497,25 @@ export async function evaluateWorkspaceTargets(options: {
   return proposal;
 }
 
+/**
+ * A realigned goal on a field replaces that field's limit. Clear the limit in the table's contract first,
+ * so the old limit cannot come back as a second target. Returns the table id the goal should be saved under.
+ */
+async function clearShadowedLimit(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  tableName: string,
+  field: string,
+  fallbackTableId: string
+): Promise<string> {
+  const trackers = await listTrackers(pool, workspace, owner).catch(() => []);
+  const current = trackers.find(t => t.name.toLowerCase() === tableName.toLowerCase());
+  if (!current || !current.fields.some(f => f.name === field && f.limit)) return fallbackTableId;
+  const revised = await reviseTracker(pool, workspace, owner, current.name, { unlimit: field });
+  return revised.id;
+}
+
 export async function applyTargetAlignmentProposal(options: {
   pool: Pool;
   workspace: string;
@@ -535,10 +554,13 @@ export async function applyTargetAlignmentProposal(options: {
       if (ch.kind === 'update_goal' && ch.goalId) {
         await removeGoal(options.pool, options.workspace, options.owner, ch.goalId).catch(() => undefined);
       }
+      const tableId = ch.field
+        ? await clearShadowedLimit(options.pool, options.workspace, options.owner, ch.tableName, ch.field, ch.trackerId)
+        : ch.trackerId;
       await saveGoal(options.pool, {
         workspace: options.workspace,
         owner: options.owner,
-        table: ch.trackerId,
+        table: tableId,
         ...(ch.field ? { field: ch.field } : {}),
         ...(ch.formula ? { formula: ch.formula } : {}),
         comparator: ch.comparator,

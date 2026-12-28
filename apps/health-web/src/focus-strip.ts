@@ -10,8 +10,8 @@ import { profileValueMap, readProfile } from './profile-read.js';
 import {
   evaluateGoal,
   goalSatisfied,
-  limitsAsGoals,
   listGoals,
+  resolveEffectiveGoals,
   tableGoal,
   type GoalRelation,
   type TableGoal
@@ -184,7 +184,7 @@ export async function readTodayFocusStrip(
     const contract = parsedContract.data;
 
     const trackerGoals = allStoredGoals.filter(g => g.table === tracker.id);
-    const mergedCandidates = [...trackerGoals, ...limitsAsGoals(contract)];
+    const mergedCandidates = resolveEffectiveGoals(trackerGoals, contract);
     const relevant = mergedCandidates.filter(
       g => (Boolean(g.field) || Boolean(g.formula)) && isSupportedPeriod(g.period)
     );

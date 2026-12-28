@@ -31,7 +31,9 @@ export const tableGoal = z.strictObject({
   endDate: day.optional(),
   measure: z.enum(['sum', 'average', 'latest']).optional(),
   note: z.string().max(500).optional(),
-  createdAt: z.string().min(1)
+  createdAt: z.string().min(1),
+  /** Where a resolved goal came from (see resolveEffectiveGoals). Set in memory only; never written to the store. */
+  source: z.enum(['goal', 'limit']).optional()
 }).superRefine((goal, ctx) => {
   if (!goal.field && !goal.formula) ctx.addIssue({ code: 'custom', message: 'a goal needs a field or a formula id' });
   if (goal.field && goal.formula) ctx.addIssue({ code: 'custom', message: 'a goal names a field or a formula id, not both' });
@@ -181,6 +183,31 @@ export function limitsAsGoals(contract: TrackerContract): Array<Omit<TableGoal, 
     });
   }
   return goals;
+}
+
+export type GoalProvenance = NonNullable<TableGoal['source']>;
+
+/** A goal as the readers use it, tagged with where it came from. Limits carry no id, table or creation time. */
+export type EffectiveGoal = Partial<TableGoal> & Pick<TableGoal, 'comparator' | 'value' | 'period'> & { source: GoalProvenance };
+
+function goalIdentityKey(goal: Partial<TableGoal>): string {
+  const filterKey = goal.filter?.length ? JSON.stringify(goal.filter) : '';
+  return `${goal.field ?? ''}|${goal.formula ?? ''}|${goal.period ?? ''}|${goal.groupBy ?? ''}|${filterKey}`;
+}
+
+/**
+ * The one list of goals a table's readers use: stored goals, plus each field limit that no stored goal already covers.
+ * A stored goal with the same field, formula, period, group and filter wins over the limit, so a limit that was
+ * replaced by a goal never reappears. Stored goals come back in their stored order.
+ */
+export function resolveEffectiveGoals(storedGoals: readonly TableGoal[], contract: TrackerContract): EffectiveGoal[] {
+  const resolved: EffectiveGoal[] = storedGoals.map(goal => ({ ...goal, source: 'goal' as const }));
+  const covered = new Set(resolved.map(goalIdentityKey));
+  for (const limit of limitsAsGoals(contract)) {
+    if (covered.has(goalIdentityKey(limit))) continue;
+    resolved.push({ ...limit, source: 'limit' });
+  }
+  return resolved;
 }
 
 export function evaluateGoal(contract: TrackerContract, rows: TableRow[], goal: TableGoal, today: string): GoalEvaluation {

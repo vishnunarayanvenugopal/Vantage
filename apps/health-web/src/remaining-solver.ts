@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { selectTrackerEntries } from './store-adapter.js';
-import { evaluateGoal, limitsAsGoals, listGoals, tableGoal, type TableGoal } from './table-goals.js';
+import { evaluateGoal, listGoals, resolveEffectiveGoals, tableGoal, type TableGoal } from './table-goals.js';
 import type { TableRow } from './table-query.js';
 import { readTableSettings } from './table-settings.js';
 import {
@@ -169,7 +169,7 @@ export async function solveRemainingDailyTargets(
   for (const tr of trackers) {
     const contract = trackerContract.parse({ name: tr.name, timeField: tr.timeField, fields: tr.fields });
     const storedGoals = await listGoals(pool, workspace, owner, tr.id).catch(() => [] as TableGoal[]);
-    const dayGoals = [...storedGoals, ...limitsAsGoals(contract)].filter(
+    const dayGoals = resolveEffectiveGoals(storedGoals, contract).filter(
       g => Boolean(g.field) && g.period === 'day' && contract.fields.some(f => f.name === g.field && numericTypes.has(f.type))
     );
     if (dayGoals.length > 0) {

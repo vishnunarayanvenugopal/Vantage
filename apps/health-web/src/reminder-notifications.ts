@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { dateInZone, shiftDate } from '@life-os/health-contracts';
 import { cleanSpeechText, sendAlexaOutboundSpeech } from './alexa-bridge.js';
 import { selectTrackerEntries } from './store-adapter.js';
-import { limitsAsGoals, listGoals, type TableGoal } from './table-goals.js';
+import { listGoals, resolveEffectiveGoals, type TableGoal } from './table-goals.js';
 import { evaluateFamilyCareOnEntry } from './family-care.js';
 import { listTrackers, trackerContract } from './trackers.js';
 
@@ -1841,7 +1841,7 @@ export async function notifySyncedTableEntry(
   });
 
   const storedGoals = await listGoals(pool, workspace, owner, tracker.id).catch(() => [] as TableGoal[]);
-  const allGoals = [...storedGoals, ...limitsAsGoals(contract)];
+  const allGoals = resolveEffectiveGoals(storedGoals, contract);
   const goalByField = new Map<string, Partial<TableGoal> & Pick<TableGoal, 'comparator' | 'value' | 'period'>>();
   for (const g of allGoals) {
     if (g.field && !goalByField.has(g.field)) {
@@ -1865,7 +1865,24 @@ export async function notifySyncedTableEntry(
     const num = Number(rawVal);
     if (!Number.isFinite(num)) continue;
     const unit = f.unit ?? '';
-    const valueDisplay = formatMetricNumber(num, unit);
+    const g = goalByField.get(f.name);
+    // A day goal on a sum is judged on the day's total. This entry is its contribution to that total.
+    const daySum = g?.period === 'day' && g.measure === 'sum';
+    const dayTotals = new Map<string, number>();
+    if (daySum) {
+      for (const r of stored) {
+        if (r.id === entryId) continue;
+        const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
+        const raw = r.values?.[f.name];
+        const v = Number(raw);
+        if (d && d <= recordedDate && raw !== undefined && raw !== null && raw !== '' && Number.isFinite(v)) {
+          dayTotals.set(d, (dayTotals.get(d) ?? 0) + v);
+        }
+      }
+      dayTotals.set(recordedDate, (dayTotals.get(recordedDate) ?? 0) + num);
+    }
+    const judged = daySum ? dayTotals.get(recordedDate) ?? num : num;
+    const valueDisplay = formatMetricNumber(judged, unit);
 
     // Per-field lookback: find the most recent prior entry that ACTUALLY contains this field
     // (avoids blank deltas when the immediately previous entry was a partial reading)
@@ -1876,7 +1893,12 @@ export async function notifySyncedTableEntry(
 
     let delta: number | null = null;
     let deltaDisplay = '';
-    if (prevFieldRow) {
+    if (daySum) {
+      delta = round2(num);
+      if (delta === 0) deltaDisplay = '→ 0';
+      else if (delta > 0) deltaDisplay = `+${formatMetricNumber(delta, unit)}`;
+      else deltaDisplay = `↓ ${formatMetricNumber(delta, unit)}`;
+    } else if (prevFieldRow) {
       const prevNum = Number(prevFieldRow.values[f.name]);
       if (Number.isFinite(prevNum)) {
         delta = round2(num - prevNum);
@@ -1891,7 +1913,8 @@ export async function notifySyncedTableEntry(
       }
     }
 
-    // Build chronological daily sparkline (up to 10 most recent distinct days) + 7-day rolling mean
+    // Build chronological daily sparkline (up to 10 most recent distinct days) + 7-day rolling mean.
+    // A day-sum field uses each day's total; any other field uses one reading per day.
     const allByDay = new Map<string, number>();
     for (const r of stored) {
       const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
@@ -1901,25 +1924,29 @@ export async function notifySyncedTableEntry(
       }
     }
     allByDay.set(recordedDate, num);
-    const orderedDays = [...allByDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const perDay = daySum ? dayTotals : allByDay;
+    const orderedDays = [...perDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
     const sparkline = orderedDays.slice(-10).map(([, v]) => round2(v));
 
     const byDay7 = new Map<string, number>();
-    for (const r of window7Rows) {
-      const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
-      const v = Number(r.values?.[f.name]);
-      if (d && Number.isFinite(v) && !byDay7.has(d)) {
-        byDay7.set(d, v);
+    if (daySum) {
+      for (const [d, total] of dayTotals) if (d >= windowStart7) byDay7.set(d, total);
+    } else {
+      for (const r of window7Rows) {
+        const d = String(r.values?.[contract.timeField] ?? '').slice(0, 10);
+        const v = Number(r.values?.[f.name]);
+        if (d && Number.isFinite(v) && !byDay7.has(d)) {
+          byDay7.set(d, v);
+        }
       }
+      byDay7.set(recordedDate, num);
     }
-    byDay7.set(recordedDate, num);
     let avg7Display = '';
     if (byDay7.size >= 2) {
       const mean = round2([...byDay7.values()].reduce((acc, v) => acc + v, 0) / byDay7.size);
       avg7Display = formatMetricNumber(mean, unit);
     }
 
-    const g = goalByField.get(f.name);
     let targetDisplay = '';
     let statusLabel = '';
     let deltaTone: 'good' | 'warn' | 'neutral' = 'neutral';
@@ -1928,51 +1955,51 @@ export async function notifySyncedTableEntry(
     if (g && typeof g.value === 'number' && Number.isFinite(g.value)) {
       if (g.comparator === 'between' && typeof g.valueHigh === 'number') {
         targetDisplay = `${round2(g.value)}–${round2(g.valueHigh)}${unit ? ' ' + unit : ''}`;
-        const inBand = num >= g.value && num <= g.valueHigh;
+        const inBand = judged >= g.value && judged <= g.valueHigh;
         if (inBand) {
           deltaTone = 'good';
           statusLabel = 'In Zone';
           progressRatio = 1;
-        } else if (delta !== null && ((num > g.valueHigh && delta < 0) || (num < g.value && delta > 0))) {
+        } else if (delta !== null && ((judged > g.valueHigh && delta < 0) || (judged < g.value && delta > 0))) {
           deltaTone = 'good';
           statusLabel = 'Improving';
           progressRatio =
-            num > g.valueHigh
-              ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1)))
-              : Math.max(0.2, num / Math.max(g.value, 1));
+            judged > g.valueHigh
+              ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(judged, 1)))
+              : Math.max(0.2, judged / Math.max(g.value, 1));
         } else {
           deltaTone = 'warn';
-          statusLabel = num > g.valueHigh ? 'Above Zone' : 'Below Zone';
+          statusLabel = judged > g.valueHigh ? 'Above Zone' : 'Below Zone';
           progressRatio =
-            num > g.valueHigh
-              ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(num, 1)))
-              : Math.max(0.2, num / Math.max(g.value, 1));
+            judged > g.valueHigh
+              ? Math.max(0.25, Math.min(0.95, g.valueHigh / Math.max(judged, 1)))
+              : Math.max(0.2, judged / Math.max(g.value, 1));
         }
       } else if (g.comparator === 'at-most') {
         targetDisplay = `≤ ${formatMetricNumber(g.value, unit)}`;
-        if (num <= g.value) {
+        if (judged <= g.value) {
           deltaTone = 'good';
           statusLabel = 'On Target';
         } else if (delta !== null && delta < 0) {
           deltaTone = 'good';
           statusLabel = 'Trending Down';
-        } else if (num > g.value && delta !== null && delta > 0) {
+        } else if (judged > g.value && delta !== null && delta > 0) {
           deltaTone = 'warn';
           statusLabel = 'Above Target';
         } else {
           statusLabel = 'Tracking';
         }
-        progressRatio = num <= g.value ? 1 : Math.max(0.25, Math.min(0.96, g.value / Math.max(num, 1)));
+        progressRatio = judged <= g.value ? 1 : Math.max(0.25, Math.min(0.96, g.value / Math.max(judged, 1)));
       } else {
         targetDisplay = `≥ ${formatMetricNumber(g.value, unit)}`;
-        if (num >= g.value) {
+        if (judged >= g.value) {
           deltaTone = 'good';
           statusLabel = 'Goal Met';
           progressRatio = 1;
         } else {
           deltaTone = delta !== null && delta < 0 ? 'warn' : 'neutral';
           statusLabel = delta !== null && delta > 0 ? 'Trending Up' : 'In Progress';
-          progressRatio = g.value > 0 ? Math.max(0.1, Math.min(0.98, num / g.value)) : 0.5;
+          progressRatio = g.value > 0 ? Math.max(0.1, Math.min(0.98, judged / g.value)) : 0.5;
         }
       }
     }
@@ -1981,7 +2008,7 @@ export async function notifySyncedTableEntry(
       field: f.name,
       label: f.label,
       unit,
-      value: num,
+      value: judged,
       valueDisplay,
       delta,
       deltaDisplay,

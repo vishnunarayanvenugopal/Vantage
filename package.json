@@ -99,6 +99,8 @@
     "@life-os/lego-food": "workspace:*",
     "@life-os/lego-nutrition": "workspace:*",
     "@life-os/lego-weight": "workspace:*",
+    "@life-os/personal-assistant": "workspace:*",
+    "@life-os/vantage-core": "workspace:*",
     "@life-os/voyage-contracts": "workspace:*",
     "@types/node": "22.19.0",
     "@types/pg": "^8.23.1",

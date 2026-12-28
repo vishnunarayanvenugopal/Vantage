@@ -48,7 +48,9 @@ function genericFiles(): string[] {
     'trackers.ts', 'routines.ts', 'core-ingest.ts', 'user-memory.ts', 'user-notes.ts', 'drive-vault.ts', 'drive-backup.ts', 'gmail-sync.ts', 'calendar-sync.ts', 'expiry-watchdog.ts',
     'goal-forecast.ts', 'quick-presets.ts', 'session-runner.ts', 'cross-correlations.ts', 'date-watchdog.ts', 'family-care.ts', 'reminder-notifications.ts',
     'unresolved-followup.ts', 'qr-login.ts', 'remaining-solver.ts', 'micro-sprint.ts', 'sinking-fund.ts', 'journey-logbook.ts', 'daily-rhythm.ts', 'daily-signals.ts', 'today-home.ts', 'daily-wisdom.ts', 'state-pulse-correlations.ts',
-    '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js', '../public/legos/forecast.js'
+    '../public/daily-audit-panel.js', '../public/document-import.js', '../public/onboarding-walkthrough.js', '../public/legos/regions.js', '../public/legos/forecast.js',
+    // Moved out of health-web: the guard still reads their real source, not the one-line shim left behind.
+    '../../personal-assistant/src/calendar-sync.ts', '../../personal-assistant/src/drive-oauth.ts', '../../../packages/vantage-core/src/core-events.ts'
   ];
   const matched = all.filter(file => /^page-from-.*\.ts$/.test(file) || /^table-.*\.ts$/.test(file));
   return [...new Set([...named, ...matched])].sort();

@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -53,4 +53,67 @@ describe('Core does not import Layer 2', () => {
     expect(importedModules(`const m = await import('./connector-sync.js');`)).toContain('./connector-sync.js');
     expect(importedModules(`import './siri-voice.js';`)).toContain('./siri-voice.js');
   });
+});
+
+/**
+ * Physical separation. Layer 1 (packages/vantage-core) and Layer 2 (apps/personal-assistant) are separate folders.
+ * Core must never reach an app. The voyage line is a separate product and must never reach health-web or the assistant.
+ */
+
+const repo = join(import.meta.dirname, '..');
+const corePackage = join(repo, 'packages', 'vantage-core');
+const voyageApp = join(repo, 'apps', 'voyage');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap(name => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return name === 'node_modules' ? [] : sourceFiles(full);
+    return name.endsWith('.ts') ? [full] : [];
+  });
+}
+
+/** True when an import path has a segment naming one of the forbidden trees, relative or by package name. */
+function reaches(spec: string, forbidden: string[]): boolean {
+  return spec.split('/').some(segment => forbidden.includes(segment));
+}
+
+describe('vantage-core never imports an app', () => {
+  const coreFiles = sourceFiles(join(corePackage, 'src'));
+  const forbidden = ['personal-assistant', 'health-web', 'voyage'];
+
+  it('finds the Core source files it is meant to scan', () => {
+    const names = coreFiles.map(file => relative(repo, file));
+    expect(names).toContain('packages/vantage-core/src/core-events.ts');
+    expect(names).toContain('packages/vantage-core/src/index.ts');
+  });
+
+  it('recognises a forbidden import in each form, and passes a Core import', () => {
+    expect(reaches('../../../apps/health-web/src/trackers.js', forbidden)).toBe(true);
+    expect(reaches('@life-os/personal-assistant', forbidden)).toBe(true);
+    expect(reaches('../../voyage/src/state-machine.js', forbidden)).toBe(true);
+    expect(reaches('./core-events.js', forbidden)).toBe(false);
+  });
+
+  for (const file of coreFiles) {
+    it(`${relative(repo, file)} imports no personal-assistant, health-web or voyage module`, () => {
+      const offending = importedModules(readFileSync(file, 'utf8')).filter(spec => reaches(spec, forbidden));
+      expect(offending).toEqual([]);
+    });
+  }
+});
+
+describe('voyage never imports health-web or the personal assistant', () => {
+  const voyageFiles = sourceFiles(voyageApp);
+  const forbidden = ['health-web', 'personal-assistant'];
+
+  it('finds the Voyage source files it is meant to scan', () => {
+    expect(voyageFiles.map(file => relative(repo, file))).toContain('apps/voyage/src/state-machine.ts');
+  });
+
+  for (const file of voyageFiles) {
+    it(`${relative(repo, file)} imports neither apps/health-web nor apps/personal-assistant`, () => {
+      const offending = importedModules(readFileSync(file, 'utf8')).filter(spec => reaches(spec, forbidden));
+      expect(offending).toEqual([]);
+    });
+  }
 });

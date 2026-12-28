@@ -48,6 +48,12 @@ importers:
       '@life-os/lego-weight':
         specifier: workspace:*
         version: link:packages/lego-weight
+      '@life-os/personal-assistant':
+        specifier: workspace:*
+        version: link:apps/personal-assistant
+      '@life-os/vantage-core':
+        specifier: workspace:*
+        version: link:packages/vantage-core
       '@life-os/voyage-contracts':
         specifier: workspace:*
         version: link:packages/voyage-contracts
@@ -130,6 +136,15 @@ importers:
       '@capacitor/cli':
         specifier: ^7.4.3
         version: 7.6.11(supports-color@7.2.0)
+
+  apps/personal-assistant:
+    dependencies:
+      '@life-os/vantage-core':
+        specifier: workspace:*
+        version: link:../../packages/vantage-core
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
 
   apps/sandbox-runner:
     dependencies:
@@ -248,6 +263,8 @@ importers:
       '@life-os/kernel-contracts':
         specifier: workspace:*
         version: link:../kernel-contracts
+
+  packages/vantage-core: {}
 
   packages/voyage-contracts:
     dependencies:

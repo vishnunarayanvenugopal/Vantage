@@ -24,6 +24,11 @@ const VERBS = {
 export const CapabilityVerb = z.enum(['tables.list', 'entries.query', 'entries.ingest', 'goals.evaluate', 'routines.next']);
 export type CapabilityVerb = z.infer<typeof CapabilityVerb>;
 
+/** The access a verb needs. A write verb is decided by the store as a write, never as a read. */
+export function verbAccess(verb: CapabilityVerb): 'read' | 'write' {
+  return VERBS[verb].access;
+}
+
 export type FetchLike = typeof fetch;
 
 /** The part of the store this client uses. Tests can pass a store, or anything with the same two methods. */

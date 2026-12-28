@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import { CapabilityVerb, invokeCapability } from './capability-client.js';
+import { CapabilityVerb, invokeCapability, type FetchLike } from './capability-client.js';
 import { ChannelQueue } from './channel-queue.js';
+import { PendingStore, handleVoyageChat } from './chat-gateway.js';
 import { runSimulatedWorkScenario } from './sim-runner.js';
 import { EscalationDecision, SANDBOX_ACTORS, VoyageError, type VoyageStore } from './voyage-store.js';
 
@@ -22,9 +23,11 @@ export interface VoyageServerOptions {
   daemonToken?: string;
   /** Channel message queues. A new empty queue is made when none is given. */
   channels?: ChannelQueue;
+  /** Chat gateway dependencies. Tests pass a stubbed fetch; the pending store defaults to one keyed on the store's clock. */
+  chat?: { fetchImpl?: FetchLike | undefined; pending?: PendingStore | undefined };
 }
 
-type ResolvedOptions = VoyageServerOptions & { channels: ChannelQueue };
+type ResolvedOptions = VoyageServerOptions & { channels: ChannelQueue; chat: { fetchImpl?: FetchLike | undefined; pending: PendingStore } };
 
 const MAX_BODY_BYTES = 64 * 1024;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
@@ -99,6 +102,7 @@ interface Context {
   req: IncomingMessage;
   store: VoyageStore;
   channels: ChannelQueue;
+  chat: { fetchImpl?: FetchLike | undefined; pending: PendingStore };
   daemonToken?: string;
   params: string[];
 }
@@ -209,6 +213,14 @@ const ROUTES: Route[] = [
     }
   },
   {
+    method: 'POST',
+    pattern: /^\/api\/voyage\/v1\/chat$/,
+    run: async ({ req, store, chat }) => {
+      const result = await handleVoyageChat(store, await readJson(req), chat);
+      return { status: result.status, body: result.body };
+    }
+  },
+  {
     method: 'GET',
     pattern: /^\/api\/voyage\/v1\/channels\/([^/]+)\/outbound$/,
     run: ({ channels, params }) => {
@@ -220,7 +232,12 @@ const ROUTES: Route[] = [
 
 export function createVoyageServer(options: VoyageServerOptions): Server {
   const publicDir = resolve(options.publicDir);
-  const resolved: ResolvedOptions = { ...options, channels: options.channels ?? new ChannelQueue() };
+  const pending = options.chat?.pending ?? new PendingStore(() => options.store.now().getTime());
+  const resolved: ResolvedOptions = {
+    ...options,
+    channels: options.channels ?? new ChannelQueue(),
+    chat: { fetchImpl: options.chat?.fetchImpl, pending }
+  };
   return createServer((req, res) => {
     void handle(req, res, resolved, publicDir).catch(error => {
       if (!res.headersSent) sendError(res, error);
@@ -255,6 +272,7 @@ async function serveApi(req: IncomingMessage, res: ServerResponse, pathname: str
       req,
       store: options.store,
       channels: options.channels,
+      chat: options.chat,
       ...(options.daemonToken !== undefined ? { daemonToken: options.daemonToken } : {}),
       params
     });

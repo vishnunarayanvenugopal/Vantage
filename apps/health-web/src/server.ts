@@ -25,6 +25,7 @@ import { listWeightWindow } from './storage.js';
 import { personalDomain, readPersonalJournal, savePersonalJournal } from './personal-journals.js';
 import { createComposerAgent, type AdaptiveComposer, type ConversationAgent } from './composer-agent.js';
 import { conversationTurn } from './conversation-runtime.js';
+import { delegateToVoyage, voyageAssistantUrl, voyageChatPayload } from './voyage-seam.js';
 import { starterData } from './table-setup.js';
 import { undoLastChange } from './table-apply.js';
 import { undoFieldChange } from './table-field-change.js';
@@ -4316,6 +4317,14 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       return;
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/chat') {
+      const rawChat = await body(req, 65536);
+      // Opt-in seam: only when VOYAGE_ASSISTANT_URL is set. Any failure falls through to the local chat below.
+      const voyageUrl = voyageAssistantUrl();
+      if (voyageUrl) {
+        const payload = voyageChatPayload(rawChat, session.username);
+        const delegated = payload ? await delegateToVoyage(voyageUrl, payload) : null;
+        if (delegated) return json(200, { reply: delegated.reply, pending: null, meta: { source: 'voyage', kind: delegated.kind } });
+      }
       const input = z.strictObject({
         message: z.string().trim().min(1).max(4000),
         current: z.unknown().nullable().optional(),
@@ -4325,7 +4334,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         model: z.enum(['auto', 'local']).default('auto'),
         stream: z.boolean().optional(),
         thread: z.uuid().optional()
-      }).parse(await body(req, 65536));
+      }).parse(rawChat);
       if (input.thread && !await conversationThreadOwned(pool, session.workspace, session.username, input.thread)) {
         return json(404, { error: 'That chat is not here.' });
       }

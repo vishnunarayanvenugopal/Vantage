@@ -50,6 +50,7 @@ All routes are under `/api/voyage/`. The server binds `127.0.0.1` only.
 | POST | `/access/check` | `{agentId, capabilityId, access?, path?, table?, simulate?}` | `{allowed, reason, needsGrant, simulated}` |
 | POST | `/escalations/:id/resolve` | `{decision: approve_once \| spawn_specialist \| deny}` | The escalation, the work and any new specialist id |
 | POST | `/sim/run` | `{}` | The scripted run's trace, final state and `auditValid` |
+| POST | `/v1/chat` | `{teamId, projectId, channelId, userId, text, agentId?}` | One chat message. Replies `ack`, `noop`, `read`, `proposal` (a write waiting for a `yes`), `executed`, `escalated`, `refused` or `error`. 400 lists the problem paths only; 404 when the team or project is unknown; 400 when the project is not in that team. The message text is never audited. |
 
 Every POST must send `content-type: application/json`. The server also refuses any `Host` or `Origin` that is not loopback. Together these stop a web page open in the same browser from changing state through a cross-site form.
 

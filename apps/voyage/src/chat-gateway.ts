@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { CapabilityVerb, invokeCapability, verbAccess, type FetchLike, type InvokeCapabilityResult } from './capability-client.js';
+import type { Capability, CapabilityTool } from '@life-os/voyage-contracts';
+import { findTool, invokeCapability, scopeOf, type FetchLike, type InvokeCapabilityResult } from './capability-client.js';
 import { VoyageStore, type AgentRecord, type VoyageData } from './voyage-store.js';
-import type { Capability } from '@life-os/voyage-contracts';
 
 /**
- * One chat message in, one reply out. The gateway knows shapes only: a verb is a kind of call, and the
- * capability, endpoint and token come from the stored agent and capability records.
+ * One chat message in, one reply out. The gateway knows mechanics only: an acknowledgement, a confirmation, a call
+ * to a tool the agent declares, and a plug-in parser for everything else. It knows no tool name, route or product
+ * word. A tool is a name the capability declares as data, and its method, route, access and scope come from there.
  *
  * Writes never reach a capability in the message that asks for them. A write is staged, shown back, and runs
  * only on the next yes from the same person in the same project and channel. A write that needs a grant
@@ -29,7 +30,7 @@ export interface PendingProposal {
   pendingId: string;
   agentId: string;
   capabilityId: string;
-  verb: CapabilityVerb;
+  tool: string;
   args: Record<string, unknown>;
 }
 
@@ -59,65 +60,69 @@ export class PendingStore {
     const found = this.slots.get(key);
     this.slots.delete(key);
     if (!found || found.expiresAt <= this.nowMs()) return undefined;
-    return { pendingId: found.pendingId, agentId: found.agentId, capabilityId: found.capabilityId, verb: found.verb, args: found.args };
+    return { pendingId: found.pendingId, agentId: found.agentId, capabilityId: found.capabilityId, tool: found.tool, args: found.args };
   }
 }
 
 export type Intent =
   | { kind: 'ack' }
   | { kind: 'confirm' }
-  | { kind: 'call'; verb: CapabilityVerb; args: Record<string, unknown> }
+  | { kind: 'call'; tool: string; args: Record<string, unknown> }
   | { kind: 'noop'; message: string };
+
+/** A domain or an assistant plugs in its own reading of the words. It returns a call or a clarifying reply, never a guess. */
+export type IntentParser = (text: string) => Intent;
 
 const ACK = /^(done|ok|okay|thanks|👍)[.!]*$/i;
 const CONFIRM = /^(yes|y|confirm)[.!]*$/i;
-const WRITE_START = /^(add|log|record|save)\b/i;
-const ROUTINE = /\broutines?\b|\bwhat'?s next\b/i;
-const GOAL = /\bgoals?\b/i;
-const TABLES = /\btables\b/i;
-const ENTRIES = /\b(entries|entry|rows?)\b/i;
+/** `<toolName> <jsonArgs?>`: a name made of word characters, dots and dashes, then an optional JSON object. */
+const EXPLICIT_CALL = /^([A-Za-z][\w.-]{0,119})(?:\s+(\{[\s\S]*\}))?$/;
 
-const NAME_A_TABLE = 'Name the table in quotes, for example: show entries in table "Reading".';
-const CLARIFY = `I can list tables, show entries or goals for a table, show the next routine, or add an entry to a table. ${NAME_A_TABLE}`;
+const ARGS_NOT_JSON = 'The arguments after the tool name must be one JSON object, for example {"key":"value"}.';
 
 /**
- * Reads a message as a verb. Pure: it looks at the shape of the words only. A table is named in quotes, or as the
- * single word after "table". Anything the words do not settle is a clarifying reply, never a guess.
+ * Reads a message. Acknowledgements and confirmations come first. Then a message that names a tool this agent
+ * declares is a call, with its JSON object as the arguments. Anything else goes to the plug-in parser, or to a
+ * clarifying reply when no parser is plugged in. The gateway never guesses a tool.
  */
-export function parseIntent(text: string): Intent {
+export function parseIntent(text: string, context: { toolNames: ReadonlySet<string>; parse?: IntentParser | undefined }): Intent {
   const clean = text.trim();
   if (ACK.test(clean)) return { kind: 'ack' };
   if (CONFIRM.test(clean)) return { kind: 'confirm' };
-  const tableName = tableNameOf(clean);
-  if (WRITE_START.test(clean)) {
-    return tableName ? { kind: 'call', verb: 'entries.ingest', args: { tableName, text: clean } } : { kind: 'noop', message: NAME_A_TABLE };
-  }
-  if (ROUTINE.test(clean)) return { kind: 'call', verb: 'routines.next', args: {} };
-  if (GOAL.test(clean)) {
-    return tableName ? { kind: 'call', verb: 'goals.evaluate', args: { tableName } } : { kind: 'noop', message: NAME_A_TABLE };
-  }
-  if (TABLES.test(clean)) return { kind: 'call', verb: 'tables.list', args: {} };
-  if (ENTRIES.test(clean)) {
-    return tableName ? { kind: 'call', verb: 'entries.query', args: { tableName } } : { kind: 'noop', message: NAME_A_TABLE };
-  }
-  return { kind: 'noop', message: CLARIFY };
+  const explicit = EXPLICIT_CALL.exec(clean);
+  if (explicit && context.toolNames.has(explicit[1]!)) return explicitCall(explicit[1]!, explicit[2]);
+  if (context.parse) return context.parse(clean);
+  return { kind: 'noop', message: noParserReply([...context.toolNames]) };
 }
 
-function tableNameOf(text: string): string | undefined {
-  const quoted = /"([^"\n]{1,120})"/.exec(text);
-  if (quoted) return quoted[1]!.trim() || undefined;
-  return /\btable\s+([A-Za-z0-9][\w-]{0,119})/i.exec(text)?.[1];
+function explicitCall(tool: string, json: string | undefined): Intent {
+  if (json === undefined) return { kind: 'call', tool, args: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return { kind: 'noop', message: ARGS_NOT_JSON };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { kind: 'noop', message: ARGS_NOT_JSON };
+  return { kind: 'call', tool, args: parsed as Record<string, unknown> };
+}
+
+function noParserReply(toolNames: string[]): string {
+  if (toolNames.length === 0) return 'This agent has no connected tools yet.';
+  return `Name one of this agent's tools, then a JSON object of arguments if it takes any. Tools: ${toolNames.join(', ')}.`;
 }
 
 export interface VoyageChatDeps {
   pending: PendingStore;
   fetchImpl?: FetchLike | undefined;
+  /** Reads the words of a message the gateway does not recognise. Not plugged in, such a message gets a clarifying reply. */
+  parse?: IntentParser | undefined;
 }
 
 export type ChatReply =
   | { kind: 'ack'; reply: string }
   | { kind: 'noop'; reply: string }
-  | { kind: 'read'; reply: string; verb: CapabilityVerb; status: number; data: unknown }
+  | { kind: 'read'; reply: string; tool: string; status: number; data: unknown }
   | { kind: 'proposal'; reply: string; pendingId: string }
   | { kind: 'executed'; reply: string; status: number; data: unknown }
   | { kind: 'escalated'; reply: string; escalationId: string; workId: string }
@@ -131,11 +136,12 @@ export interface VoyageChatResult {
 
 const ACK_REPLY = 'Noted.';
 const CONFIRM_NOTHING_REPLY = 'Nothing is waiting for a yes.';
-const PROPOSAL_REPLY = 'Ready to save this entry. Reply yes to save it.';
+const PROPOSAL_REPLY = 'Ready to run this change. Reply yes to run it.';
 const ESCALATED_REPLY = 'This needs a person to decide. A request is open for them.';
 const NO_CAPABILITY_REPLY = 'No connected capability can take this request for this agent.';
 const READ_REPLY = 'Here is what the connected capability returned.';
 const UNREACHABLE_REPLY = 'The connected capability could not answer.';
+const DONE_REPLY = 'Done.';
 
 /**
  * Handles one chat message. Every reply is a plain object. The caller sends it as JSON, so no store
@@ -167,7 +173,7 @@ export async function handleVoyageChat(store: VoyageStore, input: unknown, deps:
   if (!agent) return notFound('no enabled agent in this project');
 
   const key = PendingStore.keyOf(req.projectId, req.channelId, req.userId);
-  const intent = parseIntent(req.text);
+  const intent = parseIntent(req.text, { toolNames: toolNamesOf(snapshot, agent), parse: deps.parse });
   switch (intent.kind) {
     case 'ack':
       return ok({ kind: 'ack', reply: ACK_REPLY });
@@ -176,7 +182,7 @@ export async function handleVoyageChat(store: VoyageStore, input: unknown, deps:
     case 'confirm':
       return confirmStaged(store, deps, key);
     case 'call':
-      return callVerb(store, deps, { agent, key, projectId: req.projectId, verb: intent.verb, args: intent.args, snapshot });
+      return callTool(store, deps, { agent, key, projectId: req.projectId, tool: intent.tool, args: intent.args, snapshot });
   }
 }
 
@@ -186,38 +192,37 @@ async function confirmStaged(store: VoyageStore, deps: VoyageChatDeps, key: stri
   const result = await invokeCapability(store, {
     agentId: staged.agentId,
     capabilityId: staged.capabilityId,
-    verb: staged.verb,
+    tool: staged.tool,
     args: staged.args,
     fetchImpl: deps.fetchImpl
   });
   return ok(outcomeReply(result));
 }
 
-async function callVerb(
+async function callTool(
   store: VoyageStore,
   deps: VoyageChatDeps,
-  input: { agent: AgentRecord; key: string; projectId: string; verb: CapabilityVerb; args: Record<string, unknown>; snapshot: VoyageData }
+  input: { agent: AgentRecord; key: string; projectId: string; tool: string; args: Record<string, unknown>; snapshot: VoyageData }
 ): Promise<VoyageChatResult> {
-  const { agent, verb, args } = input;
-  const access = verbAccess(verb);
-  const capability = pickCapability(input.snapshot, agent, access);
-  if (!capability) return ok({ kind: 'refused', reply: NO_CAPABILITY_REPLY });
+  const { agent, args } = input;
+  const found = pickTool(input.snapshot, agent, input.tool);
+  if (!found) return ok({ kind: 'refused', reply: NO_CAPABILITY_REPLY });
+  const { capability, tool } = found;
 
-  if (access === 'read') {
-    const result = await invokeCapability(store, { agentId: agent.id, capabilityId: capability.id, verb, args, fetchImpl: deps.fetchImpl });
+  if (tool.access === 'read') {
+    const result = await invokeCapability(store, { agentId: agent.id, capabilityId: capability.id, tool: tool.name, args, fetchImpl: deps.fetchImpl });
     if (!result.allowed) return ok({ kind: 'refused', reply: result.reason });
     if (!result.ok) return ok({ kind: 'error', reply: UNREACHABLE_REPLY, status: result.status });
-    return ok({ kind: 'read', reply: READ_REPLY, verb, status: result.status, data: result.data });
+    return ok({ kind: 'read', reply: READ_REPLY, tool: tool.name, status: result.status, data: result.data });
   }
 
-  const tableName = typeof args.tableName === 'string' ? args.tableName : undefined;
   const decision = store.checkAccess(
-    { agentId: agent.id, capabilityId: capability.id, access: 'write', table: tableName },
+    { agentId: agent.id, capabilityId: capability.id, access: 'write', table: scopeOf(tool, args) },
     { simulate: true }
   );
   if (decision.allowed) {
     const pendingId = randomUUID();
-    deps.pending.stage(input.key, { pendingId, agentId: agent.id, capabilityId: capability.id, verb, args });
+    deps.pending.stage(input.key, { pendingId, agentId: agent.id, capabilityId: capability.id, tool: tool.name, args });
     return ok({ kind: 'proposal', reply: PROPOSAL_REPLY, pendingId });
   }
   if (decision.needsGrant) {
@@ -253,18 +258,33 @@ function pickAgent(snapshot: VoyageData, req: ChatRequest): AgentRecord | undefi
   return snapshot.agents.find(item => item.projectId === req.projectId && item.enabled && item.actor === 'runner');
 }
 
-/** The first enabled capability the agent holds that is reached over HTTP. A write needs one that is not read-risk. */
-function pickCapability(snapshot: VoyageData, agent: AgentRecord, access: 'read' | 'write'): Capability | undefined {
-  const reachable = agent.capabilityIds
+/** The enabled capabilities the agent holds that are reached over HTTP, in the order the agent lists them. */
+function reachableCapabilities(snapshot: VoyageData, agent: AgentRecord): Capability[] {
+  return agent.capabilityIds
     .map(id => snapshot.capabilities.find(item => item.id === id))
     .filter((item): item is Capability => item !== undefined && item.enabled && /^https?:\/\//.test(item.endpoint ?? ''));
-  return access === 'write' ? reachable.find(item => item.risk !== 'read') : reachable[0];
+}
+
+function toolNamesOf(snapshot: VoyageData, agent: AgentRecord): ReadonlySet<string> {
+  return new Set(reachableCapabilities(snapshot, agent).flatMap(cap => (cap.tools ?? []).map(tool => tool.name)));
+}
+
+/**
+ * The first reachable capability that declares the tool. A write needs one that is not read-risk, so a read-risk
+ * capability that declares a write tool is never used for one.
+ */
+function pickTool(snapshot: VoyageData, agent: AgentRecord, name: string): { capability: Capability; tool: CapabilityTool } | undefined {
+  const holders = reachableCapabilities(snapshot, agent).flatMap(capability => {
+    const tool = findTool(capability, name);
+    return tool ? [{ capability, tool }] : [];
+  });
+  return holders.find(holder => holder.tool.access === 'read' || holder.capability.risk !== 'read');
 }
 
 function outcomeReply(result: InvokeCapabilityResult): ChatReply {
   if (!result.allowed) return { kind: 'refused', reply: result.reason };
   if (!result.ok) return { kind: 'error', reply: UNREACHABLE_REPLY, status: result.status };
-  return { kind: 'executed', reply: 'Saved.', status: result.status, data: result.data };
+  return { kind: 'executed', reply: DONE_REPLY, status: result.status, data: result.data };
 }
 
 function notFound(message: string): VoyageChatResult {

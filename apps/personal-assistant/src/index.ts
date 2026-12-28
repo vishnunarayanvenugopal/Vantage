@@ -4,3 +4,4 @@
  */
 export * from './calendar-sync.js';
 export * from './drive-oauth.js';
+export * from './intent-parser.js';

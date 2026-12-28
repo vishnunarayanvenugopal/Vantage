@@ -150,7 +150,14 @@
       "status": "online",
       "endpoint": "http://127.0.0.1:4180/api/core/v1",
       "secretKeys": ["deviceToken"],
-      "config": { "deviceToken": "" }
+      "config": { "deviceToken": "" },
+      "tools": [
+        { "name": "tables.list", "method": "GET", "route": "/tables", "access": "read" },
+        { "name": "entries.query", "method": "POST", "route": "/entries/query", "access": "read", "scopeArg": "tableName" },
+        { "name": "entries.ingest", "method": "POST", "route": "/ingest", "access": "write", "scopeArg": "tableName" },
+        { "name": "goals.evaluate", "method": "GET", "route": "/goals", "access": "read", "scopeArg": "tableName" },
+        { "name": "routines.next", "method": "GET", "route": "/routines/next", "access": "read" }
+      ]
     }
   ],
   "agents": [

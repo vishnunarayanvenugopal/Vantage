@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyAuditChain } from '../apps/voyage/src/audit-chain.js';
 import { invokeCapability } from '../apps/voyage/src/capability-client.js';
 import { ChannelQueue } from '../apps/voyage/src/channel-queue.js';
+import { PendingStore, handleVoyageChat } from '../apps/voyage/src/chat-gateway.js';
 import { createVoyageServer } from '../apps/voyage/src/server.js';
 import { openVoyageStore, type VoyageStore } from '../apps/voyage/src/voyage-store.js';
 
@@ -172,11 +173,26 @@ describe('invokeCapability: policy first, then the HTTP call', () => {
     expect(unreachable).toMatchObject({ ok: false, allowed: true, status: 0, data: null, error: 'capability could not be reached' });
   });
 
-  it('refuses a verb it does not know before any check or call', async () => {
+  it('refuses a tool the capability does not declare as unknown_tool, before any check or call', async () => {
     const fetchImpl = fakeFetch();
     const agent = coreAgent('read_only');
-    await expect(invokeCapability(store, { agentId: agent.id, capabilityId: CORE, verb: 'tables.drop' as 'tables.list', fetchImpl })).rejects.toThrow('unknown capability verb');
+    const result = await invokeCapability(store, { agentId: agent.id, capabilityId: CORE, verb: 'tables.drop', fetchImpl });
+    expect(result).toEqual({ ok: false, allowed: false, reason: 'unknown_tool' });
     expect(fetchImpl).not.toHaveBeenCalled();
+    expect(store.snapshot().audit.some(entry => entry.action.startsWith('access.') && entry.payload.capabilityId === CORE)).toBe(false);
+  });
+
+  it('takes the tool, method, route, access and scope from the stored declaration', async () => {
+    store.updateCapabilityConfig(CORE, { deviceToken: DEVICE_TOKEN });
+    const fetchImpl = fakeFetch({ rows: [] });
+    const agent = coreAgent('read_only');
+    // goals.evaluate is declared as a GET with the table as its scope: no body, and the table is checked against the grant.
+    await invokeCapability(store, { agentId: agent.id, capabilityId: CORE, tool: 'goals.evaluate', args: { tableName: 'shelf' }, fetchImpl });
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe(`${CORE_ENDPOINT}/goals`);
+    expect(init?.method).toBe('GET');
+    expect(init?.body).toBeUndefined();
+    expect(store.snapshot().audit.filter(entry => entry.action === 'access.allowed').at(-1)).toMatchObject({ payload: { capabilityId: CORE, access: 'read', table: 'shelf' } });
   });
 });
 
@@ -188,9 +204,16 @@ describe('POST /api/voyage/capabilities/invoke', () => {
     expect(res.data).toMatchObject({ ok: false, allowed: false });
   });
 
-  it('rejects an unknown verb with 400', async () => {
+  it('answers an undeclared tool with unknown_tool and makes no call', async () => {
     const agent = coreAgent('read_only');
-    const res = await api('POST', '/api/voyage/capabilities/invoke', { agentId: agent.id, capabilityId: CORE, verb: 'tables.drop' });
+    const res = await api('POST', '/api/voyage/capabilities/invoke', { agentId: agent.id, capabilityId: CORE, tool: 'tables.drop' });
+    expect(res.status).toBe(200);
+    expect(res.data).toEqual({ ok: false, allowed: false, reason: 'unknown_tool' });
+  });
+
+  it('rejects a request that names no tool with 400', async () => {
+    const agent = coreAgent('read_only');
+    const res = await api('POST', '/api/voyage/capabilities/invoke', { agentId: agent.id, capabilityId: CORE });
     expect(res.status).toBe(400);
   });
 });
@@ -256,5 +279,84 @@ describe('channel adapter seam: inbound and outbound', () => {
     const full = await api('POST', '/api/voyage/v1/channels/telegram/inbound', { userId: 'user-1', text: 'one too many' });
     expect(full.status).toBe(503);
     expect(store.snapshot().audit.length).toBe(auditBefore);
+  });
+});
+
+/**
+ * A capability that is not about tables at all. It is added to a copy of the seed as data only: no code in the
+ * client, the gateway or the server names it. Its tools are read and called through the same path as the core.
+ */
+describe('a non-Vantage capability works with zero code changes', () => {
+  const GIT = 'cap-git';
+  const GIT_ENDPOINT = 'http://127.0.0.1:4190/git';
+
+  function seedWithGit(): string {
+    const withGit = structuredClone(seed) as unknown as Record<string, any>;
+    const git = {
+      id: GIT,
+      version: '1.0.0',
+      name: 'Git repository',
+      kind: 'mcp_server',
+      risk: 'read',
+      description: 'Reads the status of a repository. Reads only.',
+      enabled: true,
+      status: 'online',
+      endpoint: GIT_ENDPOINT,
+      secretKeys: [],
+      config: {},
+      tools: [
+        { name: 'repo.status', method: 'GET', route: '/status', access: 'read' },
+        { name: 'repo.commit', method: 'POST', route: '/commit', access: 'write', scopeArg: 'branch' }
+      ]
+    };
+    withGit.capabilities.push(git);
+    for (const pool of withGit.pools) pool.entries.push({ capabilityId: GIT, ceiling: {} });
+    for (const agent of withGit.agents) if (agent.id === 'agent-atom') agent.capabilityIds.push(GIT);
+    const path = join(dir, 'seed-with-git.json');
+    writeFileSync(path, JSON.stringify(withGit, null, 2));
+    return path;
+  }
+
+  it('reads a declared tool through invokeCapability, with the route and method from the record', async () => {
+    const gitStore = openVoyageStore({ filePath: join(dir, 'git-store.json'), seedPath: seedWithGit(), now });
+    const atom = gitStore.snapshot().agents.find(agent => agent.id === 'agent-atom')!;
+    const fetchImpl = fakeFetch({ branch: 'main', clean: true });
+    const result = await invokeCapability(gitStore, { agentId: atom.id, capabilityId: GIT, tool: 'repo.status', fetchImpl });
+    expect(result).toEqual({ ok: true, allowed: true, status: 200, data: { branch: 'main', clean: true } });
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe(`${GIT_ENDPOINT}/status`);
+    expect(init?.method).toBe('GET');
+  });
+
+  it('refuses a tool the capability does not declare, with no call', async () => {
+    const gitStore = openVoyageStore({ filePath: join(dir, 'git-store-2.json'), seedPath: seedWithGit(), now });
+    const atom = gitStore.snapshot().agents.find(agent => agent.id === 'agent-atom')!;
+    const fetchImpl = fakeFetch();
+    const result = await invokeCapability(gitStore, { agentId: atom.id, capabilityId: GIT, tool: 'repo.push', fetchImpl });
+    expect(result).toEqual({ ok: false, allowed: false, reason: 'unknown_tool' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('stages a declared write for a yes, and a read-only agent is refused before any call', async () => {
+    const gitStore = openVoyageStore({ filePath: join(dir, 'git-store-3.json'), seedPath: seedWithGit(), now });
+    const atom = gitStore.snapshot().agents.find(agent => agent.id === 'agent-atom')!;
+    const fetchImpl = fakeFetch();
+    const result = await invokeCapability(gitStore, { agentId: atom.id, capabilityId: GIT, tool: 'repo.commit', args: { branch: 'main' }, fetchImpl });
+    expect(result).toMatchObject({ ok: false, allowed: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('answers a chat message that names the tool, with no parser plugged in', async () => {
+    const gitStore = openVoyageStore({ filePath: join(dir, 'git-store-4.json'), seedPath: seedWithGit(), now });
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ branch: 'main' }));
+    const reply = await handleVoyageChat(
+      gitStore,
+      { teamId: 'team-starter', projectId: 'project-starter', channelId: 'web-chat', userId: 'user-1', text: 'repo.status', agentId: 'agent-atom' },
+      { pending: new PendingStore(), fetchImpl }
+    );
+    expect(reply.status).toBe(200);
+    expect(reply.body).toMatchObject({ kind: 'read', tool: 'repo.status', status: 200, data: { branch: 'main' } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0]![0]).toBe(`${GIT_ENDPOINT}/status`);
   });
 });

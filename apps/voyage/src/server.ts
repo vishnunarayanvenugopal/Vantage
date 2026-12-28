@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import { CapabilityVerb, invokeCapability, type FetchLike } from './capability-client.js';
+import { invokeCapability, type FetchLike } from './capability-client.js';
 import { ChannelQueue } from './channel-queue.js';
-import { PendingStore, handleVoyageChat } from './chat-gateway.js';
+import { PendingStore, handleVoyageChat, type IntentParser } from './chat-gateway.js';
 import { runSimulatedWorkScenario } from './sim-runner.js';
 import { EscalationDecision, SANDBOX_ACTORS, VoyageError, type VoyageStore } from './voyage-store.js';
 
@@ -24,10 +24,10 @@ export interface VoyageServerOptions {
   /** Channel message queues. A new empty queue is made when none is given. */
   channels?: ChannelQueue;
   /** Chat gateway dependencies. Tests pass a stubbed fetch; the pending store defaults to one keyed on the store's clock. */
-  chat?: { fetchImpl?: FetchLike | undefined; pending?: PendingStore | undefined };
+  chat?: { fetchImpl?: FetchLike | undefined; pending?: PendingStore | undefined; parse?: IntentParser | undefined };
 }
 
-type ResolvedOptions = VoyageServerOptions & { channels: ChannelQueue; chat: { fetchImpl?: FetchLike | undefined; pending: PendingStore } };
+type ResolvedOptions = VoyageServerOptions & { channels: ChannelQueue; chat: { fetchImpl?: FetchLike | undefined; pending: PendingStore; parse?: IntentParser | undefined } };
 
 const MAX_BODY_BYTES = 64 * 1024;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
@@ -71,12 +71,16 @@ const AccessBody = z.strictObject({
   simulate: z.boolean().optional()
 });
 const ResolveBody = z.strictObject({ decision: EscalationDecision });
-const InvokeBody = z.strictObject({
-  agentId: z.string().min(1),
-  capabilityId: z.string().min(1),
-  verb: CapabilityVerb,
-  args: z.record(z.string().min(1).max(120), z.unknown()).optional()
-});
+const InvokeBody = z
+  .strictObject({
+    agentId: z.string().min(1),
+    capabilityId: z.string().min(1),
+    /** The tool's name as the capability declares it. `tool` is the same thing. */
+    verb: z.string().min(1).max(120).optional(),
+    tool: z.string().min(1).max(120).optional(),
+    args: z.record(z.string().min(1).max(120), z.unknown()).optional()
+  })
+  .refine(body => body.verb !== undefined || body.tool !== undefined, 'a tool name is required');
 const ChannelId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'channel id is lower-case letters, digits and hyphens');
 const ChannelInboundBody = z.strictObject({
   userId: z.string().min(1).max(120),
@@ -102,7 +106,7 @@ interface Context {
   req: IncomingMessage;
   store: VoyageStore;
   channels: ChannelQueue;
-  chat: { fetchImpl?: FetchLike | undefined; pending: PendingStore };
+  chat: { fetchImpl?: FetchLike | undefined; pending: PendingStore; parse?: IntentParser | undefined };
   daemonToken?: string;
   params: string[];
 }
@@ -236,7 +240,7 @@ export function createVoyageServer(options: VoyageServerOptions): Server {
   const resolved: ResolvedOptions = {
     ...options,
     channels: options.channels ?? new ChannelQueue(),
-    chat: { fetchImpl: options.chat?.fetchImpl, pending }
+    chat: { fetchImpl: options.chat?.fetchImpl, pending, parse: options.chat?.parse }
   };
   return createServer((req, res) => {
     void handle(req, res, resolved, publicDir).catch(error => {

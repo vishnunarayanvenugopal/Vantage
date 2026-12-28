@@ -26,6 +26,20 @@ export type SandboxMode = z.infer<typeof SandboxMode>;
 export const ActorKind = z.enum(['orchestrator', 'runner', 'verifier', 'reviewer', 'human', 'finalizer']);
 export type ActorKind = z.infer<typeof ActorKind>;
 
+/**
+ * One tool a capability declares: a name, an HTTP method, a route under the capability's endpoint, and whether it
+ * reads or writes. `scopeArg` names the argument whose value the policy checks against a grant's table allow list.
+ * The names, routes and scopes are stored data. The gateway and the client read them and know none of them.
+ */
+export const CapabilityToolSchema = z.strictObject({
+  name: z.string().min(1).max(120),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  route: z.string().min(1).max(200),
+  access: z.enum(['read', 'write']),
+  scopeArg: z.string().min(1).max(80).optional()
+});
+export type CapabilityTool = z.infer<typeof CapabilityToolSchema>;
+
 export const Capability = z.strictObject({
   id: NonEmpty,
   version: NonEmpty,
@@ -40,7 +54,9 @@ export const Capability = z.strictObject({
   heartbeatTtlSec: z.int().min(0).optional(),
   /** Names of secrets this capability needs. Values are never stored here. */
   secretKeys: z.array(NonEmpty),
-  config: z.record(z.string(), z.string())
+  config: z.record(z.string(), z.string()),
+  /** The tools this capability offers, declared as data. A tool not listed here cannot be invoked. */
+  tools: z.array(CapabilityToolSchema).optional()
 });
 export type Capability = z.infer<typeof Capability>;
 

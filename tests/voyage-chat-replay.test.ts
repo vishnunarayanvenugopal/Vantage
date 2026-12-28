@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyAuditChain } from '../apps/voyage/src/audit-chain.js';
 import { PENDING_TTL_MS, PendingStore, parseIntent } from '../apps/voyage/src/chat-gateway.js';
+import { parsePersonalAssistantIntent } from '../apps/personal-assistant/src/intent-parser.js';
 import { createVoyageServer } from '../apps/voyage/src/server.js';
 import { openVoyageStore, type VoyageStore } from '../apps/voyage/src/voyage-store.js';
 
@@ -41,6 +42,7 @@ function fixtureData(): Record<string, any> {
   const teamPool = structuredClone(data.pools.find((pool: any) => pool.scope === 'team'));
   const projectPool = structuredClone(data.pools.find((pool: any) => pool.scope === 'project'));
   const writeEntry = { capabilityId: 'cap-core-writes', ceiling: {} };
+  const ingestTool = { name: 'entries.ingest', method: 'POST', route: '/ingest', access: 'write', scopeArg: 'tableName' };
 
   data.teams = [
     { id: 'team-a', name: 'Team A', createdAt: START },
@@ -82,7 +84,8 @@ function fixtureData(): Record<string, any> {
     status: 'online',
     endpoint: CORE_ENDPOINT,
     secretKeys: ['deviceToken'],
-    config: { deviceToken: DEVICE_TOKEN }
+    config: { deviceToken: DEVICE_TOKEN },
+    tools: [ingestTool]
   });
   data.grants = [
     {
@@ -123,7 +126,7 @@ beforeEach(async () => {
   store = openVoyageStore({ filePath, seedPath, now });
   atom = store.snapshot().agents.find(agent => agent.id === 'agent-atom')!;
   fetchMock = vi.fn(async (url: string, _init?: RequestInit) => deviceAnswer(url));
-  server = createVoyageServer({ store, publicDir, chat: { fetchImpl: fetchMock as unknown as typeof fetch } });
+  server = createVoyageServer({ store, publicDir, chat: { fetchImpl: fetchMock as unknown as typeof fetch, parse: parsePersonalAssistantIntent } });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -188,7 +191,7 @@ const scenarios = [
       const before = accessAllowed().length;
       const reply = await chat(msg('list my tables'));
       expect(reply.data.kind).toBe('read');
-      expect(reply.data.verb).toBe('tables.list');
+      expect(reply.data.tool).toBe('tables.list');
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(accessAllowed().length - before).toBe(1);
     }
@@ -199,9 +202,9 @@ const scenarios = [
       const entries = await chat(msg(`show entries in table "Reading" ${SENTINEL}`));
       const goals = await chat(msg(`goals in table "Catalog" ${SENTINEL}`));
       expect(entries.data.kind).toBe('read');
-      expect(entries.data.verb).toBe('entries.query');
+      expect(entries.data.tool).toBe('entries.query');
       expect(goals.data.kind).toBe('read');
-      expect(goals.data.verb).toBe('goals.evaluate');
+      expect(goals.data.tool).toBe('goals.evaluate');
       expect(accessAllowed().map(tableOf)).toEqual(['Reading', 'Catalog']);
       expect(JSON.stringify(audit())).not.toContain(SENTINEL);
     }
@@ -336,7 +339,7 @@ describe('pending slot and intent reading', () => {
     let clock = 0;
     const pending = new PendingStore(() => clock);
     const key = PendingStore.keyOf('project-a', 'web-chat', 'user-1');
-    const proposal = (pendingId: string) => ({ pendingId, agentId: 'agent-worker', capabilityId: 'cap-core-writes', verb: 'entries.ingest' as const, args: {} });
+    const proposal = (pendingId: string) => ({ pendingId, agentId: 'agent-worker', capabilityId: 'cap-core-writes', tool: 'entries.ingest', args: {} });
     pending.stage(key, proposal('first'));
     pending.stage(key, proposal('second'));
     expect(pending.take(key)?.pendingId).toBe('second');
@@ -350,12 +353,27 @@ describe('pending slot and intent reading', () => {
     expect(PendingStore.keyOf('a|b', 'c', 'd')).not.toBe(PendingStore.keyOf('a', 'b|c', 'd'));
   });
 
-  it('reads acknowledgements, confirmations and verbs from the words alone', () => {
-    expect(parseIntent('Done.')).toEqual({ kind: 'ack' });
-    expect(parseIntent('Yes!')).toEqual({ kind: 'confirm' });
-    expect(parseIntent('list my tables')).toEqual({ kind: 'call', verb: 'tables.list', args: {} });
-    expect(parseIntent('show entries in table Reading')).toEqual({ kind: 'call', verb: 'entries.query', args: { tableName: 'Reading' } });
-    expect(parseIntent('show entries')).toMatchObject({ kind: 'noop' });
-    expect(parseIntent('what is the weather')).toMatchObject({ kind: 'noop' });
+  it('reads acknowledgements and confirmations in the gateway, and tool calls through the plugged-in parser', () => {
+    const parse = { toolNames: new Set(['tables.list', 'entries.query']), parse: parsePersonalAssistantIntent };
+    expect(parseIntent('Done.', parse)).toEqual({ kind: 'ack' });
+    expect(parseIntent('Yes!', parse)).toEqual({ kind: 'confirm' });
+    expect(parseIntent('list my tables', parse)).toEqual({ kind: 'call', tool: 'tables.list', args: {} });
+    expect(parseIntent('show entries in table Reading', parse)).toEqual({ kind: 'call', tool: 'entries.query', args: { tableName: 'Reading' } });
+    expect(parseIntent('show entries', parse)).toMatchObject({ kind: 'noop' });
+    expect(parseIntent('what is the weather', parse)).toMatchObject({ kind: 'noop' });
+  });
+
+  it('takes an explicit tool call only for a tool the agent declares, with a JSON object of arguments', () => {
+    const context = { toolNames: new Set(['repo.status', 'entries.query']) };
+    expect(parseIntent('repo.status', context)).toEqual({ kind: 'call', tool: 'repo.status', args: {} });
+    expect(parseIntent('entries.query {"tableName":"Reading","limit":5}', context)).toEqual({
+      kind: 'call',
+      tool: 'entries.query',
+      args: { tableName: 'Reading', limit: 5 }
+    });
+    expect(parseIntent('repo.status {bad json', context)).toMatchObject({ kind: 'noop' });
+    expect(parseIntent('repo.status ["not","an","object"]', context)).toMatchObject({ kind: 'noop' });
+    // A name no agent declares is not a tool. Without a parser it gets a clarifying reply, never a call.
+    expect(parseIntent('tables.drop', context)).toMatchObject({ kind: 'noop' });
   });
 });

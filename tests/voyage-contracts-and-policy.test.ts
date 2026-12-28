@@ -3,6 +3,7 @@ import {
   AuditEvent,
   Capability,
   CapabilityPool,
+  CapabilityToolSchema,
   Constraint,
   DoneCriterion,
   LoopState,
@@ -87,6 +88,15 @@ describe('contract schemas', () => {
     for (const kind of ['builtin_tool', 'mcp_server', 'mcp_tool', 'command', 'local_daemon']) {
       expect(Capability.safeParse({ ...cap('a', 'read'), kind }).success).toBe(true);
     }
+  });
+
+  it('takes a capability\'s tools as data: a name, a method, a route, an access and an optional scope argument', () => {
+    const tool = { name: 'repo.status', method: 'GET', route: '/status', access: 'read' };
+    expect(Capability.safeParse({ ...cap('reader.files', 'read'), tools: [tool, { ...tool, name: 'repo.commit', method: 'POST', access: 'write', scopeArg: 'branch' }] }).success).toBe(true);
+    expect(CapabilityToolSchema.safeParse({ ...tool, method: 'TRACE' }).success).toBe(false);
+    expect(CapabilityToolSchema.safeParse({ ...tool, access: 'admin' }).success).toBe(false);
+    expect(CapabilityToolSchema.safeParse({ ...tool, handler: 'x' }).success).toBe(false);
+    expect(CapabilityToolSchema.safeParse({ ...tool, name: '' }).success).toBe(false);
   });
 
   it('refuses an unknown key in a constraint', () => {

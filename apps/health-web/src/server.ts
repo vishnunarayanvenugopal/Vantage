@@ -52,6 +52,10 @@ import { extractPhotoNote, generateTextWithImages } from './photo-extract.js';
 import { buildDriveAuthUrl, createOAuthState, driveRedirectUri, ensureDriveFolderPath, exchangeCodeForTokens, fetchGoogleUserEmail, isDriveOAuthConfigured, OAUTH_STATE_TTL_MS, verifyOAuthState } from './drive-oauth.js';
 import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogleCalendar, listCalendarSources, listUpcomingCalendarEventsForUser, removeCalendarSource } from './calendar-sync.js';
 import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
+import {
+  CoreIngestError, createDeviceToken, createDeviceTokenInput, deviceIngestInput, ingestDeviceEvent,
+  listDeviceTokens, revokeDeviceToken, verifyDeviceToken
+} from './core-ingest.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, DAILY_SECTIONS, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
 import { buildTodayHomeForUser, quickRepeatLast } from './today-home.js';
 import { sanitizeConnectedIntegrations } from './chat-context.js';
@@ -595,7 +599,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     const bearerToken =
       (typeof authorization === 'string' ? /^Bearer ([a-f0-9]{64})$/.exec(authorization)?.[1] : undefined) ??
       querySiriToken;
-    const mobileClient = !cookieToken && (Boolean(bearerToken) || url.pathname.startsWith('/api/v1/'));
+    const mobileClient = !cookieToken && (Boolean(bearerToken) || url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/api/core/v1/'));
     const requestOrigin = req.headers.origin;
     const isNativeOrigin = requestOrigin === 'capacitor://localhost' || requestOrigin === 'ionic://localhost';
     if (isNativeOrigin) {
@@ -1307,6 +1311,27 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         return page(500, 'Gmail not connected', 'Something went wrong while connecting. Please try again.');
       }
     }
+    const coreError = (error: unknown) => {
+      if (error instanceof CoreIngestError) return json(error.status, { error: error.message });
+      if (error instanceof Error && error.message === 'idempotency conflict') return json(409, { error: error.message });
+      if (error instanceof Error && error.message === 'entry unavailable') return json(404, { error: 'Table not found.' });
+      return json(422, { error: error instanceof Error ? error.message : 'The row could not be saved.' });
+    };
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/core/v1/ingest') {
+      const presented = /^Bearer (vnt_dev_[a-f0-9]{64})$/.exec(typeof authorization === 'string' ? authorization : '')?.[1];
+      const verified = presented ? await verifyDeviceToken(pool, presented) : null;
+      if (!verified) return json(401, { error: 'Device token is missing, invalid or revoked.' });
+      const parsed = deviceIngestInput.safeParse(await body(req, 16_384).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Invalid ingest payload.' });
+      try {
+        const result = await ingestDeviceEvent(pool, {
+          workspace: verified.workspace, owner: verified.owner, device: verified.device, ...parsed.data
+        });
+        return json(result.replayed ? 200 : 201, { ...result.saved, replayed: result.replayed });
+      } catch (error) {
+        return coreError(error);
+      }
+    }
     const session = cookieLive ? sessions.get(cookieLive) : cookieDevice?.record ?? device?.record ?? sessions.get(key);
     if (!session || session.expiresAt <= Date.now()) {
       if (url.pathname === '/api/v1/siri/voice') {
@@ -1323,6 +1348,24 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       if (!parsed.success) return json(400, { error: 'Invalid telemetry payload' });
       await recordTelemetry(session.workspace, session.username, parsed.data.eventType, parsed.data.payload ?? {});
       return json(200, { recorded: true });
+    }
+    if (mode === 'personal' && url.pathname === '/api/core/v1/devices') {
+      const owner = { workspace: session.workspace, owner: session.username };
+      try {
+        if (req.method === 'GET') return json(200, { devices: await listDeviceTokens(pool, owner) });
+        if (req.method === 'POST') {
+          const parsed = createDeviceTokenInput.safeParse(await body(req, 4096).catch(() => null));
+          if (!parsed.success) return json(400, { error: 'Invalid device payload.' });
+          return json(201, await createDeviceToken(pool, { ...owner, ...parsed.data }));
+        }
+        if (req.method === 'DELETE') {
+          const id = url.searchParams.get('id') ?? '';
+          if (!z.string().uuid().safeParse(id).success) return json(400, { error: 'Missing device id.' });
+          return json(200, { device: await revokeDeviceToken(pool, { ...owner, id }) });
+        }
+      } catch (error) {
+        return coreError(error);
+      }
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/connectors/catalog') {
       return json(200, readConnectorCatalog());

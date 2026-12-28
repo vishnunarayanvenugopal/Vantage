@@ -48,6 +48,9 @@ importers:
       '@life-os/lego-weight':
         specifier: workspace:*
         version: link:packages/lego-weight
+      '@life-os/voyage-contracts':
+        specifier: workspace:*
+        version: link:packages/voyage-contracts
       '@types/node':
         specifier: 22.19.0
         version: 22.19.0
@@ -245,6 +248,12 @@ importers:
       '@life-os/kernel-contracts':
         specifier: workspace:*
         version: link:../kernel-contracts
+
+  packages/voyage-contracts:
+    dependencies:
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
 
 packages:
 

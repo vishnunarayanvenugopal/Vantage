@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voyage</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true">&#9678;</span> Voyage</div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button type="button" role="tab" id="tab-tools" aria-controls="view-tools" aria-selected="true" data-view="tools">Tools, MCP &amp; daemons</button>
+      <button type="button" role="tab" id="tab-agents" aria-controls="view-agents" aria-selected="false" data-view="agents">Teams &amp; agents</button>
+    </nav>
+    <div class="top-actions">
+      <span id="chain-badge" class="badge badge-muted" role="status">Checking audit chain&hellip;</span>
+      <button id="theme-toggle" type="button" class="ghost">Dark</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- View 1: every capability the agents may use -->
+    <section id="view-tools" role="tabpanel" aria-labelledby="tab-tools">
+      <p class="lede">Turn a tool on to let sandbox agents use it. Turn it off and no agent can reach it, whatever its grants say.</p>
+      <div id="tools-groups"></div>
+    </section>
+
+    <!-- View 2: teams, projects and the agents inside them -->
+    <section id="view-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+      <div class="scope-bar">
+        <label>Team <select id="scope-team"></select></label>
+        <label>Project <select id="scope-project"></select></label>
+        <button id="run-sim" type="button" class="primary">&#9654; Run Simulated Loop</button>
+        <span id="sim-status" class="muted" aria-live="polite"></span>
+      </div>
+
+      <div class="grid two">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Sandbox agents</h2>
+            <button id="new-agent" type="button" class="primary small">+ New Sandbox Agent</button>
+          </div>
+          <div id="agent-list" class="stack"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Orchestrator Approval Queue</h2>
+          <div id="queue" class="stack"></div>
+        </div>
+      </div>
+
+      <div class="grid two">
+        <div class="panel">
+          <h2>Test Access</h2>
+          <p class="muted small">A simulation. It records nothing and uses no grant.</p>
+          <form id="access-form" class="form-grid">
+            <label>Agent <select id="access-agent" required></select></label>
+            <label>Capability <select id="access-capability" required></select></label>
+            <label>Access
+              <select id="access-mode">
+                <option value="read">Read</option>
+                <option value="write">Write</option>
+              </select>
+            </label>
+            <label>Path <input id="access-path" type="text" placeholder="sandbox/draft.md" autocomplete="off"></label>
+            <label>Table <input id="access-table" type="text" placeholder="optional" autocomplete="off"></label>
+            <div class="form-actions"><button type="submit" class="primary small">Check access</button></div>
+          </form>
+          <div id="access-result" class="result" aria-live="polite"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Works</h2>
+          <div id="works" class="stack"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Last simulated run</h2>
+        <ol id="sim-trace" class="trace"><li class="muted">No run yet. Press &ldquo;Run Simulated Loop&rdquo; to watch one.</li></ol>
+      </div>
+
+      <div class="panel">
+        <h2>Audit Chain</h2>
+        <ol id="audit" class="audit"></ol>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="new-agent-dialog" aria-labelledby="new-agent-title">
+    <form id="new-agent-form" class="form-grid">
+      <h2 id="new-agent-title">New sandbox agent</h2>
+      <label>Name <input id="new-agent-name" type="text" required maxlength="80" autocomplete="off"></label>
+      <label>Role
+        <select id="new-agent-actor">
+          <option value="runner">runner</option>
+          <option value="verifier">verifier</option>
+          <option value="reviewer">reviewer</option>
+        </select>
+      </label>
+      <label>Sandbox
+        <select id="new-agent-sandbox">
+          <option value="read_only">Read-only</option>
+          <option value="read_write">Read and write</option>
+        </select>
+      </label>
+      <fieldset class="span-all">
+        <legend>Capabilities it may hold</legend>
+        <div id="new-agent-caps" class="checks"></div>
+      </fieldset>
+      <p id="new-agent-error" class="error" role="alert" hidden></p>
+      <div class="form-actions span-all">
+        <button type="button" id="new-agent-cancel" class="ghost">Cancel</button>
+        <button type="submit" class="primary">Create agent</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

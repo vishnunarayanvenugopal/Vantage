@@ -54,3 +54,7 @@ __pycache__/
 *.pyc
 apps/health-web/public/Vantage-Health-Sync.shortcut
 apps/health-web/public/Vantage-Quick-Capture.shortcut
+
+# Voyage runtime store: holds local state and any secrets a person enters. Created from voyage-seed.json.
+apps/voyage/data/voyage-store.json
+apps/voyage/data/*.tmp

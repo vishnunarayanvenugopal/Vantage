@@ -1,0 +1,221 @@
+{
+  "teams": [
+    { "id": "team-starter", "name": "Starter team", "createdAt": "2026-12-28T09:00:00.000Z" }
+  ],
+  "projects": [
+    { "id": "project-starter", "teamId": "team-starter", "name": "Starter project", "createdAt": "2026-12-28T09:00:00.000Z" }
+  ],
+  "pools": [
+    {
+      "id": "team-starter",
+      "scope": "team",
+      "entries": [
+        { "capabilityId": "cap-read-files", "ceiling": {} },
+        { "capabilityId": "cap-write-files", "ceiling": { "ttlSec": 3600 } },
+        { "capabilityId": "cap-search-mcp", "ceiling": {} },
+        { "capabilityId": "cap-mail-mcp", "ceiling": {} },
+        { "capabilityId": "cap-run-checks", "ceiling": {} },
+        { "capabilityId": "cap-reset-workspace", "ceiling": {} },
+        { "capabilityId": "cap-desktop-bridge", "ceiling": { "ttlSec": 3600 } },
+        { "capabilityId": "cap-laptop-daemon", "ceiling": {} }
+      ]
+    },
+    {
+      "id": "project-starter",
+      "scope": "project",
+      "entries": [
+        { "capabilityId": "cap-read-files", "ceiling": {} },
+        { "capabilityId": "cap-write-files", "ceiling": { "allowPaths": ["sandbox"] } },
+        { "capabilityId": "cap-search-mcp", "ceiling": {} },
+        { "capabilityId": "cap-mail-mcp", "ceiling": {} },
+        { "capabilityId": "cap-run-checks", "ceiling": {} },
+        { "capabilityId": "cap-reset-workspace", "ceiling": {} },
+        { "capabilityId": "cap-desktop-bridge", "ceiling": {} },
+        { "capabilityId": "cap-laptop-daemon", "ceiling": {} }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "cap-read-files",
+      "version": "1.0.0",
+      "name": "Read files",
+      "kind": "builtin_tool",
+      "risk": "read",
+      "description": "Reads files inside the project folder.",
+      "enabled": true,
+      "status": "online",
+      "secretKeys": [],
+      "config": {}
+    },
+    {
+      "id": "cap-write-files",
+      "version": "1.0.0",
+      "name": "Write files",
+      "kind": "builtin_tool",
+      "risk": "write",
+      "description": "Creates or changes files. Limited to the sandbox folder by the project pool.",
+      "enabled": true,
+      "status": "online",
+      "secretKeys": [],
+      "config": { "folder": "sandbox" }
+    },
+    {
+      "id": "cap-search-mcp",
+      "version": "1.0.0",
+      "name": "Search server",
+      "kind": "mcp_server",
+      "risk": "read",
+      "description": "Search server reached over the Model Context Protocol.",
+      "enabled": true,
+      "status": "online",
+      "endpoint": "mcp://search.local",
+      "secretKeys": ["api_key"],
+      "config": { "index": "starter", "api_key": "" }
+    },
+    {
+      "id": "cap-mail-mcp",
+      "version": "1.0.0",
+      "name": "Mail server",
+      "kind": "mcp_server",
+      "risk": "external",
+      "description": "Sends and reads mail. Off until a person turns it on.",
+      "enabled": false,
+      "status": "online",
+      "endpoint": "mcp://mail.local",
+      "secretKeys": [],
+      "config": { "mailbox": "starter" }
+    },
+    {
+      "id": "cap-run-checks",
+      "version": "1.0.0",
+      "name": "Run checks",
+      "kind": "command",
+      "risk": "read",
+      "description": "Runs the project's check command and reports the result.",
+      "enabled": true,
+      "status": "online",
+      "secretKeys": [],
+      "config": { "command": "pnpm exec vitest run", "timeoutSec": "120" }
+    },
+    {
+      "id": "cap-reset-workspace",
+      "version": "1.0.0",
+      "name": "Reset sandbox",
+      "kind": "command",
+      "risk": "destructive",
+      "description": "Empties the sandbox folder. Off by default.",
+      "enabled": false,
+      "status": "online",
+      "secretKeys": [],
+      "config": { "target": "sandbox" }
+    },
+    {
+      "id": "cap-desktop-bridge",
+      "version": "1.0.0",
+      "name": "Desktop bridge",
+      "kind": "local_daemon",
+      "risk": "write",
+      "description": "A small program on this computer that writes to a local folder. It must send a heartbeat to count as online.",
+      "enabled": true,
+      "status": "offline",
+      "endpoint": "http://127.0.0.1:4800",
+      "heartbeatTtlSec": 60,
+      "secretKeys": ["device_key"],
+      "config": { "device_key": "", "port": "4800" }
+    },
+    {
+      "id": "cap-laptop-daemon",
+      "version": "1.0.0",
+      "name": "Laptop daemon",
+      "kind": "local_daemon",
+      "risk": "read",
+      "description": "Reports which local folders are available. Reads only.",
+      "enabled": true,
+      "status": "offline",
+      "heartbeatTtlSec": 120,
+      "secretKeys": [],
+      "config": {}
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-vantage",
+      "projectId": "project-starter",
+      "name": "Vantage",
+      "actor": "orchestrator",
+      "capabilityIds": ["cap-read-files", "cap-run-checks"],
+      "enabled": true,
+      "sandboxMode": "read_only"
+    },
+    {
+      "id": "agent-worker",
+      "projectId": "project-starter",
+      "name": "Worker",
+      "actor": "runner",
+      "capabilityIds": ["cap-read-files", "cap-write-files", "cap-run-checks", "cap-search-mcp"],
+      "enabled": true,
+      "sandboxMode": "read_write"
+    },
+    {
+      "id": "agent-atom",
+      "projectId": "project-starter",
+      "name": "Atom",
+      "actor": "runner",
+      "capabilityIds": ["cap-read-files", "cap-search-mcp"],
+      "enabled": true,
+      "sandboxMode": "read_only"
+    },
+    {
+      "id": "agent-reviewer",
+      "projectId": "project-starter",
+      "name": "Reviewer",
+      "actor": "reviewer",
+      "capabilityIds": ["cap-read-files", "cap-run-checks"],
+      "enabled": true,
+      "sandboxMode": "read_only"
+    },
+    {
+      "id": "agent-fable",
+      "projectId": "project-starter",
+      "name": "Fable",
+      "actor": "verifier",
+      "capabilityIds": ["cap-read-files", "cap-run-checks"],
+      "enabled": true,
+      "sandboxMode": "read_only"
+    }
+  ],
+  "works": [
+    {
+      "id": "work-starter",
+      "projectId": "project-starter",
+      "title": "Starter work: draft a short note in the sandbox",
+      "state": "NEEDS_ESCALATION",
+      "loopPolicy": { "maxLoops": 2, "kickOnFailure": true, "requireReviewerApproval": true },
+      "loopCount": 0,
+      "criteria": [
+        { "id": "crit-checks", "kind": "metric_threshold", "metric": "checks_passed", "comparator": ">=", "target": 1 },
+        { "id": "crit-review", "kind": "structured_verdict", "verdictKey": "review_verdict", "expected": "approved" }
+      ],
+      "steps": [
+        { "id": "step-draft", "order": 0, "title": "Draft the note in the sandbox folder", "capabilityIds": ["cap-write-files"] },
+        { "id": "step-check", "order": 1, "title": "Run the checks", "capabilityIds": ["cap-run-checks"] }
+      ],
+      "createdAt": "2026-12-28T09:00:00.000Z"
+    }
+  ],
+  "escalations": [
+    {
+      "id": "esc-starter",
+      "workId": "work-starter",
+      "raisedBy": "runner",
+      "reason": "The runner needs a one-time write to the sandbox folder to save the draft.",
+      "status": "open",
+      "raisedAt": "2026-12-28T09:05:00.000Z",
+      "agentId": "agent-worker",
+      "capabilityId": "cap-write-files"
+    }
+  ],
+  "grants": [],
+  "audit": []
+}

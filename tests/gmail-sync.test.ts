@@ -138,7 +138,8 @@ describe('inbox digest', () => {
       msg('s1', ['INBOX', 'STARRED', 'CATEGORY_UPDATES'], { 'List-Unsubscribe': '<x>' }),
       msg('i1', ['INBOX', 'IMPORTANT'])
     ], new Date('2026-01-01T00:00:00Z'));
-    expect(digest.directItems.map(i => i.id)).toEqual(['d1', 's1', 'i1']);
+    expect(digest.needsReplyItems.map(i => i.id)).toEqual(['s1', 'i1']);
+    expect(digest.directItems.map(i => i.id)).toEqual(['d1']);
     expect(digest.bulkItems.map(i => i.id)).toEqual(['b1', 'b2', 'b3']);
     expect(digest.archivableMessageIds).toEqual(['b1', 'b2', 'b3']);
     expect(digest.totalCount).toBe(6);

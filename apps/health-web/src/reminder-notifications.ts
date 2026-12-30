@@ -80,6 +80,14 @@ export type ReminderFiredSlotsState = {
   nag?: ReminderNagState | null | undefined;
 };
 
+/** Skip a reminder when a row already logged today matches. Stored per reminder; the table and field are data. */
+export type SkipIfLoggedRule = {
+  tableName: string;
+  matchField: string;
+  matchValue: string;
+  matchMode: 'equals' | 'contains';
+};
+
 export type ReminderSchedule = {
   id: string;
   title: string;
@@ -109,6 +117,7 @@ export type ReminderSchedule = {
   snoozedUntil: string | null;
   lastFiredDate: string | null;
   firedSlots: ReminderFiredSlotsState;
+  skipIfLogged?: SkipIfLoggedRule | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -272,9 +281,11 @@ export async function ensureNotificationTables(pool: Pool): Promise<void> {
         enabled boolean NOT NULL DEFAULT true,
         snoozed_until timestamptz,
         last_fired_date text,
+        skip_if_logged jsonb,
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE reminder_schedules ADD COLUMN IF NOT EXISTS skip_if_logged jsonb;
       CREATE TABLE IF NOT EXISTS notification_outbox (
         id uuid PRIMARY KEY,
         workspace text NOT NULL,
@@ -923,6 +934,62 @@ function parseFiredSlots(raw: unknown): ReminderFiredSlotsState {
   };
 }
 
+/** Reads a stored skip rule. Anything incomplete is no rule at all. */
+export function normalizeSkipIfLogged(raw: unknown): SkipIfLoggedRule | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const tableName = typeof rec.tableName === 'string' ? rec.tableName.trim().slice(0, 120) : '';
+  const matchField = typeof rec.matchField === 'string' ? rec.matchField.trim().slice(0, 120) : '';
+  const matchValue = typeof rec.matchValue === 'string' ? rec.matchValue.trim().slice(0, 200) : '';
+  if (!tableName || !matchField || !matchValue) return null;
+  return { tableName, matchField, matchValue, matchMode: rec.matchMode === 'contains' ? 'contains' : 'equals' };
+}
+
+/** Pure. True when one logged row's values match the rule. Case-insensitive; a missing field never matches. */
+export function matchesSkipRule(values: Record<string, unknown>, rule: SkipIfLoggedRule): boolean {
+  const raw = values[rule.matchField];
+  if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') return false;
+  const have = String(raw).trim().toLowerCase();
+  const want = rule.matchValue.trim().toLowerCase();
+  if (!want) return false;
+  return rule.matchMode === 'contains' ? have.includes(want) : have === want;
+}
+
+/**
+ * True when a row in the rule's table, logged on the local day in the reminder's zone, matches the rule.
+ * Fails open: a missing table or a failed query returns false, so the reminder still fires.
+ */
+export async function alreadyLoggedToday(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  rule: SkipIfLoggedRule,
+  now: Date,
+  timeZone: string
+): Promise<boolean> {
+  try {
+    const today = localClockInZone(now, timeZone).localDate;
+    const { rows } = await pool.query<{ values: unknown }>(
+      `SELECT e.values
+         FROM tracker_entries e
+         JOIN tracker_contracts c ON c.id = e.tracker_id
+        WHERE e.workspace = $1 AND e.owner = $2
+          AND lower(c.name) = lower($3)
+          AND to_char(e.occurred_at AT TIME ZONE $4, 'YYYY-MM-DD') = $5
+        LIMIT 200`,
+      [workspace, owner, rule.tableName, timeZone, today]
+    );
+    return rows.some(row => {
+      const values = row.values && typeof row.values === 'object' && !Array.isArray(row.values)
+        ? (row.values as Record<string, unknown>)
+        : {};
+      return matchesSkipRule(values, rule);
+    });
+  } catch {
+    return false;
+  }
+}
+
 function mapReminderRow(row: Record<string, unknown>, now = new Date()): ReminderSchedule {
   const rawChannels = Array.isArray(row.channels) ? normalizeChannelList(row.channels) : [];
   const rawDays = Array.isArray(row.days_of_week)
@@ -988,6 +1055,7 @@ function mapReminderRow(row: Record<string, unknown>, now = new Date()): Reminde
     nextFireDisplay: computeNextReminderFireDisplay(baseSpec, now),
     channels: rawChannels.length ? rawChannels : null,
     logPrompt: typeof row.log_prompt === 'string' && row.log_prompt.trim() ? row.log_prompt.trim() : null,
+    skipIfLogged: normalizeSkipIfLogged(row.skip_if_logged),
     snoozedUntil:
       row.snoozed_until instanceof Date
         ? row.snoozed_until.toISOString()
@@ -1217,6 +1285,7 @@ export type CreateOrUpdateReminderInput = {
   channels?: NotificationChannel[] | null | undefined;
   logPrompt?: string | null | undefined;
   enabled?: boolean | undefined;
+  skipIfLogged?: SkipIfLoggedRule | null | undefined;
 };
 
 export async function listReminders(
@@ -1303,6 +1372,7 @@ export async function createReminder(
   const channels = input.channels && input.channels.length ? normalizeChannelList(input.channels) : null;
   const logPrompt = input.logPrompt?.trim() ? input.logPrompt.trim().slice(0, 240) : null;
   const enabled = input.enabled !== undefined ? Boolean(input.enabled) : true;
+  const skipIfLogged = normalizeSkipIfLogged(input.skipIfLogged);
 
   // Determine which of today's slots have already elapsed (>5m ago) so we don't fire stale morning slots on creation
   const slots = expandDailyTimeSlots({
@@ -1345,10 +1415,10 @@ export async function createReminder(
     `INSERT INTO reminder_schedules
        (id, workspace, owner, title, time_of_day, days_of_week, once_date, time_zone, channels, log_prompt, enabled, last_fired_date,
         recurrence_kind, interval_count, anchor_date, month_days, yearly_month_day, times_of_day, repeat_every_minutes, window_end_time,
-        lead_days, nag_every_minutes, nag_max_retries, until_date, max_occurrences, occurrence_count, fired_slots, created_at, updated_at)
+        lead_days, nag_every_minutes, nag_max_retries, until_date, max_occurrences, occurrence_count, fired_slots, skip_if_logged, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6::smallint[], $7, $8, $9::text[], $10, $11, $12,
              $13, $14, $15, $16::smallint[], $17, $18::text[], $19, $20,
-             $21::smallint[], $22, $23, $24, $25, 0, $26::jsonb, now(), now())
+             $21::smallint[], $22, $23, $24, $25, 0, $26::jsonb, $27::jsonb, now(), now())
      RETURNING *`,
     [
       id,
@@ -1376,7 +1446,8 @@ export async function createReminder(
       nagMaxRetries,
       untilDate,
       maxOccurrences,
-      JSON.stringify(initialFiredSlots)
+      JSON.stringify(initialFiredSlots),
+      skipIfLogged ? JSON.stringify(skipIfLogged) : null
     ]
   );
   return mapReminderRow(rows[0]!, now);
@@ -1558,6 +1629,7 @@ export async function updateReminder(
   const nextLogPrompt =
     patch.logPrompt !== undefined ? (patch.logPrompt?.trim() ? patch.logPrompt.trim().slice(0, 240) : null) : prev.logPrompt;
   const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
+  const nextSkip = patch.skipIfLogged !== undefined ? normalizeSkipIfLogged(patch.skipIfLogged) : prev.skipIfLogged ?? null;
 
   // When schedule times or recurrence changed, recompute today's elapsed slots so upcoming future slots fire cleanly today
   const scheduleChanged =
@@ -1606,6 +1678,7 @@ export async function updateReminder(
             until_date = $24,
             max_occurrences = $25,
             fired_slots = $26::jsonb,
+            skip_if_logged = $27::jsonb,
             snoozed_until = CASE WHEN $11 = false THEN NULL ELSE snoozed_until END,
             updated_at = now()
       WHERE id = $1 AND workspace = $2 AND owner = $3
@@ -1636,7 +1709,8 @@ export async function updateReminder(
       nextNagRetries,
       nextUntil,
       nextMaxOcc,
-      JSON.stringify(nextFiredSlots)
+      JSON.stringify(nextFiredSlots),
+      nextSkip ? JSON.stringify(nextSkip) : null
     ]
   );
   return rows[0] ? mapReminderRow(rows[0], now) : null;
@@ -2221,6 +2295,11 @@ export async function runScheduledReminders(
     if (prefs && prefs.notifyEvents.reminders === false) continue;
     const rem = mapReminderRow(raw, now);
     const clock = localClockInZone(now, rem.timeZone);
+    // Smart skip: a reminder whose rule is already satisfied today records its slot and stops nagging, without dispatching.
+    const skipCheck = async (sameDay = true): Promise<boolean> =>
+      sameDay && rem.skipIfLogged
+        ? alreadyLoggedToday(pool, workspace, owner, rem.skipIfLogged, now, rem.timeZone)
+        : false;
 
     // 0. Auto-complete expired bounded schedules
     if (
@@ -2240,9 +2319,10 @@ export async function runScheduledReminders(
         const shouldCompleteOnce =
           (rem.recurrenceKind === 'once' || Boolean(rem.onceDate)) &&
           (!rem.onceDate || clock.localDate >= rem.onceDate);
+        const skippedSnooze = await skipCheck();
         const nextSlotsState: ReminderFiredSlotsState = {
           ...(rem.firedSlots.date === clock.localDate ? rem.firedSlots : { date: clock.localDate, slots: [] }),
-          ...(rem.nagEveryMinutes && rem.nagMaxRetries > 0
+          ...(rem.nagEveryMinutes && rem.nagMaxRetries > 0 && !skippedSnooze
             ? {
                 nag: {
                   date: clock.localDate,
@@ -2264,7 +2344,7 @@ export async function runScheduledReminders(
             RETURNING id`,
           [rem.id, clock.localDate, shouldCompleteOnce, JSON.stringify(nextSlotsState)]
         );
-        if ((claimed.rowCount ?? 0) > 0) {
+        if ((claimed.rowCount ?? 0) > 0 && !skippedSnooze) {
           await dispatchNotificationToChannels(
             pool,
             workspace,
@@ -2297,10 +2377,11 @@ export async function runScheduledReminders(
       const lastMs = Date.parse(rem.firedSlots.nag.lastAt);
       if (Number.isFinite(lastMs) && now.getTime() - lastMs >= rem.nagEveryMinutes * 60_000) {
         const nextCount = rem.firedSlots.nag.count + 1;
+        const skippedNag = await skipCheck();
         const nextFiredState: ReminderFiredSlotsState = {
           ...rem.firedSlots,
           nag:
-            nextCount >= rem.nagMaxRetries
+            skippedNag || nextCount >= rem.nagMaxRetries
               ? null
               : {
                   ...rem.firedSlots.nag,
@@ -2316,7 +2397,7 @@ export async function runScheduledReminders(
             RETURNING id`,
           [rem.id, JSON.stringify(nextFiredState)]
         );
-        if ((claimedNag.rowCount ?? 0) > 0) {
+        if ((claimedNag.rowCount ?? 0) > 0 && !skippedNag) {
           await dispatchNotificationToChannels(
             pool,
             workspace,
@@ -2365,6 +2446,8 @@ export async function runScheduledReminders(
       return clock.minutes >= schedMin && clock.minutes <= schedMin + 90;
     });
     if (!dueSlot) continue;
+    // A heads-up about a later day is not suppressed by what was logged today.
+    const skippedDue = dateMatch.leadOffsetDays === 0 && await skipCheck();
 
     const slotKey = dateMatch.leadOffsetDays > 0 ? `lead:${dateMatch.leadOffsetDays}:${dueSlot}` : dueSlot;
     const updatedSlotsList = [...firedTodayList, slotKey];
@@ -2384,7 +2467,7 @@ export async function runScheduledReminders(
     const nextSlotsState: ReminderFiredSlotsState = {
       date: clock.localDate,
       slots: updatedSlotsList,
-      ...(rem.nagEveryMinutes && rem.nagMaxRetries > 0
+      ...(rem.nagEveryMinutes && rem.nagMaxRetries > 0 && !skippedDue
         ? {
             nag: {
               date: clock.localDate,
@@ -2411,6 +2494,7 @@ export async function runScheduledReminders(
       [rem.id, nextLastFiredDate, nextOccurrenceCount, JSON.stringify(nextSlotsState), shouldDisable]
     );
     if ((claimed.rowCount ?? 0) === 0) continue;
+    if (skippedDue) continue;
 
     const displayTitle =
       dateMatch.leadOffsetDays === 1

@@ -439,13 +439,35 @@ export const ARCHIVE_MAX_IDS = 50;
 const BULK_LABELS = new Set(['CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS']);
 const ATTENTION_LABELS = new Set(['IMPORTANT', 'STARRED']);
 
-export type DigestItem = { id: string; from: string; subject: string; date: string; snippet: string };
+export type DigestItem = {
+  id: string;
+  /** The raw From header. */
+  from: string;
+  /** The name to show: the display name, or the address when there is none. */
+  sender: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  hasAttachment: boolean;
+  isImportant: boolean;
+  isStarred: boolean;
+};
 export type EmailDigest = {
   totalCount: number;
+  /** Mail from someone else that is unread, important, starred or carries a file. */
+  needsReplyItems: DigestItem[];
+  /** Mail from a person that needs nothing from the person. */
   directItems: DigestItem[];
+  /** Newsletters and notices. Only these are offered for archiving. */
   bulkItems: DigestItem[];
   archivableMessageIds: string[];
   generatedAt: string;
+};
+export type DigestOptions = {
+  /** The person's own Google address. Mail from it never needs a reply. */
+  ownEmail?: string | null | undefined;
+  /** Ids of recent inbox messages that carry an attachment. */
+  attachmentIds?: ReadonlySet<string> | undefined;
 };
 
 function headerValue(message: Record<string, unknown>, name: string): string | undefined {
@@ -457,30 +479,58 @@ function headerValue(message: Record<string, unknown>, name: string): string | u
   return undefined;
 }
 
+/** The bare address in a From header, lower-cased. */
+function senderAddress(from: string): string {
+  const angled = /<([^>]+)>/.exec(from);
+  return (angled?.[1] ?? from).trim().toLowerCase();
+}
+
+/** The display name in a From header, or the address when the header has no name. */
+function senderName(from: string): string {
+  const name = from.replace(/<[^>]*>/g, '').replace(/^["']+|["']+$/g, '').trim();
+  return name || from.trim();
+}
+
 /**
- * Splits messages into direct and bulk by headers and system labels only.
- * Starred or important mail always stays direct. Bulk mail has a list-unsubscribe header or a bulk label.
+ * Splits messages into needs-reply, direct and bulk by headers, system labels and the person's own address.
+ * Starred or important mail never counts as bulk. Bulk mail has a list-unsubscribe header or a bulk label.
+ * Needs reply: not bulk, not from the person, and unread, important, starred or carrying a file.
  */
-export function classifyDigestMessages(messages: ReadonlyArray<Record<string, unknown>>, now: Date = new Date()): EmailDigest {
+export function classifyDigestMessages(
+  messages: ReadonlyArray<Record<string, unknown>>,
+  now: Date = new Date(),
+  options: DigestOptions = {}
+): EmailDigest {
+  const needsReplyItems: DigestItem[] = [];
   const directItems: DigestItem[] = [];
   const bulkItems: DigestItem[] = [];
+  const own = options.ownEmail?.trim().toLowerCase() || '';
   for (const message of messages) {
     const id = typeof message.id === 'string' ? message.id : '';
     if (!id) continue;
     const labels = (Array.isArray(message.labelIds) ? message.labelIds : []).filter((l): l is string => typeof l === 'string');
+    const from = clean(headerValue(message, 'From'), 120);
     const item: DigestItem = {
       id,
-      from: clean(headerValue(message, 'From'), 120),
+      from,
+      sender: clean(senderName(from), 120),
       subject: clean(headerValue(message, 'Subject'), 160),
       date: clean(headerValue(message, 'Date'), 60),
-      snippet: clean(message.snippet, 160)
+      snippet: clean(message.snippet, 160),
+      hasAttachment: options.attachmentIds?.has(id) ?? false,
+      isImportant: labels.includes('IMPORTANT'),
+      isStarred: labels.includes('STARRED')
     };
-    const needsAttention = labels.some(l => ATTENTION_LABELS.has(l));
-    const bulk = headerValue(message, 'List-Unsubscribe') !== undefined || labels.some(l => BULK_LABELS.has(l));
-    (bulk && !needsAttention ? bulkItems : directItems).push(item);
+    const needsAttention = item.isImportant || item.isStarred;
+    const bulk = (headerValue(message, 'List-Unsubscribe') !== undefined || labels.some(l => BULK_LABELS.has(l))) && !needsAttention;
+    const fromSelf = own !== '' && senderAddress(from) === own;
+    if (bulk) bulkItems.push(item);
+    else if (!fromSelf && (labels.includes('UNREAD') || needsAttention || item.hasAttachment)) needsReplyItems.push(item);
+    else directItems.push(item);
   }
   return {
-    totalCount: directItems.length + bulkItems.length,
+    totalCount: needsReplyItems.length + directItems.length + bulkItems.length,
+    needsReplyItems,
     directItems,
     bulkItems,
     archivableMessageIds: bulkItems.map(i => i.id),
@@ -495,7 +545,7 @@ export async function gmailAccessTokenForUser(pool: Pool, workspace: string, own
   return (await refreshAccessToken(decryptSecret(stored.encryptedRefreshToken))).accessToken;
 }
 
-export async function generateEmailDigestForUser(deps: { pool: Pool; workspace: string; owner: string; accessToken?: string }): Promise<EmailDigest> {
+export async function generateEmailDigestForUser(deps: { pool: Pool; workspace: string; owner: string; accessToken?: string; ownEmail?: string | null }): Promise<EmailDigest> {
   const accessToken = deps.accessToken ?? await gmailAccessTokenForUser(deps.pool, deps.workspace, deps.owner);
   const ids = await listGmailMessages(accessToken, 'in:inbox newer_than:1d', DIGEST_MAX_MESSAGES);
   const messages: Array<Record<string, unknown>> = [];
@@ -508,7 +558,12 @@ export async function generateEmailDigestForUser(deps: { pool: Pool; workspace: 
       // One unreadable message must not hide the rest.
     }
   }
-  return classifyDigestMessages(messages);
+  // Metadata carries no file parts, so attachments come from one search. A failed search only hides the flag.
+  const attachmentIds = new Set(await listGmailMessages(accessToken, 'in:inbox newer_than:1d has:attachment', DIGEST_MAX_MESSAGES).catch(() => [] as string[]));
+  const ownEmail = deps.ownEmail !== undefined
+    ? deps.ownEmail
+    : await readEmailSync(deps.pool, deps.workspace, deps.owner).then(sync => sync.googleEmail ?? null).catch(() => null);
+  return classifyDigestMessages(messages, new Date(), { ownEmail, attachmentIds });
 }
 
 /** Read-only recent mail for chat. Headers and snippet only; never a body, attachment or token. */
@@ -519,7 +574,7 @@ export async function fetchRecentGmailSummariesForUser(opts: {
   query?: string;
   maxResults?: number;
   accessToken?: string;
-}): Promise<DigestItem[]> {
+}): Promise<Array<Pick<DigestItem, 'id' | 'from' | 'subject' | 'date' | 'snippet'>>> {
   const cap = Math.max(1, Math.min(25, Math.round(Number(opts.maxResults ?? 10)) || 10));
   let accessToken = opts.accessToken;
   if (!accessToken) {
@@ -528,7 +583,7 @@ export async function fetchRecentGmailSummariesForUser(opts: {
   }
   const query = clean(opts.query, 200) || 'in:inbox';
   const ids = await listGmailMessages(accessToken, query, cap);
-  const items: DigestItem[] = [];
+  const items: Array<Pick<DigestItem, 'id' | 'from' | 'subject' | 'date' | 'snippet'>> = [];
   for (const id of ids.slice(0, cap)) {
     const params = new URLSearchParams({ format: 'metadata' });
     for (const h of ['From', 'Subject', 'Date']) params.append('metadataHeaders', h);

@@ -45,5 +45,27 @@
     "take that back",
     "revert that",
     "revert it"
+  ],
+  "alreadyDoneWords": [
+    "already did",
+    "already did it",
+    "already did that",
+    "already had",
+    "already had it",
+    "already had that",
+    "already took",
+    "already took it",
+    "already took that",
+    "already done",
+    "already done it",
+    "i already did",
+    "i already did it",
+    "i already did that",
+    "i already had",
+    "i already had it",
+    "i already took",
+    "i already took it",
+    "i already done",
+    "i've already done"
   ]
 }

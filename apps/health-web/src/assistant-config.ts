@@ -13,11 +13,13 @@ export type AssistantConfig = {
   agreeWords: string[];
   cancelWords: string[];
   undoWords: string[];
+  alreadyDoneWords: string[];
 };
 
 const agreeWordDefaults = ['yes', 'y', 'ok', 'okay', 'sure', 'confirm', 'agreed', 'save'];
 const cancelWordDefaults = ['no', 'nope', 'cancel', 'never mind', 'forget it', 'stop'];
 const undoWordDefaults = ['undo', 'undo that', 'undo it', 'undo last', 'take that back', 'revert that'];
+const alreadyDoneWordDefaults = ['already did', 'already had', 'already took', 'already done'];
 
 const shipped = shippedJson as unknown as AssistantConfig;
 
@@ -29,7 +31,8 @@ function withDefaults(config: AssistantConfig): AssistantConfig {
     currency: config.currency ?? 'INR',
     agreeWords: config.agreeWords ?? agreeWordDefaults,
     cancelWords: config.cancelWords ?? cancelWordDefaults,
-    undoWords: config.undoWords ?? undoWordDefaults
+    undoWords: config.undoWords ?? undoWordDefaults,
+    alreadyDoneWords: config.alreadyDoneWords ?? alreadyDoneWordDefaults
   };
 }
 
@@ -138,5 +141,10 @@ export function cancelPattern(words: readonly string[] = assistantConfig().cance
 
 /** True when the whole message asks to undo the last change. */
 export function isUndoRequest(text: string, words: readonly string[] = assistantConfig().undoWords): boolean {
+  return wordPattern(words).test(text.trim().replace(/[,]/g, ''));
+}
+
+/** True when the whole message says the person already did the thing a reminder asked for. */
+export function isAlreadyDoneReply(text: string, words: readonly string[] = assistantConfig().alreadyDoneWords): boolean {
   return wordPattern(words).test(text.trim().replace(/[,]/g, ''));
 }

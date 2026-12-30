@@ -11,7 +11,7 @@ import { layoutPage, needsRegisteredCatalog, validatePageSpec, type PageSpec } f
 import { loadSettingsPage, type LoadedSettingsPage, type SettingsPagePeriod } from './page-from-settings.js';
 import { pageFromQuery } from './page-from-query.js';
 import { compactFromPage, type CompactChart } from './page-compact.js';
-import { assistantConfig, isUndoRequest, splitAgreement, splitCancel } from './assistant-config.js';
+import { assistantConfig, isAlreadyDoneReply, isUndoRequest, splitAgreement, splitCancel } from './assistant-config.js';
 import { addNote, deleteNote, listNotes, recentTurns, storeExchange, storeTurn } from './user-notes.js';
 import { writeThreadHeading } from './chat-heading.js';
 import { memoryLines, shouldProposeMemory } from './memory-context.js';
@@ -69,6 +69,7 @@ import {
   normalizeTimesOfDay,
   normalizeYearlyMonthDay,
   readNotificationPreferences,
+  actOnOutboxItem,
   type NotificationPreferencesPatch,
   type ReminderProposalOperation,
   type ReminderRecurrenceKind
@@ -1308,6 +1309,23 @@ async function latestUndoRecord(input: ConversationTurnInput, table: string): Pr
   } catch {
     return undefined;
   }
+}
+
+/** Marks the newest reminder delivered in the last two hours as acted, and clears its follow-ups. */
+async function resolveRecentReminderDone(input: ConversationTurnInput): Promise<string | undefined> {
+  const { rows } = await input.pool.query<{ id: string; title: string }>(
+    `SELECT id, title FROM notification_outbox
+      WHERE workspace = $1 AND owner = $2 AND kind = 'reminder' AND status = 'delivered'
+        AND COALESCE(delivered_at, created_at) > now() - interval '2 hours'
+      ORDER BY COALESCE(delivered_at, created_at) DESC
+      LIMIT 1`,
+    [input.workspace, input.owner]
+  );
+  const row = rows[0];
+  if (!row) return undefined;
+  const done = await actOnOutboxItem(input.pool, input.workspace, input.owner, row.id, 'done');
+  if (!done.ok) return undefined;
+  return `Marked “${done.title ?? row.title}” as done. I will stop following up on it.`;
 }
 
 /** Undo the newest stored change at once. An undo is itself safe, so it needs no yes. */
@@ -4564,6 +4582,14 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
     const continued = await modelLoop({ ...input, confirmGate: { proposed: false, agreed: false } }, effectiveCancel.rest, memory, tools, trace, steps);
     if (!continued) return { reply: 'Okay — nothing was saved.' };
     return { ...continued, reply: `Okay — nothing was saved.\n${continued.reply}`.trim() };
+  }
+  // "I already did it" answers the reminder just delivered. Resolve it before any undo path can read the words.
+  if (isAlreadyDoneReply(text)) {
+    const resolved = await resolveRecentReminderDone(input).catch(() => undefined);
+    if (resolved) {
+      noteTool(tools, input, 'reminder.done');
+      return { reply: resolved };
+    }
   }
   if (!pending && isUndoRequest(text)) {
     input.onProgress?.({ type: 'status', label: 'Undoing' });

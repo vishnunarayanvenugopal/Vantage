@@ -183,7 +183,9 @@ describe('morning brief: the three new sections and mutes', () => {
     expect(muted).not.toContain('🔁 Next in routine');
     expect(muted).not.toContain('🎯 Active goals');
     expect(muted).not.toContain('🕳️ Not logged recently');
-    expect(muted).toContain('Nothing connected or due yet');
+    // Calendar is not muted and nothing is connected, so the connect prompt is shown instead of the fallback.
+    expect(muted).toContain('📅 Calendar: Not connected yet — send /cal connect');
+    expect(muted).not.toContain('Nothing connected or due yet');
   });
 
   it('shows the fallback line when every section is muted', async () => {

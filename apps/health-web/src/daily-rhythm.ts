@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { dayWindow, listUpcomingCalendarEventsForUser, localDayOf, listCalendarSources } from './calendar-sync.js';
 import { runExpiryWatchdogForUser, type WatchItem } from './expiry-watchdog.js';
-import { generateEmailDigestForUser, readEmailSync } from './gmail-sync.js';
+import { generateEmailDigestForUser, readEmailSync, type EmailDigest } from './gmail-sync.js';
 import { listRoutines, routineNext } from './routines.js';
 import { listTrackers } from './trackers.js';
 import { selectTrackerEntriesBetween } from './store-adapter.js';
@@ -194,6 +194,25 @@ export type BriefDeps = {
   timeZone?: string;
 };
 
+export const CALENDAR_CONNECT_LINE = '📅 Calendar: Not connected yet — send /cal connect to include today\'s events & free slots.';
+export const INBOX_HIGHLIGHT_LIMIT = 5;
+
+/**
+ * Up to five lines, one per mail that needs a reply, then one compact count of bulk mail ready to archive.
+ * Markers: ↩️ needs a reply, 📎 has a file, ⭐ starred. Only the sender and subject are shown.
+ */
+export function inboxHighlightLines(digest: Pick<EmailDigest, 'needsReplyItems' | 'bulkItems'>): string[] {
+  const picks = digest.needsReplyItems.slice(0, INBOX_HIGHLIGHT_LIMIT);
+  const lines = picks.length
+    ? picks.map(item => {
+        const marks = ['↩️', item.hasAttachment ? '📎' : '', item.isStarred ? '⭐' : ''].filter(Boolean).join(' ');
+        return `• ${marks} ${item.sender || 'Unknown sender'} — ${item.subject || '(no subject)'}`;
+      })
+    : ['• Nothing needs a reply today.'];
+  if (digest.bulkItems.length) lines.push(`+ ${digest.bulkItems.length} bulk/updates ready to archive`);
+  return lines;
+}
+
 export async function buildMorningBriefForUser(deps: BriefDeps): Promise<Brief> {
   const { pool, workspace, owner } = deps;
   const now = deps.now ?? new Date();
@@ -206,7 +225,9 @@ export async function buildMorningBriefForUser(deps: BriefDeps): Promise<Brief> 
   if (!isMuted(config, 'calendar')) {
     try {
       const sources = await listCalendarSources(pool, workspace, owner);
-      if (sources.some(s => s.enabled)) {
+      if (sources.length === 0) {
+        sections.push(CALENDAR_CONNECT_LINE);
+      } else if (sources.some(s => s.enabled)) {
         const day = await listUpcomingCalendarEventsForUser(pool, workspace, owner, { day: date, timeZone, now: now.getTime() });
         const lines = day.events.length
           ? day.events.map(e => `• ${e.allDay ? 'All day' : `${clock(e.start, timeZone)}–${clock(e.end, timeZone)}`} ${e.title}`)
@@ -262,9 +283,10 @@ export async function buildMorningBriefForUser(deps: BriefDeps): Promise<Brief> 
     try {
       const sync = await readEmailSync(pool, workspace, owner);
       if (sync.enabled) {
-        const digest = await generateEmailDigestForUser({ pool, workspace, owner });
+        const digest = await generateEmailDigestForUser({ pool, workspace, owner, ownEmail: sync.googleEmail ?? null });
         archivableMessageIds = digest.archivableMessageIds;
-        sections.push(`📬 Inbox: ${digest.directItems.length} direct, ${digest.bulkItems.length} bulk${archivableMessageIds.length ? ` (${archivableMessageIds.length} can be archived)` : ''}`);
+        const body = digest.totalCount === 0 ? ['• Nothing new in the last day.'] : inboxHighlightLines(digest);
+        sections.push(['📬 Inbox', ...body].join('\n'));
       }
     } catch { /* Gmail is optional. */ }
   }
@@ -287,9 +309,10 @@ export async function buildEveningBriefForUser(deps: BriefDeps): Promise<Brief> 
     const lines: string[] = [];
     for (const tr of trackers) {
       const rows = await selectTrackerEntriesBetween(pool, workspace, owner, tr.name, new Date(startMs).toISOString(), new Date(endMs).toISOString()).catch(() => []);
-      lines.push(`• ${tr.name}: ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} today`);
+      // A table with no entry today is left out: the brief lists only what was logged.
+      if (rows.length >= 1) lines.push(`• ${tr.name}: ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} today`);
     }
-    if (lines.length) sections.push(['📝 Logged today', ...lines].join('\n'));
+    sections.push(lines.length ? ['📝 Logged today', ...lines].join('\n') : 'No entries logged yet today.');
   } catch { /* Tables are optional. */ }
 
   try {

@@ -143,6 +143,33 @@ function relationOf(actual: number | null, goal: TableGoal): GoalRelation {
   return actual > goal.value ? 'over' : 'under';
 }
 
+function plainNumber(value: number): string {
+  if (Number.isInteger(value)) return String(value);
+  return String(Math.round(value * 100) / 100);
+}
+
+/**
+ * The engine's own verdict on one worked-out value against a goal, as one plain sentence. The chat model quotes
+ * this rather than judging the colour itself. Only comparators and numbers are used; no subject is known here.
+ */
+export function goalStatusLine(value: number, goal: Pick<TableGoal, 'comparator' | 'value' | 'valueHigh'>, unit = ''): string {
+  const suffix = unit ? ` ${unit}` : '';
+  const shown = `${plainNumber(value)}${suffix}`;
+  if (goal.comparator === 'between') {
+    const high = goal.valueHigh ?? goal.value;
+    const range = `${plainNumber(goal.value)}–${plainNumber(high)}${suffix}`;
+    if (value > high) return `${shown} is outside ${range} (above by ${plainNumber(value - high)}${suffix})`;
+    if (value < goal.value) return `${shown} is outside ${range} (below by ${plainNumber(goal.value - value)}${suffix})`;
+    return `${shown} is inside ${range}`;
+  }
+  if (goal.comparator === 'at-least') {
+    if (value >= goal.value) return `${shown} meets the goal of at least ${plainNumber(goal.value)}${suffix}`;
+    return `${shown} is below the goal of at least ${plainNumber(goal.value)}${suffix} (short by ${plainNumber(goal.value - value)}${suffix})`;
+  }
+  if (value <= goal.value) return `${shown} is within the limit of at most ${plainNumber(goal.value)}${suffix}`;
+  return `${shown} is over the limit of at most ${plainNumber(goal.value)}${suffix} (over by ${plainNumber(value - goal.value)}${suffix})`;
+}
+
 /** True when the value stands on the good side of the goal, using the same comparator rules as table goals. */
 export function goalSatisfied(relation: GoalRelation, comparator: TableGoal['comparator']): boolean {
   if (comparator === 'between') return relation === 'inside';

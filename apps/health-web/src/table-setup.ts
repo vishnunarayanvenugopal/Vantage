@@ -5,7 +5,7 @@ import { loadPendingRows, type PendingProfileValue, type PendingTableSetup } fro
 import { listStarters, starterContract } from './journal-to-tracker.js';
 import { profileFixedFields, profileValueMap, readProfile, saveProfile, type ProfileValue } from './profile-read.js';
 import { calculationStarters, starterAsCalculation } from './table-formulas.js';
-import { listGoals, removeGoal, saveGoal, tableGoal, type TableGoal } from './table-goals.js';
+import { goalStatusLine, listGoals, removeGoal, resolveEffectiveGoals, saveGoal, tableGoal, type TableGoal } from './table-goals.js';
 import {
   calculationInput, emptyTableSettings, proposeTableSettings, readTableSettings, saveTableSettings, tableSettings, undoTableSettings,
   type PlannedTable, type SettingsCalculation, type TableSettings
@@ -796,6 +796,10 @@ export type StoredCalculationRun = {
   line: string;
   /** Profile value names the run could not find. */
   missingProfile: string[];
+  /** When this calculation's formula was last approved (its expression or inputs changed then). */
+  approvedAt?: string | undefined;
+  /** The engine's own verdict against the active goal on this calculation, when one is set. */
+  goalStatus?: string | undefined;
 };
 
 /** Run the calculations stored on one table. `name` picks one; left out, every stored calculation is run. */
@@ -814,14 +818,25 @@ export async function runStoredCalculations(
   }
   const runnable = chosen.map(asRunnable);
   const sources = await sourcesFor(pool, workspace, owner, day, runnable, tables);
-  return runnable.map(calculation => {
+  const goals = await listGoals(pool, workspace, owner, table.id).catch(() => []);
+  const contract = trackerContract.parse({ name: table.name, timeField: table.timeField, fields: table.fields });
+  const effective = resolveEffectiveGoals(goals, contract);
+  return runnable.map((calculation, index) => {
     const run = runCalculation(calculation, sources);
     const line = run.ok
       ? `${calculation.name} is ${run.worked}.`
       : 'missing' in run
         ? `${calculation.name} needs ${missingWords(calculation, run.missing)}. Nothing was guessed.`
         : `${calculation.name} cannot be worked out now (${run.error}).`;
-    return { table: table.name, name: calculation.name, run, line, missingProfile: !run.ok && 'missing' in run ? missingProfileNames(calculation, run.missing) : [] };
+    // A goal on a calculation names it as its formula. The engine compares the worked-out number, never the model.
+    const goal = effective.find(item => item.formula === calculation.name);
+    const goalStatus = run.ok && goal ? goalStatusLine(run.value, goal, run.unit) : undefined;
+    return {
+      table: table.name, name: calculation.name, run, line,
+      missingProfile: !run.ok && 'missing' in run ? missingProfileNames(calculation, run.missing) : [],
+      approvedAt: chosen[index]?.approvedAt,
+      goalStatus
+    };
   });
 }
 

@@ -211,8 +211,16 @@ function without<T extends { approvedAt?: string | undefined }>(item: T): string
   return stableText({ ...item, approvedAt: undefined });
 }
 
+/**
+ * The part of a calculation that decides its number. A change to it is a new formula, so it gets a new approval time
+ * even when the caller sends back the old one.
+ */
+function formulaBody(item: { expression?: unknown; inputs?: unknown }): string {
+  return stableText({ expression: item.expression, inputs: item.inputs });
+}
+
 /** A new or changed item gets the approval time. An unchanged item keeps the time it already has. */
-function stampApproval(input: unknown, current: TableSettings, at: string): unknown {
+export function stampApproval(input: unknown, current: TableSettings, at: string): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
   const raw = input as Record<string, unknown>;
   const stamp = (list: unknown, stored: Array<{ approvedAt?: string | undefined }>) => {
@@ -225,10 +233,22 @@ function stampApproval(input: unknown, current: TableSettings, at: string): unkn
       return { ...entry, approvedAt: known.get(without(entry)) ?? at };
     });
   };
+  const stampCalculations = (list: unknown) => {
+    if (!Array.isArray(list)) return list;
+    return list.map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const entry = item as { name?: string; approvedAt?: string; expression?: unknown; inputs?: unknown };
+      const before = current.calculations.find(stored => stored.name === entry.name);
+      if (!before) return { ...entry, approvedAt: at };
+      if (formulaBody(before) !== formulaBody(entry)) return { ...entry, approvedAt: at };
+      if (entry.approvedAt !== undefined) return entry;
+      return { ...entry, approvedAt: before.approvedAt ?? at };
+    });
+  };
   return {
     ...raw,
     ...('blocks' in raw ? { blocks: stamp(raw.blocks, current.blocks) } : {}),
-    ...('calculations' in raw ? { calculations: stamp(raw.calculations, current.calculations) } : {}),
+    ...('calculations' in raw ? { calculations: stampCalculations(raw.calculations) } : {}),
     ...('fills' in raw ? { fills: stamp(raw.fills, current.fills ?? []) } : {})
   };
 }

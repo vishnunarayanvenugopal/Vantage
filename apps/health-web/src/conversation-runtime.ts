@@ -638,7 +638,7 @@ const toolInputSchema = z.object({
   syncTables: z.array(z.string().trim().min(1).max(80)).max(60).nullable().optional()
 }).strip();
 type ToolInput = z.infer<typeof toolInputSchema>;
-type ToolOutcome = { summary: string; data?: unknown; ui?: ConversationUi; a2ui?: A2uiSurface[]; clarify?: ConversationClarify; download?: { days: number }; clearVisual?: boolean; saved?: boolean; table?: string; preview?: string };
+type ToolOutcome = { summary: string; data?: unknown; ui?: ConversationUi; a2ui?: A2uiSurface[]; clarify?: ConversationClarify; download?: { days: number }; clearVisual?: boolean; saved?: boolean; table?: string; preview?: string; provenance?: ProvenanceCount };
 
 const toolNote = z.string().trim().max(120).optional();
 const rowAddTools = new Set(['tracker.propose', 'entry.propose', 'entry.repeat', 'record.add']);
@@ -714,7 +714,7 @@ async function stageTrackerEntry(input: ConversationTurnInput, trackerName: stri
   const elapsedSinceRecent = recent && Number.isFinite(Date.parse(recent.at)) ? Date.now() - Date.parse(recent.at) : Number.POSITIVE_INFINITY;
   const explicitRepeat = /\b(another|again|second|twice|2nd|repeat|one more)\b/i.test(input.message ?? '');
   if (!explicitRepeat && elapsedSinceRecent < 2 * 60_000) {
-    return { summary: `Saved on ${tracker.name}. Undo removes this.`, preview: fieldTable(stored), saved: true, table: tracker.name };
+    return { summary: `Saved on ${tracker.name}. Undo removes this.`, preview: fieldTable(stored, tracker.fields), saved: true, table: tracker.name };
   }
   if (!explicitRepeat && elapsedSinceRecent < 15 * 60_000) {
     const waiting = await stageChange(input, {
@@ -726,10 +726,10 @@ async function stageTrackerEntry(input: ConversationTurnInput, trackerName: stri
       timeZone: entry.timeZone,
       idempotencyKey: entry.idempotencyKey
     });
-    if (waiting) return { table: tracker.name, summary: waiting, preview: fieldTable(stored) };
+    if (waiting) return { table: tracker.name, summary: waiting, preview: fieldTable(stored, tracker.fields) };
     return {
       table: tracker.name,
-      preview: fieldTable(stored),
+      preview: fieldTable(stored, tracker.fields),
       summary: `The exact same ${tracker.name} entry was already saved a few minutes ago. Ready to save a second copy if wanted — ask yes or no, and do not claim it is saved yet.`
     };
   }
@@ -751,7 +751,7 @@ async function stageTrackerEntry(input: ConversationTurnInput, trackerName: stri
     entryId: saved.id,
     values: stored
   });
-  const shown = joinPreview([notice, fieldTable(stored)].filter(Boolean));
+  const shown = joinPreview([notice, fieldTable(stored, tracker.fields)].filter(Boolean));
   return { summary: `Saved on ${tracker.name}. Undo removes this.`, preview: shown, saved: true, table: tracker.name, a2ui: [entrySurface] };
 }
 
@@ -866,7 +866,7 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
       const sameDay = todayRows.find(row => String(row.values[target.timeField] ?? '') === day);
       if (sameDay) {
         await correctEntry(input.pool, input.workspace, input.owner, sameDay.id, { [column.field]: amount });
-        const shown = fieldTable({ [column.field]: amount });
+        const shown = fieldTable({ [column.field]: amount }, target.fields);
         return { table: target.name, summary: `Saved on ${target.name}.`, preview: shown, saved: true };
       }
       return stageTrackerEntry(input, target.name, { [target.timeField]: day, [column.field]: amount }, day);
@@ -881,6 +881,10 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
     if (known) values[unitField.name] = known.id;
   }
   let extra = '';
+  // Provenance is counted, not written per row. Warnings are kept apart so a saved row can still show them.
+  let reusedRow = false;
+  let lookedRow = false;
+  let warnings = '';
   let skipFill = false;
   const spokenNumbers = new Set(
     (`${input.message ?? ''} ${args.text ?? ''}`.match(/\d+(?:\.\d+)?/g) ?? [])
@@ -977,6 +981,7 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
         }
         values = nextZero;
         extra += ` Saved from your stored row for ${String(hit.values[keyField])}.`;
+          reusedRow = true;
         skipFill = true;
       } else if (noMeasurementsGiven) {
         const reused = missingFromLatest(tracker.fields, tracker.timeField, values, hit.values, keyField);
@@ -986,6 +991,7 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
           }
           values = reused;
           extra += ` Saved from your stored row for ${String(hit.values[keyField])}.`;
+          reusedRow = true;
           skipFill = true;
         }
       } else if (primaryQtyGiven && unitField) {
@@ -1002,10 +1008,12 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
           values = { ...scaled.values, ...explicitOverrides };
           if (scaled.scaled.length) {
             extra += ` Saved from your stored row for ${String(hit.values[keyField])}.`;
+          reusedRow = true;
             skipFill = true;
           }
         } else {
           extra += ` The stored unit differs, so its numbers were not copied.`;
+          warnings += ' The stored unit differs, so its numbers were not copied.';
         }
       }
     } else if (hit.kind === 'near' && primaryQtyGiven) {
@@ -1024,6 +1032,7 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
       }
       if (clearedAny) {
         extra += ` Not your stored row for ${hit.names.join(', ')}.`;
+        warnings += ` Not your stored row for ${hit.names.join(', ')}.`;
       }
     }
   }
@@ -1042,14 +1051,17 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
     }
     if (filled && 'ask' in filled) {
       extra += ` ${filled.ask}`;
+      warnings += ` ${filled.ask}`;
     } else if (filled && 'values' in filled) {
       values = filled.values;
       preview = filled.notes.filter(note => note.includes('|')).join('\n');
       const unresolvedWarn = unresolvedFillWarning(filled.unresolved, tracker.fields);
-      extra += [filledSentence(filled.filled), ...filled.notes.filter(note => !note.includes('|')), unresolvedWarn]
+      if (filled.filled.length) lookedRow = true;
+      extra += [filledSentence(filled.filled, tracker.fields), ...filled.notes.filter(note => !note.includes('|')), unresolvedWarn]
         .filter(Boolean)
         .map(part => ` ${part}`)
         .join('');
+      if (unresolvedWarn) warnings += ` ${unresolvedWarn}`;
     }
   }
   const todayRows = await listEntries(input.pool, input.workspace, input.owner, tracker.name, `${day}T00:00:00.000Z`, 40).catch(() => []);
@@ -1102,8 +1114,25 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
     };
   }
   const staged = await stageTrackerEntry(input, tracker.name, values, day);
-  const shown = joinPreview([extra.trim(), staged.preview ?? '', preview, fieldTable(values)].filter(Boolean));
+  const provenance = { reused: reusedRow ? 1 : 0, looked: lookedRow ? 1 : 0 };
+  if (staged.saved) {
+    // The saved record is one table. Its warnings follow it, and its provenance goes in the receipt footer.
+    const shown = joinPreview([staged.preview ?? '', warnings.trim()].filter(Boolean));
+    return { ...staged, table: tracker.name, provenance, ...(shown ? { preview: shown } : {}) };
+  }
+  const shown = joinPreview([extra.trim(), staged.preview ?? '', preview, fieldTable(values, tracker.fields)].filter(Boolean));
   return { ...staged, table: tracker.name, ...(shown ? { preview: shown } : {}) };
+}
+
+/** The note “(formula updated 09:14)” when the formula was approved on the day being read. Empty otherwise. */
+function formulaUpdatedNote(approvedAt: string | undefined, today: string, timeZone: string): string {
+  if (!approvedAt) return '';
+  const when = new Date(approvedAt);
+  if (Number.isNaN(when.getTime())) return '';
+  const localDay = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(when);
+  if (localDay !== today) return '';
+  const clock = clockAt(approvedAt, timeZone);
+  return clock ? ` (formula updated ${clock})` : '';
 }
 
 function rowsTable(rows: Array<Record<string, string>>): string {
@@ -1136,26 +1165,86 @@ function previewRecord(preview: string | undefined): { notes: string; row: Recor
   return { notes: notes.join('\n'), row };
 }
 
-function fieldTable(values: Record<string, unknown>): string {
+type FieldLabel = { name: string; label?: string | undefined; unit?: string | undefined };
+
+/** One saved or staged row as a two-column table. Each field shows its human label, and a number its unit. */
+export function fieldTable(values: Record<string, unknown>, fields: ReadonlyArray<FieldLabel> = []): string {
+  const byName = new Map(fields.map(field => [field.name, field]));
+  const cell = (value: string) => value.replace(/\|/g, '/').replace(/\s+/g, ' ');
   const lines = Object.entries(values)
     .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([field, value]) => `| ${field} | ${String(value).replace(/\|/g, '/').replace(/\s+/g, ' ')} |`);
+    .map(([field, value]) => {
+      const meta = byName.get(field);
+      const numeric = typeof value === 'number' || /^-?\d+(\.\d+)?$/.test(String(value));
+      const unit = meta?.unit && numeric ? ` ${meta.unit}` : '';
+      return `| ${cell(meta?.label || field)} | ${cell(`${String(value)}${unit}`)} |`;
+    });
   if (!lines.length) return '';
   return ['| Field | Value |', '| --- | --- |', ...lines].join('\n');
 }
 
-function joinPreview(parts: string[]): string {
+/**
+ * Joins the previews of several rows. Each row's table is kept whole, so two rows that share a value
+ * (for example the same shelf) both keep it. Only a repeated prose line, or a table that is repeated
+ * exactly, is shown once.
+ */
+export function joinPreview(parts: string[]): string {
   const lines: string[] = [];
-  const seen = new Set<string>();
+  const seenBlocks = new Set<string>();
+  const seenProse = new Set<string>();
   for (const part of parts) {
-    for (const line of part.split('\n')) {
+    const block = part.trim();
+    if (!block || seenBlocks.has(block)) continue;
+    seenBlocks.add(block);
+    for (const line of block.split('\n')) {
       const text = line.trim();
-      if (!text || seen.has(text)) continue;
-      seen.add(text);
+      if (!text) continue;
+      if (text.startsWith('|')) { lines.push(text); continue; }
+      if (seenProse.has(text)) continue;
+      seenProse.add(text);
       lines.push(text);
     }
   }
   return lines.join('\n');
+}
+
+/** Counts of how each saved row was filled: reused from a stored row, and looked up from an outside source. */
+export type ProvenanceCount = { reused: number; looked: number };
+
+/** One plain line at the foot of a receipt. Empty when nothing was reused or looked up. */
+export function provenanceFooter(count: ProvenanceCount): string {
+  const parts: string[] = [];
+  if (count.reused) parts.push(`Reused ${count.reused} saved ${count.reused === 1 ? 'item' : 'items'}`);
+  if (count.looked) parts.push(`${count.looked} looked up`);
+  return parts.join(' · ');
+}
+
+/**
+ * The one receipt for rows saved to one table: a header, the notes once, one complete row per saved item,
+ * and one footer. Every value is kept, including values that repeat across rows.
+ */
+export function savedRowsReceipt(
+  table: string,
+  saved: ReadonlyArray<{ preview?: string | undefined; provenance?: ProvenanceCount | undefined }>
+): string {
+  const records = saved.map(item => previewRecord(item.preview));
+  const rows = records.map(record => record.row).filter(row => Object.keys(row).length > 0);
+  const notes = [...new Set(records.flatMap(record => record.notes.split('\n')).map(line => line.trim()).filter(Boolean))];
+  const count = saved.reduce<ProvenanceCount>((sum, item) => ({
+    reused: sum.reused + (item.provenance?.reused ?? 0),
+    looked: sum.looked + (item.provenance?.looked ?? 0)
+  }), { reused: 0, looked: 0 });
+  return [`Saved on ${table}. Undo removes this.`, ...notes, rowsTable(rows), provenanceFooter(count)].filter(Boolean).join('\n');
+}
+
+/** One receipt per table, for the saved outcomes of one turn. */
+function receiptsByTable(outcomes: ReadonlyArray<ToolOutcome>): string[] {
+  const groups = new Map<string, ToolOutcome[]>();
+  for (const item of outcomes) {
+    const table = item.table ?? 'Saved';
+    groups.set(table, [...(groups.get(table) ?? []), item]);
+  }
+  return [...groups].map(([table, group]) => savedRowsReceipt(table, group));
 }
 
 function asText(value: unknown): unknown {
@@ -1286,15 +1375,16 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       const surfaces: A2uiSurface[] = [];
       let table: string | undefined;
       let anySaved = false;
+      const savedOutcomes: ToolOutcome[] = [];
       let rejectedCount = 0;
       let savedRowCount = 0;
       for (const values of args.rows) {
         if (!values || typeof values !== 'object' || Array.isArray(values)) continue;
         const outcome = await proposeEntry(input, { ...args, values }, memory, 'tracker');
         if (outcome.table) table = outcome.table;
-        if (outcome.saved) { anySaved = true; savedRowCount += 1; }
+        if (outcome.saved) { anySaved = true; savedRowCount += 1; savedOutcomes.push(outcome); }
         else if (!/^ready to /i.test(outcome.summary.trim())) rejectedCount += 1;
-        if (outcome.preview) previews.push(outcome.preview);
+        if (outcome.preview && !outcome.saved) previews.push(outcome.preview);
         if (outcome.a2ui?.length) surfaces.push(...outcome.a2ui);
         parts.push(outcome.summary);
       }
@@ -1306,7 +1396,7 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
         summary: parts.join('\n') || 'Nothing was added yet.',
         ...(table ? { table } : {}),
         ...(anySaved ? { saved: true } : {}),
-        ...(previews.length ? { preview: joinPreview(previews) } : {}),
+        ...(savedOutcomes.length || previews.length ? { preview: joinPreview([...receiptsByTable(savedOutcomes), ...previews]) } : {}),
         ...(surfaces.length ? { a2ui: surfaces } : {})
       };
     }
@@ -1582,7 +1672,12 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     if (!Array.isArray(found)) return { summary: found.problem };
     const missing = [...new Set(found.flatMap(item => item.missingProfile))];
     const ask = missing.length ? ` Ask the person for ${missing.join(', ')} once, and offer to save it in the profile with profile.save. Do not guess it.` : '';
-    return { table: found[0]?.table ?? args.table ?? '', summary: `${found.map(item => item.line).join(' ')}${ask}`, data: found.map(item => item.run) };
+    const lines = found.map(item => {
+      const goal = item.goalStatus ? ` ${item.goalStatus}.` : '';
+      const edited = formulaUpdatedNote(item.approvedAt, input.day.localDate, input.day.timeZone);
+      return `${item.line}${goal}${edited}`;
+    });
+    return { table: found[0]?.table ?? args.table ?? '', summary: `${lines.join(' ')}${ask}`, data: found.map(item => item.run) };
   }
   if (name === 'profile.save') {
     const proposed = proposeProfileValue({ name: args.name, value: args.value ?? args.values?.value, unit: args.unit });
@@ -4532,12 +4627,8 @@ async function routeCurrent(input: ConversationTurnInput, text: string, memory: 
     const lines: string[] = [];
     for (const [table, group] of byTable) {
       const saved = group.filter(item => item.saved);
-      const records = saved.map(item => previewRecord(item.preview)).filter(item => Object.keys(item.row).length);
-      if (records.length > 1) {
-        lines.push(`Saved on ${table}. Undo removes this.`);
-        const notes = records.map(item => item.notes).filter(Boolean);
-        if (notes.length) lines.push(notes.join('\n'));
-        lines.push(rowsTable(records.map(item => item.row)));
+      if (saved.length > 1) {
+        lines.push(savedRowsReceipt(table, saved));
       } else {
         for (const item of group) lines.push([item.summary, item.preview].filter(Boolean).join('\n'));
       }
@@ -4659,7 +4750,9 @@ export async function conversationTurn(input: ConversationTurnInput): Promise<Co
     // Every save ends with the same receipt, so the person can always see what was stored and how to undo it.
     const savedTables = [...new Set(trace.flatMap(item => item.effect === 'saved' && item.table ? [item.table] : []))];
     if (savedTables.length && !/undo/i.test(result.reply)) {
-      result = { ...result, reply: `${result.reply}\nSaved to ${savedTables.join(', ')}. Say “undo” to remove it.`.trim() };
+      const unnamed = savedTables.filter(table => !result.reply.includes(table));
+      const closing = unnamed.length ? `Saved to ${unnamed.join(', ')}. Say “undo” to remove it.` : 'Say “undo” to remove it.';
+      result = { ...result, reply: `${result.reply}\n${closing}`.trim() };
     }
     result = {
       ...result,

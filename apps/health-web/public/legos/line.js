@@ -94,9 +94,27 @@ function previousValues(rows, component) {
 
 let gradSeq = 0;
 
-function appendBetweenShade(svg, dotsA, dotsB, comparator) {
+/**
+ * True when a value is on the good side of a goal band. A `between` goal is good inside [low, high] (both ends
+ * included) and bad outside it. Without a band, a between goal has no good side to judge, so it reads as
+ * at-least, the same as before. Returns null when there is no band to test against.
+ */
+export function betweenFavorable(value, low, high) {
+  if (!Number.isFinite(value) || !Number.isFinite(low) || !Number.isFinite(high)) return null;
+  return value >= low && value <= high;
+}
+
+function favorableAt(comparator, band, a, b) {
+  if (comparator === 'between') {
+    const inside = band ? betweenFavorable(a.value, band.low, band.high) : null;
+    return inside ?? a.value >= b.value;
+  }
+  return comparator === 'at-most' ? a.value <= b.value : a.value >= b.value;
+}
+
+function appendBetweenShade(svg, dotsA, dotsB, comparator, band = null) {
   if (!dotsA.length || dotsA.length !== dotsB.length) return;
-  const favorable = (a, b) => comparator === 'at-most' ? a.value <= b.value : a.value >= b.value;
+  const favorable = (a, b) => favorableAt(comparator, band, a, b);
   for (let i = 0; i < dotsA.length - 1; i += 1) {
     const a0 = dotsA[i], a1 = dotsA[i + 1];
     const b0 = dotsB[i], b1 = dotsB[i + 1];
@@ -112,10 +130,18 @@ function appendBetweenShade(svg, dotsA, dotsB, comparator) {
         'aria-hidden': 'true'
       }));
     } else {
-      const d0 = a0.value - b0.value;
-      const d1 = a1.value - b1.value;
-      const denom = d0 - d1;
-      const t = Math.abs(denom) > 1e-9 ? Math.max(0, Math.min(1, d0 / denom)) : 0.5;
+      let t = 0.5;
+      if (comparator === 'between' && band) {
+        // The colour changes where series A crosses the nearer band edge it passes.
+        const edge = (good0 ? a1.value > band.high : a0.value > band.high) ? band.high : band.low;
+        const span = a1.value - a0.value;
+        t = Math.abs(span) > 1e-9 ? Math.max(0, Math.min(1, (edge - a0.value) / span)) : 0.5;
+      } else {
+        const d0 = a0.value - b0.value;
+        const d1 = a1.value - b1.value;
+        const denom = d0 - d1;
+        t = Math.abs(denom) > 1e-9 ? Math.max(0, Math.min(1, d0 / denom)) : 0.5;
+      }
       const crossX = a0.x + (a1.x - a0.x) * t;
       const crossY = a0.y + (a1.y - a0.y) * t;
       svg.append(
@@ -284,7 +310,9 @@ export function drawTrend(component, rows, mode = 'line', meta = {}) {
         const idx = Array.from({ length: i - segStart }, (_, k) => segStart + k);
         if (idx.length > 1) {
           const toDots = vals => idx.map(k => ({ index: k, value: vals[k], x: xAt(k, count, left, innerW), y: yAt(vals[k], span, top, innerH) }));
-          appendBetweenShade(svg, toDots(a), toDots(b), component.goalComparator);
+          const band = { low: numericValue(component.targetLow), high: numericValue(component.targetHigh) };
+          const bandOk = band.low !== null && band.high !== null ? band : null;
+          appendBetweenShade(svg, toDots(a), toDots(b), component.goalComparator, bandOk);
         }
         segStart = null;
       }

@@ -161,10 +161,14 @@ export function unresolvedFillWarning(
 }
 
 /** One sentence per source: which fields it filled. Empty when nothing was filled. */
-export function filledSentence(filled: ReadonlyArray<{ field: string; source: string }>): string {
+export function filledSentence(
+  filled: ReadonlyArray<{ field: string; source: string }>,
+  fields?: ReadonlyArray<{ name: string; label?: string | undefined }>
+): string {
+  const labelMap = new Map((fields ?? []).map(f => [f.name, f.label || f.name]));
   const bySource = new Map<string, string[]>();
-  for (const item of filled) bySource.set(item.source, [...(bySource.get(item.source) ?? []), item.field]);
-  return [...bySource].map(([source, fields]) => `${fields.join(', ')} filled from ${source}.`).join(' ');
+  for (const item of filled) bySource.set(item.source, [...(bySource.get(item.source) ?? []), labelMap.get(item.field) ?? item.field]);
+  return [...bySource].map(([source, labels]) => `${labels.join(', ')} filled from ${source}.`).join(' ');
 }
 
 export type AdoptedFill = { table: string; source: string; keyField: string; fields: string[] };

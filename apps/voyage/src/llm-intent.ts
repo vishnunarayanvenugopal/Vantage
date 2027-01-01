@@ -14,7 +14,7 @@ import type { Intent, IntentParser } from './chat-gateway.js';
  * Message text is sent to the model and is never stored or logged here.
  */
 
-export const DEFAULT_LLM_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_LLM_MODEL = 'gemini-3-flash-preview';
 export const DEFAULT_LLM_TIMEOUT_MS = 8_000;
 const METADATA_TOKEN_URL = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
 

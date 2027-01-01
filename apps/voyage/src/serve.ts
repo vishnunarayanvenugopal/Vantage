@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { createVoyageServer } from './server.js';
+import { llmIntentParserFromEnv } from './llm-intent.js';
 import { openVoyageStore } from './voyage-store.js';
 
 /**
@@ -7,6 +8,7 @@ import { openVoyageStore } from './voyage-store.js';
  *   VOYAGE_PORT          port to listen on (default 4707)
  *   VOYAGE_STORE_PATH    JSON store file (default apps/voyage/data/voyage-store.json, created from the seed)
  *   VOYAGE_DAEMON_TOKEN  shared secret for daemon heartbeats; without it every heartbeat is refused
+ *   VOYAGE_LLM_MODEL, VERTEX_PROJECT, GEMINI_API_KEY  see llm-intent.ts; none set means no model
  */
 
 const DEFAULT_PORT = 4707;
@@ -21,7 +23,10 @@ const store = openVoyageStore({ filePath: storePath, seedPath });
 const daemonToken = process.env.VOYAGE_DAEMON_TOKEN;
 if (!daemonToken) console.warn('voyage: VOYAGE_DAEMON_TOKEN is not set, so daemon heartbeats will be refused');
 
-const server = createVoyageServer({ store, publicDir, ...(daemonToken ? { daemonToken } : {}) });
+const parse = llmIntentParserFromEnv();
+console.log(parse ? 'voyage: chat reader is a hosted model' : 'voyage: no model configured, chat keeps its deterministic reader');
+
+const server = createVoyageServer({ store, publicDir, ...(parse ? { chat: { parse } } : {}), ...(daemonToken ? { daemonToken } : {}) });
 server.listen(port, HOST, () => {
   console.log(`Voyage screen: http://${HOST}:${port}/`);
 });

@@ -71,7 +71,13 @@ export type Intent =
   | { kind: 'noop'; message: string };
 
 /** A domain or an assistant plugs in its own reading of the words. It returns a call or a clarifying reply, never a guess. */
-export type IntentParser = (text: string) => Intent;
+export type SyncIntentParser = (text: string) => Intent;
+
+/**
+ * The same, but it may be async and it is told the tool names the agent declares. It may throw an error named
+ * `LlmUnavailableError`; the gateway then answers 503 so the caller can fall back to its own handling.
+ */
+export type IntentParser = (text: string, context?: { toolNames: ReadonlySet<string> }) => Intent | Promise<Intent>;
 
 const ACK = /^(done|ok|okay|thanks|👍)[.!]*$/i;
 const CONFIRM = /^(yes|y|confirm)[.!]*$/i;
@@ -85,13 +91,29 @@ const ARGS_NOT_JSON = 'The arguments after the tool name must be one JSON object
  * declares is a call, with its JSON object as the arguments. Anything else goes to the plug-in parser, or to a
  * clarifying reply when no parser is plugged in. The gateway never guesses a tool.
  */
-export function parseIntent(text: string, context: { toolNames: ReadonlySet<string>; parse?: IntentParser | undefined }): Intent {
+export function parseIntent(text: string, context: { toolNames: ReadonlySet<string>; parse?: SyncIntentParser | undefined }): Intent {
   const clean = text.trim();
+  const fixed = parseFixedIntent(clean, context.toolNames);
+  if (fixed) return fixed;
+  if (context.parse) return context.parse(clean);
+  return { kind: 'noop', message: noParserReply([...context.toolNames]) };
+}
+
+/** The part of reading that needs no parser: acknowledgements, confirmations and an explicit tool call. */
+function parseFixedIntent(clean: string, toolNames: ReadonlySet<string>): Intent | undefined {
   if (ACK.test(clean)) return { kind: 'ack' };
   if (CONFIRM.test(clean)) return { kind: 'confirm' };
   const explicit = EXPLICIT_CALL.exec(clean);
-  if (explicit && context.toolNames.has(explicit[1]!)) return explicitCall(explicit[1]!, explicit[2]);
-  if (context.parse) return context.parse(clean);
+  if (explicit && toolNames.has(explicit[1]!)) return explicitCall(explicit[1]!, explicit[2]);
+  return undefined;
+}
+
+/** As parseIntent, but the plug-in parser may be async. */
+async function readIntent(text: string, context: { toolNames: ReadonlySet<string>; parse?: IntentParser | undefined }): Promise<Intent> {
+  const clean = text.trim();
+  const fixed = parseFixedIntent(clean, context.toolNames);
+  if (fixed) return fixed;
+  if (context.parse) return context.parse(clean, { toolNames: context.toolNames });
   return { kind: 'noop', message: noParserReply([...context.toolNames]) };
 }
 
@@ -173,7 +195,13 @@ export async function handleVoyageChat(store: VoyageStore, input: unknown, deps:
   if (!agent) return notFound('no enabled agent in this project');
 
   const key = PendingStore.keyOf(req.projectId, req.channelId, req.userId);
-  const intent = parseIntent(req.text, { toolNames: toolNamesOf(snapshot, agent), parse: deps.parse });
+  let intent: Intent;
+  try {
+    intent = await readIntent(req.text, { toolNames: toolNamesOf(snapshot, agent), parse: deps.parse });
+  } catch (error) {
+    if (error instanceof Error && error.name === 'LlmUnavailableError') return { status: 503, body: { error: 'the reader is unavailable' } };
+    throw error;
+  }
   switch (intent.kind) {
     case 'ack':
       return ok({ kind: 'ack', reply: ACK_REPLY });

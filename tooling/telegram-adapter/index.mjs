@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { parseDocFetchIntent, pickFetchTarget } from './doc-fetch-intent.mjs';
 import {
   buildEmailCardKeyboard,
   createDeckStore,
@@ -4768,14 +4769,6 @@ async function handleCallbackQuery(cb) {
 // Document fetch-back: search the person's indexed files and send one back.
 // Generic verbs only. What a file is about comes from the person's own stored metadata.
 // ---------------------------------------------------------------------------
-const DOC_FETCH_PATTERN = /^(?:please\s+)?(?:send|fetch|get|find|share|pull\s+up)(?:\s+me)?\s+(?:my|the)\s+(.+?)(?:\s+(?:document|doc|file|pdf|copy))?\s*[.!?]*$/i;
-
-function extractDocFetchQuery(text) {
-  const m = DOC_FETCH_PATTERN.exec(String(text || '').trim());
-  const q = m?.[1]?.trim() ?? '';
-  return q.length >= 2 && q.length <= 120 ? q : '';
-}
-
 async function vantageGetJson(linked, path, timeoutMs = 20_000) {
   const res = await fetch(`${VANTAGE_LOCAL_URL}${path}`, {
     headers: { authorization: `Bearer ${linked.token}`, origin: VANTAGE_LOCAL_URL },
@@ -4827,26 +4820,29 @@ async function sendIndexedDocument(chatId, linked, doc) {
   await tgCall('sendMessage', { chat_id: chatId, text: `Found "${doc.name}" but its file is not available to send.` });
 }
 
-/** Handles one fetch-back request. Returns true when it replied, false when nothing matched. */
-async function handleDocFetch(chatId, linked, query, { announceEmpty = false } = {}) {
-  const found = await vantageGetJson(linked, `/api/v1/personal/documents/search?q=${encodeURIComponent(query)}`);
+/** Handles one fetch-back request. Returns true when it replied, false when nothing matched and the chat may answer. */
+async function handleDocFetch(chatId, linked, query, { announceEmpty = false, intent = null } = {}) {
+  const fetchIntent = intent ?? { query, latest: false, kind: '', explicitFile: announceEmpty };
+  const found = await vantageGetJson(linked, `/api/v1/personal/documents/search?limit=50&q=${encodeURIComponent(fetchIntent.query)}`);
   const matches = Array.isArray(found.data?.matches) ? found.data.matches : [];
-  if (!found.ok || matches.length === 0) {
-    if (announceEmpty) await tgCall('sendMessage', { chat_id: chatId, text: `No indexed file matches "${query}".` });
+  const pick = found.ok ? pickFetchTarget(matches, fetchIntent) : { mode: 'none' };
+  if (pick.mode === 'none') {
+    if (announceEmpty || fetchIntent.explicitFile) {
+      const what = fetchIntent.query ? ` matches "${fetchIntent.query}"` : '';
+      await tgCall('sendMessage', { chat_id: chatId, text: found.ok ? `No indexed file${what || ' yet'}.` : 'I could not reach your files just now. Try again in a moment.' });
+      return true;
+    }
     return false;
   }
-  const top = matches[0];
-  const second = matches[1];
-  if (matches.length === 1 || (second && top.score >= second.score * 1.5 && top.score >= 3)) {
-    await sendIndexedDocument(chatId, linked, top);
+  if (pick.mode === 'send') {
+    await sendIndexedDocument(chatId, linked, pick.doc);
     return true;
   }
-  const choices = matches.slice(0, 6);
   await tgCall('sendMessage', {
     chat_id: chatId,
-    text: `Found ${matches.length} files for "${query}". Tap one to get it:`,
+    text: fetchIntent.query ? `Found ${matches.length} files for "${fetchIntent.query}". Tap one to get it:` : 'Recent files. Tap one to get it:',
     reply_markup: {
-      inline_keyboard: choices.map(d => [{
+      inline_keyboard: pick.docs.map(d => [{
         text: `${d.name}${d.documentDate ? ` · ${d.documentDate}` : ''}`.slice(0, 60),
         callback_data: `docfetch:${d.archiveId}`.slice(0, 64)
       }])
@@ -5131,8 +5127,8 @@ async function handleMessage(msg) {
 
   // Generic fetch-back: "send my <query>" and similar. Falls through to normal chat when no file matches.
   if (text && !msg.photo && !msg.document) {
-    const docQuery = extractDocFetchQuery(text);
-    if (docQuery && await handleDocFetch(chatId, linked, docQuery).catch(() => false)) return;
+    const docIntent = parseDocFetchIntent(text);
+    if (docIntent && await handleDocFetch(chatId, linked, docIntent.query, { intent: docIntent }).catch(() => false)) return;
   }
 
   // Native Telegram Location Pin or Live Location Stream

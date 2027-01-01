@@ -3,6 +3,8 @@ const shell = [
   '/personal-compose.css',
   '/personal-dashboard.css',
   '/personal-chat-chart.css',
+  '/email-deck.css',
+  '/email-deck.js',
   '/tracker-demo.css',
   '/manifest.json',
   '/favicon.svg',

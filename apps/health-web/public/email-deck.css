@@ -1,0 +1,110 @@
+/* Email card deck. Uses the dashboard's chat theme variables, so light and dark follow the page. */
+
+#email-deck { margin-top: 1rem; }
+#email-deck[hidden] { display: none; }
+#email-deck h3 { margin: 0 0 0.35rem; }
+.ed-hint { margin: 0 0 0.6rem; color: var(--chat-muted, #6b6b76); font-size: 0.85rem; }
+.ed-body { display: grid; gap: 0.6rem; }
+
+.ed-card {
+  display: grid;
+  gap: 0.45rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--chat-border, #d9d9e0);
+  border-radius: 14px;
+  background: var(--chat-card, #ffffff);
+  color: var(--chat-ink, #1b1b1f);
+  box-shadow: var(--chat-shadow, 0 1px 3px rgba(0, 0, 0, 0.08));
+  min-width: 0;
+}
+.ed-badge {
+  justify-self: start;
+  font-size: 0.78rem;
+  color: var(--chat-muted, #6b6b76);
+}
+.ed-subject {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.ed-meta {
+  margin: 0;
+  color: var(--chat-muted, #6b6b76);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.ed-summary {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ed-empty { margin: 0; padding: 0.75rem 0; font-size: 1rem; }
+
+.ed-nav,
+.ed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.ed-pill {
+  padding: 0.15rem 0.65rem;
+  border: 1px solid var(--chat-border, #d9d9e0);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.88rem;
+}
+.ed-btn {
+  min-height: 2.25rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--chat-border, #c9c9d1);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.ed-btn:disabled { opacity: 0.45; cursor: default; }
+.ed-btn-danger { color: var(--chat-danger, #b42318); }
+.ed-undo { color: var(--chat-accent, #4f46e5); font-weight: 600; }
+.ed-link {
+  color: var(--chat-accent, #4f46e5);
+  font-size: 0.9rem;
+  text-decoration: underline;
+}
+.ed-btn:focus-visible,
+.ed-link:focus-visible {
+  outline: 2px solid var(--chat-accent, #4f46e5);
+  outline-offset: 2px;
+}
+.ed-notice {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--chat-warn, #b54708);
+  border-radius: 10px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.ed-toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--chat-border, #d9d9e0);
+  border-radius: 10px;
+  background: var(--chat-card, #ffffff);
+  color: var(--chat-ink, #1b1b1f);
+  font-size: 0.9rem;
+}
+.ed-toast[hidden] { display: none; }
+
+@media (max-width: 480px) {
+  .ed-card { padding: 0.85rem; }
+  .ed-btn { flex: 1 1 auto; }
+}

@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { discoverWorkspaceCorrelations } from './cross-correlations.js';
+import { readDailyRhythmState } from './daily-rhythm.js';
 import { addCalendarDays, computeWorkspaceGoalForecasts, dayToEpochDays } from './goal-forecast.js';
 import { dispatchNotificationToChannels, readNotificationPreferences } from './reminder-notifications.js';
 import { selectTrackerEntries } from './store-adapter.js';
@@ -474,6 +475,18 @@ export async function buildAndSendWeeklyDigest(
 }
 
 /**
+ * Pure. True when the automatic end-of-day card must NOT be sent on its own. All five must hold: the daily rhythm is on,
+ * the person saved it explicitly (not the default), a messaging channel is linked (so the Evening wrap reaches them),
+ * the goals section is not muted in the wrap, and the wrap is not skipped today. Otherwise the card is sent.
+ * A missing config sends the card.
+ */
+export function automaticEodCardSuppressed(
+  r: { enabled: boolean; explicit: boolean; linkedMessaging: boolean; goalsMuted: boolean; skippedToday: boolean } | null | undefined,
+): boolean {
+  return Boolean(r && r.enabled && r.explicit && r.linkedMessaging && !r.goalsMuted && !r.skippedToday);
+}
+
+/**
  * Background tick called alongside scheduled reminders:
  * checks active workspace owners once per minute for morning Date Watchdog, Sunday Weekly Digest, and Evening EOD Summary.
  */
@@ -529,12 +542,26 @@ export async function runScheduledDigestsAndWatchdog(
       }
     }
 
-    // 2. Evening window (within 60 min after eveningTime): run Daily End-of-Day Goal Progress & Forecast Summary
-    if (nowMinutes >= eveningMins && nowMinutes <= eveningMins + 60 && prefs?.notifyEvents.eodSummary !== false) {
-      const res = await buildAndSendEodSummary(pool, workspace, owner, localDate, { fetchImpl }).catch(() => ({
-        sent: false
-      }));
-      if (res.sent) actions += 1;
+    // 2. Evening window (within 60 min after eveningTime): run Daily End-of-Day Goal Progress & Forecast Summary.
+    // When the Evening wrap reaches the person (see automaticEodCardSuppressed), its goal summary replaces this automatic card.
+    const eodDue = nowMinutes >= eveningMins && nowMinutes <= eveningMins + 60 && prefs?.notifyEvents.eodSummary !== false;
+    if (eodDue) {
+      const rhythm = await readDailyRhythmState(pool, workspace, owner).catch(() => null);
+      const suppressed = automaticEodCardSuppressed(
+        rhythm && {
+          enabled: rhythm.config.enabled,
+          explicit: rhythm.explicit,
+          linkedMessaging: (prefs?.preferredChannels ?? []).includes('messaging'),
+          goalsMuted: (rhythm.config.mutedSections ?? []).includes('goals'),
+          skippedToday: rhythm.config.skipDate === localDate
+        }
+      );
+      if (!suppressed) {
+        const res = await buildAndSendEodSummary(pool, workspace, owner, localDate, { fetchImpl }).catch(() => ({
+          sent: false
+        }));
+        if (res.sent) actions += 1;
+      }
     }
   }
 

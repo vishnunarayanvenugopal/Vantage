@@ -5350,3 +5350,81 @@ export function startTelegramMiniAppServer({
   });
   return server;
 }
+
+// ---------------------------------------------------------------------------
+// Daily brief delivery in Telegram. Pure: no network, and the ledger is passed in.
+// Every name shown is stored data; this section knows buttons and keys, not subjects.
+// ---------------------------------------------------------------------------
+
+/** Telegram rejects any callback_data longer than this many bytes. */
+export const BRIEF_CALLBACK_MAX_BYTES = 64;
+
+/** Briefs already sent in this process are kept this long. A day is enough; two days is a margin. */
+export const SENT_BRIEF_TTL_MS = 2 * 24 * 3600_000;
+
+/** One key per chat, kind and local day. Several linked owners may share one chat. */
+export function briefSendKey(chatId, kind, date) {
+  return `${chatId}|${kind}|${date}`;
+}
+
+/** A ledger of briefs sent in this process. `sweep` drops keys older than the TTL, and runs on every delivery pass. */
+export function createSentBriefLedger({ ttlMs = SENT_BRIEF_TTL_MS } = {}) {
+  const sent = new Map(); // key -> sent at (ms)
+  return {
+    has: key => sent.has(key),
+    mark: (key, now = Date.now()) => { sent.set(key, now); },
+    sweep: (now = Date.now()) => {
+      for (const [key, at] of sent) if (now - at > ttlMs) sent.delete(key);
+    },
+    get size() { return sent.size; }
+  };
+}
+
+/**
+ * Sends one brief to one chat, at most once per chat, kind and day.
+ * A duplicate is not sent, but the owner's own record is still marked sent, so their schedule moves on.
+ * Returns 'sent', 'duplicate' or 'failed'.
+ */
+export async function deliverBriefOnce({ ledger, chatId, kind, date, send, recordSent }) {
+  const key = briefSendKey(chatId, kind, date);
+  if (ledger.has(key)) {
+    await recordSent();
+    return 'duplicate';
+  }
+  const result = await send();
+  if (result?.ok) {
+    ledger.mark(key);
+    await recordSent();
+    return 'sent';
+  }
+  return 'failed';
+}
+
+/**
+ * The buttons under a brief, built from the brief's own actions. The server says what it offers; this says how it looks.
+ * The quiet buttons always follow: Mute today (when offered), Skip Tomorrow, Pause Briefs.
+ * A button whose callback_data is too long is left out rather than breaking the message.
+ */
+export function briefKeyboard(actions) {
+  const list = Array.isArray(actions) ? actions : [];
+  const has = kind => list.some(a => a && typeof a === 'object' && a.kind === kind);
+  const actionRow = [];
+  for (const a of list) {
+    if (!a || typeof a !== 'object') continue;
+    if (a.kind === 'review_email') {
+      const n = Number(a.count);
+      actionRow.push({ text: `📬 Review emails${n > 0 ? ` (${n})` : ''}`, callback_data: 'em:open' });
+    } else if (a.kind === 'next_routine') {
+      actionRow.push({ text: '🔁 Next routine', callback_data: 'briefnext:routine' });
+    } else if (a.kind === 'full_card') {
+      actionRow.push({ text: '📊 Full card', callback_data: 'ui:eod_card' });
+    }
+  }
+  const quietRow = [];
+  if (has('mute_today')) quietRow.push({ text: '🔕 Mute today', callback_data: 'briefquiet:today' });
+  quietRow.push({ text: '⏭ Skip Tomorrow', callback_data: 'briefquiet:skip' }, { text: '🔕 Pause Briefs', callback_data: 'briefquiet:off' });
+  const rows = [actionRow, quietRow]
+    .map(row => row.filter(btn => Buffer.byteLength(btn.callback_data, 'utf8') <= BRIEF_CALLBACK_MAX_BYTES))
+    .filter(row => row.length);
+  return { inline_keyboard: rows };
+}

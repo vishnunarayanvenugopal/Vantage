@@ -61,7 +61,7 @@ import { isCoreReadRoute, runCoreRead } from './core-read.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, DAILY_SECTIONS, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
 import { buildTodayHomeForUser, quickRepeatLast } from './today-home.js';
 import { sanitizeConnectedIntegrations } from './chat-context.js';
-import { fetchRecentGmailSummariesForUser, archiveGmailMessagesForUser, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
+import { fetchRecentGmailSummariesForUser, archiveGmailMessagesForUser, applyGmailMessageAction, ARCHIVE_MAX_IDS, buildGmailAuthUrl, changeEmailRules, emailCardsRequestSchema, emailMessageActionSchema, generateEmailCardsForUser, generateEmailDigestForUser, GmailHttpError, gmailAccessTokenForUser, connectEmailSync, disconnectEmailSync, gmailRedirectUri, readEmailSync, runEmailSyncForUser, startEmailSyncPoller } from './gmail-sync.js';
 import { runDriveBackupForUser, startDailyDriveBackupScheduler } from './drive-backup.js';
 import { analyzeDriveCleanupSuggestions, autoIndexDriveFilesForUser, connectDriveOAuth, listLiveDriveFilesForUser, disconnectDriveOAuth, archiveToDrive, listIndexedDocuments, readDocumentBytes, readDriveVault, saveDriveVault, searchDocumentArchives, upsertDocumentArchives } from './drive-vault.js';
 import { synthesizeCloudSpeech, transcribeAudioClip } from './cloud-speech.js';
@@ -501,6 +501,8 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     ['/personal-compose.css', ['personal-compose.css', 'text/css; charset=utf-8']],
     ['/personal-chat-chart.css', ['personal-chat-chart.css', 'text/css; charset=utf-8']],
     ['/personal-chat-chart.js', ['personal-chat-chart.js', 'text/javascript; charset=utf-8']],
+    ['/email-deck.js', ['email-deck.js', 'text/javascript; charset=utf-8']],
+    ['/email-deck.css', ['email-deck.css', 'text/css; charset=utf-8']],
     ['/manifest.json', ['manifest.json', 'application/manifest+json; charset=utf-8']],
     ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
     ['/apple-touch-icon.svg', ['apple-touch-icon.svg', 'image/svg+xml']],
@@ -1307,8 +1309,8 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         const tokens = await exchangeCodeForTokens({ code, redirectUri: gmailRedirectUri(oauthOrigin) });
         if (!tokens.refreshToken) return page(400, 'Gmail not connected', 'Google did not grant offline access. Remove Vantage under your Google account permissions and try again.');
         const email = await fetchGoogleUserEmail(tokens.accessToken);
-        await connectEmailSync(pool, signed.workspaceId, signed.owner, { refreshToken: tokens.refreshToken, googleEmail: email });
-        return page(200, `Gmail Connected${email ? ` (${email})` : ''}`, 'Vantage can now read (never change) your mail to find attachments that match your rules.');
+        await connectEmailSync(pool, signed.workspaceId, signed.owner, { refreshToken: tokens.refreshToken, googleEmail: email, scope: tokens.scope });
+        return page(200, `Gmail Connected${email ? ` (${email})` : ''}`, 'Vantage can now read your mail. Only when you tap, it can archive, mark read, star, or move a message to Trash (recoverable in Gmail). It never sends mail and never permanently deletes anything.');
       } catch {
         return page(500, 'Gmail not connected', 'Something went wrong while connecting. Please try again.');
       }
@@ -1959,7 +1961,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/personal/daily-rhythm') {
       const config = await readDailyRhythm(pool, session.workspace, session.username);
-      return json(200, { ...config, due: dueBriefKind(config, new Date()) });
+      return json(200, { ...config, due: dueBriefKind(config, new Date()), sections: [...DAILY_SECTIONS] });
     }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/personal/daily-rhythm') {
       const parsed = z.strictObject({
@@ -2082,6 +2084,32 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       } catch (error) {
         if (error instanceof GmailHttpError && error.status === 403) return json(403, { error: 'Gmail permission is missing. Reconnect Gmail to grant archive access.', code: 'insufficient_scope' });
         return json(400, { error: error instanceof Error ? error.message : 'Unable to archive messages' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/cards') {
+      const parsed = emailCardsRequestSchema.safeParse(await body(req, 2_048).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Send a limit from 1 to 50 and a search of up to 200 characters' });
+      try {
+        const [result, sync] = await Promise.all([
+          generateEmailCardsForUser({ pool, workspace: session.workspace, owner: session.username, ...(parsed.data.limit ? { limit: parsed.data.limit } : {}), ...(parsed.data.query ? { query: parsed.data.query } : {}) }),
+          readEmailSync(pool, session.workspace, session.username)
+        ]);
+        return json(200, { ...result, canModify: sync.canModify });
+      } catch (error) {
+        if (error instanceof GmailHttpError && error.status === 403) return json(403, { error: 'Gmail permission is missing. Reconnect Gmail to grant it.', code: 'insufficient_scope' });
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to load mail cards' });
+      }
+    }
+    if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/v1/email-sync/message-action') {
+      const parsed = emailMessageActionSchema.safeParse(await body(req, 1_024).catch(() => null));
+      if (!parsed.success) return json(400, { error: 'Send one message id and one action' });
+      try {
+        const accessToken = await gmailAccessTokenForUser(pool, session.workspace, session.username);
+        await applyGmailMessageAction(accessToken, parsed.data.id, parsed.data.action);
+        return json(200, { ok: true, id: parsed.data.id, action: parsed.data.action });
+      } catch (error) {
+        if (error instanceof GmailHttpError && error.status === 403) return json(403, { error: 'Gmail permission is missing. Reconnect Gmail to grant it.', code: 'insufficient_scope' });
+        return json(400, { error: error instanceof Error ? error.message : 'Unable to change that message' });
       }
     }
     if (mode === 'personal' && req.method === 'GET' && url.pathname === '/api/v1/drive-vault') {

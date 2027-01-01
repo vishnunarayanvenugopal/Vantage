@@ -117,9 +117,42 @@ function labelWords(raw: unknown): string[] {
   return [...new Set(words.map(word => (word.length >= 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))];
 }
 
+/** The words of a label in lower case, as written. Used to join words that the person may have split or merged. */
+function rawWords(raw: unknown): string[] {
+  return String(raw ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Whether some run of whole words in `words`, joined with no space, is exactly `target`. */
+function wordRunJoinsTo(words: readonly string[], target: string): boolean {
+  for (let start = 0; start < words.length; start += 1) {
+    let joined = '';
+    for (let end = start; end < words.length; end += 1) {
+      joined += words[end];
+      if (joined === target) return true;
+      if (joined.length >= target.length) break;
+    }
+  }
+  return false;
+}
+
 /**
- * Whether a stored label is the asked label: the same text in any case and spacing, or a label that carries every
- * word of the asked one (the asked "Alpha Press" is carried by "Alpha Press Machine"). Blank text never matches.
+ * Compound words: "alpha pull down" and "Alpha Pulldown" are the same label once spaces are dropped. A run of whole
+ * words must join to the other label exactly, so "Alpha Pull Down Machine" carries "alpha pull down", while
+ * "Alpha Pressure" does not carry "Alpha Press". Needles under three characters never match.
+ */
+function compoundMatches(stored: unknown, asked: unknown): boolean {
+  const storedWords = rawWords(stored);
+  const askedWords = rawWords(asked);
+  const storedJoined = storedWords.join('');
+  const askedJoined = askedWords.join('');
+  if (askedJoined.length >= 3 && wordRunJoinsTo(storedWords, askedJoined)) return true;
+  return storedJoined.length >= 3 && wordRunJoinsTo(askedWords, storedJoined);
+}
+
+/**
+ * Whether a stored label is the asked label: the same text in any case and spacing, a label that carries every
+ * word of the asked one (the asked "Alpha Press" is carried by "Alpha Press Machine"), or the same words joined
+ * without spaces (the asked "alpha pull down" is "Alpha Pulldown"). Blank text never matches.
  */
 export function labelMatchesLoosely(stored: unknown, asked: unknown): boolean {
   if (stored === null || stored === undefined || stored === '') return false;
@@ -127,7 +160,8 @@ export function labelMatchesLoosely(stored: unknown, asked: unknown): boolean {
   if (!plainText(asked) || wanted.length === 0) return false;
   if (plainText(stored) === plainText(asked)) return true;
   const carried = new Set(labelWords(stored));
-  return wanted.every(word => carried.has(word));
+  if (wanted.every(word => carried.has(word))) return true;
+  return compoundMatches(stored, asked);
 }
 
 /**
@@ -144,6 +178,35 @@ export function rowsWithLabelsLike(
     return cond.comparison === 'contains' && stored !== null && stored !== undefined
       && plainText(stored).includes(plainText(cond.value));
   }));
+}
+
+/**
+ * The loose read for a query that asks a text field for one label. Only text fields widen, never choice or select
+ * fields. Measures and row results both widen, because the widened rows feed the measures. Returns null when no
+ * text label is asked. `variants` lists every distinct label the widened read matched, so none is hidden.
+ */
+export function widenedLabelRead(
+  contract: TrackerContract,
+  rows: readonly TableRow[],
+  request: TableQueryRequest,
+  exact: TableQueryResult
+): { result: TableQueryResult; changed: boolean; variants: string[] } | null {
+  const where = request.where ?? [];
+  const labelConds = where.filter(cond => (cond.comparison === 'equals' || cond.comparison === 'contains')
+    && typeof cond.value === 'string' && cond.value.trim().length > 0
+    && contract.fields.some(field => field.name === cond.field && field.type === 'text'));
+  if (labelConds.length === 0 || request.groupBy?.length) return null;
+  const labelled = rowsWithLabelsLike(rows, labelConds.map(cond => ({ field: cond.field, value: cond.value, comparison: cond.comparison as 'equals' | 'contains' })));
+  const rest = where.filter(cond => !labelConds.includes(cond));
+  const { where: _exactWhere, ...base } = request;
+  const result = runTableQuery(contract, labelled, rest.length ? { ...base, where: rest } : base);
+  // A measure is one row, so its total never moves; the rows are compared as well.
+  const changed = result.total !== exact.total || JSON.stringify(result.rows) !== JSON.stringify(exact.rows);
+  const variantRows: Array<Record<string, unknown>> = rest.length
+    ? runTableQuery(contract, labelled, { table: request.table, where: rest }).rows
+    : labelled.map(row => row.values);
+  const variants = [...new Set(variantRows.flatMap(values => labelConds.map(cond => String(values[cond.field] ?? '').trim()).filter(Boolean)))].slice(0, 8);
+  return { result, changed, variants };
 }
 
 function asNumber(value: unknown): number | null {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { z } from 'zod';
 import { archiveToDrive, upsertDocumentArchives } from './drive-vault.js';
 import { decryptSecret, encryptSecret, refreshAccessToken } from './drive-oauth.js';
 import { parseDocumentForTracker, type DocumentGenerator, type DocumentVisionGenerator } from './statement-import.js';
@@ -11,8 +12,14 @@ import { parseDocumentForTracker, type DocumentGenerator, type DocumentVisionGen
  * Tokens reuse the Google client in drive-oauth.ts; only the scope and callback path differ.
  */
 
-/** `gmail.modify` lets a person approve archiving (removing the inbox label). The code never deletes mail. */
-export const GMAIL_OAUTH_SCOPES = 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email';
+const GMAIL_MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+const GMAIL_FULL_ACCESS_SCOPE = 'https://mail.google.com/';
+
+/**
+ * `gmail.modify` lets a person approve archiving, trashing, reading and starring mail.
+ * Trash is recoverable (Gmail keeps it for 30 days). Permanent delete is never used: no code here calls DELETE on a message.
+ */
+export const GMAIL_OAUTH_SCOPES = `${GMAIL_MODIFY_SCOPE} https://www.googleapis.com/auth/userinfo.email`;
 export const GMAIL_SCOPES = GMAIL_OAUTH_SCOPES;
 export const GMAIL_CALLBACK_PATH = '/api/v1/email-sync/oauth/callback';
 export const MAX_PROCESSED_IDS = 500;
@@ -43,6 +50,8 @@ export type StoredEmailSync = {
   lastSyncedAt?: string;
   processedMessageIds: string[];
   rules: EmailSyncRule[];
+  /** Scopes Google granted at connect time. Absent on tokens connected before this was recorded. */
+  grantedScopes?: string[];
 };
 
 /** What may leave the server. It never carries the refresh token. */
@@ -53,6 +62,8 @@ export type PublicEmailSync = {
   lastSyncedAt?: string;
   rules: EmailSyncRule[];
   processedCount: number;
+  /** `null` when the grant was not recorded (legacy token); `true` when modify or full access was granted. */
+  canModify: boolean | null;
 };
 
 export const DEFAULT_RULE: EmailSyncRule = {
@@ -128,8 +139,15 @@ export function readEmailSyncFrom(value: unknown, owner: string): StoredEmailSyn
     ...(typeof mine.connectedAt === 'string' && mine.connectedAt ? { connectedAt: mine.connectedAt } : {}),
     ...(typeof mine.lastSyncedAt === 'string' && mine.lastSyncedAt ? { lastSyncedAt: mine.lastSyncedAt } : {}),
     processedMessageIds: Array.isArray(mine.processedMessageIds) ? mergeProcessedIds([], mine.processedMessageIds.filter((x): x is string => typeof x === 'string')) : [],
-    rules: sanitizeRules(mine.rules)
+    rules: sanitizeRules(mine.rules),
+    ...(Array.isArray(mine.grantedScopes) ? { grantedScopes: mine.grantedScopes.filter((s): s is string => typeof s === 'string') } : {})
   };
+}
+
+/** Whether the stored grant allows changing mail. `null` when the grant was never recorded. */
+export function canModifyFrom(grantedScopes: readonly string[] | undefined): boolean | null {
+  if (grantedScopes === undefined) return null;
+  return grantedScopes.includes(GMAIL_MODIFY_SCOPE) || grantedScopes.includes(GMAIL_FULL_ACCESS_SCOPE);
 }
 
 /** Drops the token and anything else that must not leave the server. */
@@ -140,7 +158,8 @@ export function toPublicEmailSync(stored: StoredEmailSync): PublicEmailSync {
     ...(stored.connectedAt ? { connectedAt: stored.connectedAt } : {}),
     ...(stored.lastSyncedAt ? { lastSyncedAt: stored.lastSyncedAt } : {}),
     rules: stored.rules,
-    processedCount: stored.processedMessageIds.length
+    processedCount: stored.processedMessageIds.length,
+    canModify: canModifyFrom(stored.grantedScopes)
   };
 }
 
@@ -202,6 +221,119 @@ export function collectAttachments(payload: unknown): GmailAttachmentRef[] {
 
 export function isPdfAttachment(ref: Pick<GmailAttachmentRef, 'fileName' | 'mimeType'>): boolean {
   return /pdf/i.test(ref.mimeType) || /\.pdf$/i.test(ref.fileName);
+}
+
+/* ---------- Text and time for cards (pure, structural only) ---------- */
+
+/** Bodies are read up to this many bytes. Anything longer is never needed for a two-sentence summary. */
+const BODY_CAP_BYTES = 20 * 1024;
+const NAMED_ENTITIES: Record<string, string> = { lt: '<', gt: '>', quot: '"', amp: '&', apos: "'", nbsp: ' ' };
+const ENTITY_PATTERN = /&(#x[0-9a-f]+|#\d+|lt|gt|quot|amp|apos|nbsp);/gi;
+const ZERO_WIDTH_PATTERN = /[\u200B-\u200F\u202A-\u202E\uFEFF]/g;
+
+/** One pass, so "&amp;lt;" becomes "&lt;" and not "<". */
+function decodeEntities(text: string): string {
+  return text.replace(ENTITY_PATTERN, (whole, body: string) => {
+    if (body[0] === '#') {
+      const code = body[1]?.toLowerCase() === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
+  });
+}
+
+/** A readable single line: entities decoded, invisible and control characters removed, whitespace collapsed. */
+export function cleanSnippet(raw: string): string {
+  return decodeEntities(String(raw ?? ''))
+    .replace(ZERO_WIDTH_PATTERN, '')
+    .replace(/[\t\n\r\f\v]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const URL_ONLY_LINE = /^https?:\/\/\S+$/i;
+/** A line of three or more dashes or underscores, or the common Outlook divider, ends the message. */
+const SEPARATOR_LINE = /^(?:[-_]{3,}|-{2,}\s*Original Message\s*-{2,})$/i;
+const REPLY_MARKER_LINE = /^On .+ wrote:$/;
+
+/**
+ * The first two sentences of a message, without quoted replies, link-only lines or signatures.
+ * Purely structural: no words are looked for in the text.
+ */
+export function summarizeBody(text: string, max = 280): string {
+  const kept: string[] = [];
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (SEPARATOR_LINE.test(line) || REPLY_MARKER_LINE.test(line)) break;
+    if (!line || line.startsWith('>') || URL_ONLY_LINE.test(line)) continue;
+    kept.push(line);
+  }
+  const joined = cleanSnippet(kept.join(' '));
+  const sentences = joined.match(/[^.!?]+[.!?]+(?=\s|$)/g);
+  const summary = sentences && sentences.length >= 2 ? sentences.slice(0, 2).join('').trim() : joined;
+  const limit = Math.max(1, Math.floor(max));
+  if (summary.length <= limit) return summary;
+  const cut = summary.slice(0, limit - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > limit / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+function decodeBodyText(data: string): string {
+  return decodeBase64Url(data).subarray(0, BODY_CAP_BYTES).toString('utf8');
+}
+
+/** The first non-attachment part of one MIME type, searched depth first. */
+function findBodyPart(part: unknown, mimeType: string): GmailPart | undefined {
+  if (!isPlainRecord(part)) return undefined;
+  const p = part as GmailPart;
+  if (!p.filename && (p.mimeType ?? '').toLowerCase() === mimeType && p.body?.data) return p;
+  for (const child of Array.isArray(p.parts) ? p.parts : []) {
+    const found = findBodyPart(child, mimeType);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Plain text of a message. Falls back to HTML with scripts, styles and tags removed. Capped at 20 KB. */
+export function extractPlainText(payload: unknown): string {
+  const plain = findBodyPart(payload, 'text/plain');
+  if (plain?.body?.data) return decodeBodyText(plain.body.data).trim();
+  const html = findBodyPart(payload, 'text/html');
+  if (!html?.body?.data) return '';
+  const markup = decodeBodyText(html.body.data)
+    .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeEntities(markup)
+    .split('\n')
+    .map(line => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/**
+ * A short time for a card: `just now`, `12m ago`, `3h ago` (same calendar day), `yesterday`, or `Mon 14 Dec`.
+ * The year is added only when it differs from the current year.
+ */
+export function buildRelative(ms: number, now: number = Date.now()): string {
+  if (!Number.isFinite(ms)) return '';
+  const diff = now - ms;
+  if (diff < MINUTE_MS) return 'just now';
+  if (diff < HOUR_MS) return `${Math.floor(diff / MINUTE_MS)}m ago`;
+  const then = new Date(ms);
+  const today = new Date(now);
+  if (then.toDateString() === today.toDateString()) return `${Math.floor(diff / HOUR_MS)}h ago`;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (then.toDateString() === yesterday.toDateString()) return 'yesterday';
+  const day = DAY_FORMAT.format(then);
+  return then.getFullYear() === today.getFullYear() ? day : `${day} ${then.getFullYear()}`;
 }
 
 /* ---------- Gmail REST v1 (read-only) ---------- */
@@ -273,13 +405,20 @@ export async function readEmailSync(pool: Pool, workspace: string, owner: string
   return toPublicEmailSync(readEmailSyncFrom(await readProfile(pool, workspace), owner));
 }
 
-export async function connectEmailSync(pool: Pool, workspace: string, owner: string, input: { refreshToken: string; googleEmail: string | null }): Promise<PublicEmailSync> {
+export async function connectEmailSync(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  input: { refreshToken: string; googleEmail: string | null; scope?: string | undefined; grantedScopes?: string[] | undefined }
+): Promise<PublicEmailSync> {
   const encrypted = encryptSecret(input.refreshToken);
+  const granted = input.grantedScopes ?? (input.scope ? input.scope.split(/\s+/).filter(Boolean) : undefined);
   const saved = await writeStored(pool, workspace, owner, current => ({
     ...current,
     enabled: true,
     encryptedRefreshToken: encrypted,
     ...(input.googleEmail ? { googleEmail: input.googleEmail } : {}),
+    ...(granted ? { grantedScopes: granted } : {}),
     connectedAt: new Date().toISOString(),
     rules: current.rules.length ? current.rules : [{ ...DEFAULT_RULE }]
   }));
@@ -610,6 +749,245 @@ export async function archiveGmailMessagesForUser(accessToken: string, messageId
   await gmailJson(accessToken, `${GMAIL_API}/messages/batchModify`, { method: 'POST', body: { ids, removeLabelIds: ['INBOX'] } });
   return ids.length;
 }
+
+/* ---------- Mail cards and counts (read-only) ---------- */
+
+export const CARD_DEFAULT_LIMIT = 30;
+export const CARD_MAX = 50;
+export const COUNT_MAX = 50;
+/** Gmail requests are sent in parallel chunks of this size. */
+const GMAIL_CHUNK = 8;
+
+export type EmailCard = {
+  id: string;
+  threadId: string;
+  sender: string;
+  senderAddress: string;
+  subject: string;
+  receivedAt: string;
+  relative: string;
+  badge: 'important' | 'starred' | 'unread' | 'read' | 'bulk';
+  bulk: boolean;
+  hasAttachment: boolean;
+  summary: string;
+  gmailUrl: string;
+};
+
+export type EmailCardsResult = {
+  cards: EmailCard[];
+  total: number;
+  bulkCount: number;
+  needsAttentionCount: number;
+  generatedAt: string;
+};
+
+export type InboxCounts = { needsAttentionCount: number; bulkCount: number; total: number };
+
+/** 1 = needs attention, 2 = read direct mail, 3 = bulk. */
+export type CardTier = 1 | 2 | 3;
+
+export type ClassifiedMessage = { item: DigestItem; bulk: boolean; tier: CardTier; labels: string[] };
+
+/**
+ * Classifies one message with the same rules as the digest. Bulk is decided only by `classifyDigestMessages`.
+ * Tier 1 is mail marked important, starred or unread that is not bulk.
+ */
+export function classifyOne(message: Record<string, unknown>, ownEmail?: string | null, now: Date = new Date()): ClassifiedMessage | null {
+  const id = typeof message.id === 'string' ? message.id : '';
+  if (!id) return null;
+  const hasFile = collectAttachments(message.payload).length > 0;
+  const digest = classifyDigestMessages([message], now, { ownEmail, attachmentIds: hasFile ? new Set([id]) : undefined });
+  const bulk = digest.bulkItems.length === 1;
+  const item = digest.bulkItems[0] ?? digest.needsReplyItems[0] ?? digest.directItems[0];
+  if (!item) return null;
+  const labels = (Array.isArray(message.labelIds) ? message.labelIds : []).filter((l): l is string => typeof l === 'string');
+  const attention = labels.some(l => ATTENTION_LABELS.has(l) || l === 'UNREAD');
+  return { item, bulk, tier: bulk ? 3 : attention ? 1 : 2, labels };
+}
+
+export function gmailUrlFor(id: string): string {
+  return `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(id)}`;
+}
+
+/** Runs a task over items in parallel chunks. A failed item is reported, never thrown. */
+async function settleInChunks<T, R>(items: readonly T[], task: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  const out: PromiseSettledResult<R>[] = [];
+  for (let i = 0; i < items.length; i += GMAIL_CHUNK) {
+    out.push(...await Promise.allSettled(items.slice(i, i + GMAIL_CHUNK).map(task)));
+  }
+  return out;
+}
+
+/** When every request failed with the same Gmail HTTP error, surface it so the route can map it (for example to 403). */
+function rethrowIfAllFailed(settled: PromiseSettledResult<unknown>[]): void {
+  if (!settled.length || settled.some(r => r.status === 'fulfilled')) return;
+  const first = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (first?.reason instanceof GmailHttpError) throw first.reason;
+}
+
+function receivedMs(message: Record<string, unknown>, dateHeader: string): number {
+  const internal = Number(message.internalDate);
+  if (Number.isFinite(internal) && internal > 0) return internal;
+  const header = Date.parse(dateHeader);
+  return Number.isFinite(header) ? header : 0;
+}
+
+/** Newest inbox mail as cards, sorted into tiers. Bodies are only read here, never stored. */
+export async function generateEmailCardsForUser(deps: {
+  pool: Pool;
+  workspace: string;
+  owner: string;
+  accessToken?: string;
+  limit?: number;
+  query?: string;
+  now?: Date;
+}): Promise<EmailCardsResult> {
+  const accessToken = deps.accessToken ?? await gmailAccessTokenForUser(deps.pool, deps.workspace, deps.owner);
+  const limit = Math.min(Math.max(Math.round(Number(deps.limit ?? CARD_DEFAULT_LIMIT)) || 1, 1), CARD_MAX);
+  const query = clean(deps.query, 200) || 'in:inbox';
+  const now = deps.now ?? new Date();
+  const ids = await listGmailMessages(accessToken, query, limit);
+  const settled = await settleInChunks(ids, id => getGmailMessage(accessToken, id));
+  rethrowIfAllFailed(settled);
+  const rows: Array<{ card: EmailCard; tier: CardTier; ms: number }> = [];
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    const message = result.value;
+    const classified = classifyOne(message, undefined, now);
+    if (!classified) continue;
+    const { item, bulk, tier, labels } = classified;
+    const ms = receivedMs(message, item.date);
+    const badge: EmailCard['badge'] = bulk ? 'bulk'
+      : labels.includes('IMPORTANT') ? 'important'
+        : labels.includes('STARRED') ? 'starred'
+          : labels.includes('UNREAD') ? 'unread'
+            : 'read';
+    const summary = summarizeBody(extractPlainText(message.payload)) || cleanSnippet(String(message.snippet ?? ''));
+    rows.push({
+      tier,
+      ms,
+      card: {
+        id: item.id,
+        threadId: typeof message.threadId === 'string' ? message.threadId : '',
+        sender: item.sender,
+        senderAddress: senderAddress(item.from),
+        subject: item.subject,
+        receivedAt: new Date(ms).toISOString(),
+        relative: buildRelative(ms, now.getTime()),
+        badge,
+        bulk,
+        hasAttachment: item.hasAttachment,
+        summary,
+        gmailUrl: gmailUrlFor(item.id)
+      }
+    });
+  }
+  rows.sort((a, b) => a.tier - b.tier || b.ms - a.ms);
+  const cards = rows.map(r => r.card);
+  return {
+    cards,
+    total: cards.length,
+    bulkCount: rows.filter(r => r.tier === 3).length,
+    needsAttentionCount: rows.filter(r => r.tier === 1).length,
+    generatedAt: now.toISOString()
+  };
+}
+
+/** Counts for the morning and evening briefs, over the newest inbox mail. Metadata only: no body is read. */
+export async function countInbox(deps: { pool: Pool; workspace: string; owner: string; accessToken?: string; now?: Date }): Promise<InboxCounts> {
+  const accessToken = deps.accessToken ?? await gmailAccessTokenForUser(deps.pool, deps.workspace, deps.owner);
+  const now = deps.now ?? new Date();
+  const ids = await listGmailMessages(accessToken, 'in:inbox', COUNT_MAX);
+  const settled = await settleInChunks(ids, async id => {
+    const params = new URLSearchParams({ format: 'metadata' });
+    for (const h of ['From', 'List-Unsubscribe']) params.append('metadataHeaders', h);
+    return gmailJson(accessToken, `${GMAIL_API}/messages/${encodeURIComponent(id)}?${params}`);
+  });
+  rethrowIfAllFailed(settled);
+  const counts: InboxCounts = { needsAttentionCount: 0, bulkCount: 0, total: 0 };
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    const classified = classifyOne(result.value, undefined, now);
+    if (!classified) continue;
+    counts.total += 1;
+    if (classified.tier === 3) counts.bulkCount += 1;
+    else if (classified.tier === 1) counts.needsAttentionCount += 1;
+  }
+  return counts;
+}
+
+/* ---------- Approved changes to one message ---------- */
+
+/**
+ * The one place that changes a message. Every write helper below goes through here.
+ * Trash is recoverable for 30 days. DELETE /messages/{id} (permanent delete) is NEVER used anywhere in Vantage.
+ */
+async function modifyGmailMessage(
+  accessToken: string,
+  messageId: string,
+  action: 'modify' | 'trash' | 'untrash',
+  labels: { add?: string[]; remove?: string[] } = {}
+): Promise<void> {
+  const base = `${GMAIL_API}/messages/${encodeURIComponent(messageId)}`;
+  if (action === 'modify') {
+    await gmailJson(accessToken, `${base}/modify`, { method: 'POST', body: { addLabelIds: labels.add ?? [], removeLabelIds: labels.remove ?? [] } });
+    return;
+  }
+  await gmailJson(accessToken, `${base}/${action}`, { method: 'POST' });
+}
+
+/** Removes the inbox label. The mail stays in All Mail. */
+export function archiveGmailMessage(accessToken: string, messageId: string): Promise<void> {
+  return modifyGmailMessage(accessToken, messageId, 'modify', { remove: ['INBOX'] });
+}
+
+export function unarchiveGmailMessage(accessToken: string, messageId: string): Promise<void> {
+  return modifyGmailMessage(accessToken, messageId, 'modify', { add: ['INBOX'] });
+}
+
+/** Moves to Trash (recoverable). Never a permanent delete. */
+export function trashGmailMessage(accessToken: string, messageId: string): Promise<void> {
+  return modifyGmailMessage(accessToken, messageId, 'trash');
+}
+
+export function untrashGmailMessage(accessToken: string, messageId: string): Promise<void> {
+  return modifyGmailMessage(accessToken, messageId, 'untrash');
+}
+
+export function markGmailRead(accessToken: string, messageId: string, read: boolean): Promise<void> {
+  return modifyGmailMessage(accessToken, messageId, 'modify', read ? { remove: ['UNREAD'] } : { add: ['UNREAD'] });
+}
+
+export function starGmailMessage(accessToken: string, messageId: string, starred: boolean): Promise<void> {
+  return modifyGmailMessage(accessToken, messageId, 'modify', starred ? { add: ['STARRED'] } : { remove: ['STARRED'] });
+}
+
+export const MESSAGE_ACTIONS = ['archive', 'trash', 'read', 'unread', 'star', 'unstar', 'undo_archive', 'undo_trash'] as const;
+export type MessageAction = typeof MESSAGE_ACTIONS[number];
+
+export async function applyGmailMessageAction(accessToken: string, messageId: string, action: MessageAction): Promise<void> {
+  switch (action) {
+    case 'archive': return archiveGmailMessage(accessToken, messageId);
+    case 'undo_archive': return unarchiveGmailMessage(accessToken, messageId);
+    case 'trash': return trashGmailMessage(accessToken, messageId);
+    case 'undo_trash': return untrashGmailMessage(accessToken, messageId);
+    case 'read': return markGmailRead(accessToken, messageId, true);
+    case 'unread': return markGmailRead(accessToken, messageId, false);
+    case 'star': return starGmailMessage(accessToken, messageId, true);
+    case 'unstar': return starGmailMessage(accessToken, messageId, false);
+  }
+}
+
+/** Request bodies for the two personal-mode routes. Shared with the server so tests check the same rules. */
+export const emailCardsRequestSchema = z.strictObject({
+  limit: z.number().int().min(1).max(CARD_MAX).optional(),
+  query: z.string().trim().max(200).optional()
+});
+
+export const emailMessageActionSchema = z.strictObject({
+  id: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  action: z.enum(MESSAGE_ACTIONS)
+});
 
 /** Background poller. Runs for every connected person; one failure never stops the others. */
 export function startEmailSyncPoller(opts: {

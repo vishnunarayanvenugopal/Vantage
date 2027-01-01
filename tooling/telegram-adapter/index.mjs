@@ -18,6 +18,22 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  buildEmailCardKeyboard,
+  createDeckStore,
+  currentCard,
+  deckFieldsFromCards,
+  moveDeck,
+  parseEmailDeckCallback,
+  removeCurrentCard,
+  renderEmailCardHtml,
+  renderEmailCardPlain,
+  resolveEmailDeck,
+  restoreUndo
+} from './email-deck.mjs';
+import {
+  briefKeyboard,
+  createSentBriefLedger,
+  deliverBriefOnce,
   escapeTgHtml,
   formatTelegramTurnOutput,
   registerEphemeralPagePreview,
@@ -714,7 +730,8 @@ async function handleWatchdogCommand(chatId, linked) {
 }
 
 async function handleEmailCommand(chatId, linked, arg) {
-  const sub = String(arg || 'connect').trim().toLowerCase().split(/\s+/)[0];
+  // An empty sub-command means "the inbox" when Gmail is connected, and "connect" when it is not.
+  const sub = String(arg ?? '').trim().toLowerCase().split(/\s+/)[0] || '';
   if (sub === 'status') {
     const st = await vantageDriveCall(linked.token, '/api/v1/email-sync');
     if (!st) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read email sync status right now.' }); return; }
@@ -760,34 +777,15 @@ async function handleEmailCommand(chatId, linked, arg) {
     }
     return;
   }
-  if (sub === 'digest' || sub === 'summary') {
-    const res = await vantagePostJson(linked, '/api/v1/email-sync/digest', {}, 90_000);
-    if (res.status === 403) { await tgCall('sendMessage', { chat_id: chatId, text: 'Gmail needs one more permission. Run /email connect once to grant it.' }); return; }
-    if (!res.ok || !res.data) { await tgCall('sendMessage', { chat_id: chatId, text: res.data?.error || 'Could not build your inbox summary right now.' }); return; }
-    const d = res.data;
-    const short = (v, n) => String(v || '').replace(/\s+/g, ' ').slice(0, n);
-    const line = i => `• ${short(i.from.replace(/<.*>/, '').trim() || i.from, 40)}: ${short(i.subject || i.snippet, 80)}`;
-    const direct = d.directItems || [];
-    const bulk = d.bulkItems || [];
-    const ids = d.archivableMessageIds || [];
-    const lines = [
-      `📬 Inbox, last 24h: ${d.totalCount} message${d.totalCount === 1 ? '' : 's'}`,
-      '',
-      `⭐ Needs attention (${direct.length})`,
-      ...(direct.length ? direct.slice(0, 10).map(line) : ['• Nothing']),
-      '',
-      `📰 Informational / bulk (${bulk.length})`,
-      ...(bulk.length ? bulk.slice(0, 10).map(line) : ['• Nothing'])
-    ];
-    const markup = ids.length ? { inline_keyboard: [[
-      { text: `✅ Archive ${ids.length} Emails`, callback_data: `emailarchive:${putEmailArchive(ids)}` },
-      { text: 'Keep in Inbox', callback_data: 'emailarchive:cancel' }
-    ]] } : undefined;
-    await tgCall('sendMessage', { chat_id: chatId, text: lines.join('\n').slice(0, 4000), ...(markup ? { reply_markup: markup } : {}) });
-    return;
+  if (['', 'digest', 'summary', 'cards', 'inbox'].includes(sub)) {
+    const st = await vantageDriveCall(linked.token, '/api/v1/email-sync');
+    if (!st) { await tgCall('sendMessage', { chat_id: chatId, text: 'Could not read email sync status right now.' }); return; }
+    if (st.enabled) { await openEmailDeck(chatId, linked); return; }
+    if (sub !== '') { await tgCall('sendMessage', { chat_id: chatId, text: 'Gmail is not connected. Send /email connect to link it.' }); return; }
+    // No sub-command and no Gmail yet: fall through to connect.
   }
-  if (sub !== 'connect') {
-    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /email connect, /email status, /email sync, /email digest or /email disconnect.' });
+  if (sub !== '' && sub !== 'connect') {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Use /email to open your inbox cards, /email connect, /email status, /email sync or /email disconnect.' });
     return;
   }
   const start = await vantageDriveCall(linked.token, '/api/v1/email-sync/oauth/start');
@@ -798,9 +796,196 @@ async function handleEmailCommand(chatId, linked, arg) {
   }
   await tgCall('sendMessage', {
     chat_id: chatId,
-    text: 'Tap to sign in with Google. Vantage asks to read your mail and to archive messages only when you tap approve. It can never send or delete mail. The link expires in 15 minutes.',
+    text: 'Tap to sign in with Google. Vantage can read your mail. Only when you tap, it can archive, mark read, star, or move a message to Trash (recoverable in Gmail). It never sends mail and never permanently deletes anything. The link expires in 15 minutes.',
     reply_markup: { inline_keyboard: [[{ text: '📧 Connect Gmail', url: start.authUrl }]] }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Email card deck: one message, edited in place. State and rendering live in email-deck.mjs.
+// ---------------------------------------------------------------------------
+const emailDecks = createDeckStore();
+const EMAIL_RECONNECT_NOTICE = 'Gmail needs one more permission for that. Tap Reconnect Gmail, approve, then try again.';
+
+async function emailReconnectRows(linked) {
+  const start = await vantageDriveCall(linked.token, '/api/v1/email-sync/oauth/start').catch(() => null);
+  if (!start?.authUrl || !/^https:\/\//.test(start.authUrl)) return [];
+  return [[{ text: '📧 Reconnect Gmail', url: start.authUrl }]];
+}
+
+function fetchEmailCards(linked) {
+  return vantagePostJson(linked, '/api/v1/email-sync/cards', {}, 60_000);
+}
+
+function emailDeckFields(data) {
+  const fields = deckFieldsFromCards(data?.cards);
+  const bulkIds = fields.cards.filter(card => card.bulk && card.id).map(card => card.id);
+  return { ...fields, bulkCount: bulkIds.length, bulkToken: bulkIds.length ? putEmailArchive(bulkIds) : null };
+}
+
+async function openEmailDeck(chatId, linked) {
+  const res = await fetchEmailCards(linked);
+  if (res.status === 403) {
+    const rows = await emailReconnectRows(linked);
+    await tgCall('sendMessage', { chat_id: chatId, text: EMAIL_RECONNECT_NOTICE, ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}) });
+    return;
+  }
+  if (!res.ok || !res.data) {
+    await tgCall('sendMessage', { chat_id: chatId, text: 'Could not load your inbox right now. Check /email status.' });
+    return;
+  }
+  const deck = emailDecks.create({ chatId, msgId: null, ...emailDeckFields(res.data) });
+  const sent = await tgSendRichMessage(chatId, renderEmailCardHtml(deck), renderEmailCardPlain(deck), buildEmailCardKeyboard(deck));
+  deck.msgId = sent?.result?.message_id ?? null;
+  if (!deck.msgId) emailDecks.delete(deck.deckId);
+}
+
+async function paintEmailDeck(chatId, deck, { notice = '', leadRows = [] } = {}) {
+  await tgEditRichMessage(
+    chatId,
+    deck.msgId,
+    renderEmailCardHtml(deck, { notice }),
+    renderEmailCardPlain(deck, { notice }),
+    buildEmailCardKeyboard(deck, { leadRows })
+  );
+}
+
+async function paintEmailDeckClosed(chatId, deck) {
+  await tgEditRichMessage(
+    chatId,
+    deck.msgId,
+    renderEmailCardHtml(deck, { closed: true }),
+    renderEmailCardPlain(deck, { closed: true }),
+    { inline_keyboard: [] }
+  );
+}
+
+/** A Gmail change. Returns the HTTP status and body; `ok` is true only when Gmail made the change. */
+function runEmailAction(linked, id, action) {
+  return vantagePostJson(linked, '/api/v1/email-sync/message-action', { id, action }, 30_000);
+}
+
+async function applyEmailDeckOp(chatId, linked, deck, op, toast) {
+  const card = currentCard(deck);
+  // A Gmail failure keeps the card as it was. A missing permission also shows the reconnect link.
+  const gmailFailed = async res => {
+    if (res.status === 403 && res.data?.code === 'insufficient_scope') {
+      await paintEmailDeck(chatId, deck, { notice: EMAIL_RECONNECT_NOTICE, leadRows: await emailReconnectRows(linked) });
+      await toast('Gmail needs one more permission');
+      return;
+    }
+    await toast("Couldn't do that — try again.");
+  };
+  switch (op) {
+    case 'z':
+      await toast('Card position');
+      return;
+    case 'n':
+      moveDeck(deck, 1);
+      await toast('Next');
+      break;
+    case 'p':
+      moveDeck(deck, -1);
+      await toast('Previous');
+      break;
+    case 'x':
+      emailDecks.delete(deck.deckId);
+      await toast('Closed');
+      await paintEmailDeckClosed(chatId, deck);
+      return;
+    case 'f': {
+      const res = await fetchEmailCards(linked);
+      if (!res.ok || !res.data) { await gmailFailed(res); return; }
+      Object.assign(deck, emailDeckFields(res.data));
+      moveDeck(deck, 0);
+      await toast('Refreshed');
+      break;
+    }
+    case 'a':
+    case 'd': {
+      if (!card) { await toast('Nothing to act on'); return; }
+      const action = op === 'a' ? 'archive' : 'trash';
+      const res = await runEmailAction(linked, card.id, action);
+      if (!res.ok) { await gmailFailed(res); return; }
+      removeCurrentCard(deck, action);
+      await toast(action === 'archive' ? 'Archived' : 'Moved to Trash');
+      break;
+    }
+    case 'r': {
+      if (!card) { await toast('Nothing to act on'); return; }
+      const action = card.badge === 'unread' ? 'read' : 'unread';
+      const res = await runEmailAction(linked, card.id, action);
+      if (!res.ok) { await gmailFailed(res); return; }
+      card.badge = action === 'read' ? 'read' : 'unread';
+      await toast(action === 'read' ? 'Marked read' : 'Marked unread');
+      break;
+    }
+    case 's': {
+      if (!card) { await toast('Nothing to act on'); return; }
+      const action = card.badge === 'starred' ? 'unstar' : 'star';
+      const res = await runEmailAction(linked, card.id, action);
+      if (!res.ok) { await gmailFailed(res); return; }
+      card.badge = action === 'star' ? 'starred' : 'read';
+      await toast(action === 'star' ? 'Starred' : 'Unstarred');
+      break;
+    }
+    case 'u': {
+      if (!deck.undo) { await toast('Nothing to undo'); return; }
+      const undo = deck.undo;
+      const res = await runEmailAction(linked, undo.card.id, undo.action === 'trash' ? 'undo_trash' : 'undo_archive');
+      if (!res.ok) { await gmailFailed(res); return; }
+      restoreUndo(deck);
+      await toast('Restored');
+      break;
+    }
+    default:
+      await toast('Expired');
+      return;
+  }
+  await paintEmailDeck(chatId, deck);
+}
+
+async function handleEmailDeckCallback(cb) {
+  const chatId = cb.message?.chat?.id;
+  const msgId = cb.message?.message_id;
+  const tgUser = cb.from;
+  // Telegram takes one answer per tap, so every path here answers with a short toast.
+  const toast = text => tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: String(text).slice(0, 190) }, 5_000).catch(() => null);
+  try {
+    if (!chatId || !tgUser) { await toast('Expired'); return; }
+    const linked = getLinkedUser(tgUser.id);
+    if (!linked) {
+      await toast('Link your account first');
+      await handlePairingCommand(chatId, tgUser, '');
+      return;
+    }
+    const parsed = parseEmailDeckCallback(cb.data);
+    if (!parsed) { await toast('Expired'); return; }
+    if (parsed.kind === 'open') {
+      await toast('Opening your inbox');
+      await openEmailDeck(chatId, linked);
+      return;
+    }
+    const found = resolveEmailDeck(emailDecks, { deckId: parsed.deckId, chatId, msgId });
+    if (!found.ok) {
+      if (found.reason === 'expired' && msgId) {
+        const text = 'This inbox view expired. Send /email to open it again.';
+        await tgEditRichMessage(chatId, msgId, escapeTgHtml(text), text, { inline_keyboard: [] });
+      }
+      await toast(found.reason === 'expired' ? 'Expired' : 'That card is out of date');
+      return;
+    }
+    const deck = found.deck;
+    if (deck.busy) { await toast('Working…'); return; }
+    deck.busy = true;
+    try {
+      await applyEmailDeckOp(chatId, linked, deck, parsed.op, toast);
+    } finally {
+      deck.busy = false;
+    }
+  } catch {
+    await toast("Couldn't do that — try again.");
+  }
 }
 
 async function showLocationMenu(chatId, linked) {
@@ -1287,19 +1472,11 @@ function startOutboxDeliveryLoop() {
 // ---------------------------------------------------------------------------
 // Proactive daily rhythm: morning brief and evening close-the-loop. No model calls.
 // ---------------------------------------------------------------------------
+/** Sends the brief as Telegram HTML, with the plain text as the fallback. A brief without HTML is escaped here. */
 async function sendBriefMessage(chatId, linked, brief) {
-  const ids = Array.isArray(brief.archivableMessageIds) ? brief.archivableMessageIds : [];
-  const rows = [];
-  if (ids.length) rows.push([
-    { text: `✅ Archive ${ids.length} Emails`, callback_data: `emailarchive:${putEmailArchive(ids)}` },
-    { text: 'Keep in Inbox', callback_data: 'emailarchive:cancel' }
-  ]);
-  // One tap to go quiet, for a brief sent on schedule or asked for with /brief.
-  rows.push([
-    { text: '⏭ Skip Tomorrow', callback_data: 'briefquiet:skip' },
-    { text: '🔕 Pause Briefs', callback_data: 'briefquiet:off' }
-  ]);
-  return tgCall('sendMessage', { chat_id: chatId, text: String(brief.text || '').slice(0, 4000), reply_markup: { inline_keyboard: rows } });
+  const text = String(brief.text || '');
+  const html = typeof brief.html === 'string' && brief.html.trim() ? brief.html : escapeTgHtml(text);
+  return tgSendRichMessage(chatId, html, text, briefKeyboard(brief.actions));
 }
 
 // ---------------------------------------------------------------------------
@@ -1420,6 +1597,19 @@ async function handleBriefQuietCallback(chatId, linked, action) {
     const tomorrow = nextDay(localDayIn(cfg.data.timeZone || DEFAULT_TZ) || localDayIn('UTC'));
     res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { skipDate: tomorrow });
     done = `⏭ No briefs tomorrow (${tomorrow}). They resume the day after.`;
+  } else if (action === 'today') {
+    // Mute today: no morning or evening brief for the rest of the local day.
+    const today = localDayIn(cfg.data.timeZone || DEFAULT_TZ) || localDayIn('UTC');
+    res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { skipDate: today });
+    done = '🔕 No briefs for the rest of today. They resume tomorrow.';
+  } else if (action.startsWith('sec:')) {
+    // Mute one section. The name must be one the server lists as a brief section.
+    const name = action.slice('sec:'.length);
+    const known = Array.isArray(cfg.data.sections) ? cfg.data.sections : [];
+    if (!known.includes(name)) { await tgCall('sendMessage', { chat_id: chatId, text: 'That is not a section of your briefs.' }); return; }
+    const muted = Array.isArray(cfg.data.mutedSections) ? cfg.data.mutedSections : [];
+    res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { mutedSections: [...new Set([...muted, name])] });
+    done = '🔕 That part is muted in your briefs. Untick it on the web to bring it back.';
   } else if (action === 'off') {
     res = await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { enabled: false });
     done = '🔕 Briefs are paused. Send /brief on to turn them back on.';
@@ -1449,11 +1639,15 @@ async function handleBriefCommand(chatId, linked, arg) {
   await sendBriefMessage(chatId, linked, res.data);
 }
 
+// Briefs already sent in this process. Several linked owners may share one chat: the first owner's brief goes out, the rest are marked sent.
+const sentBriefLedger = createSentBriefLedger();
+
 let dailyRhythmBusy = false;
 async function runDailyRhythmOnce() {
   if (dailyRhythmBusy) return;
   dailyRhythmBusy = true;
   try {
+    sentBriefLedger.sweep();
     const store = loadLinks();
     for (const [tgUserId, linked] of Object.entries(store.users || {})) {
       try {
@@ -1465,10 +1659,15 @@ async function runDailyRhythmOnce() {
         if (kind !== 'morning' && kind !== 'evening') continue;
         const brief = await vantageJsonCall(linked, 'GET', `/api/v1/personal/daily-rhythm/brief?kind=${kind}`);
         if (!brief.ok || !brief.data?.text) continue;
-        const sent = await sendBriefMessage(chatId, linked, brief.data).catch(() => null);
-        if (sent?.ok) {
-          await vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { markSentKind: kind, markSentDate: brief.data.date });
-        }
+        const date = String(brief.data.date || '');
+        await deliverBriefOnce({
+          ledger: sentBriefLedger,
+          chatId,
+          kind,
+          date,
+          send: () => sendBriefMessage(chatId, linked, brief.data).catch(() => null),
+          recordSent: () => vantageJsonCall(linked, 'POST', '/api/v1/personal/daily-rhythm', { markSentKind: kind, markSentDate: date })
+        });
       } catch (err) {
         console.error('[vantage-telegram] daily rhythm error:', err instanceof Error ? err.message : String(err));
       }
@@ -3756,6 +3955,11 @@ async function handleCallbackQuery(cb) {
   const chatId = cb.message?.chat?.id;
   const tgUser = cb.from;
   const data = String(cb.data ?? '');
+  // Email deck taps answer themselves, with a toast, so they run before the generic empty answer.
+  if (data === 'em:open' || data.startsWith('em:')) {
+    await handleEmailDeckCallback(cb);
+    return;
+  }
   await tgCall('answerCallbackQuery', { callback_query_id: cbId }, 5_000).catch(() => null);
   if (!chatId || !tgUser) return;
 
@@ -3777,6 +3981,12 @@ async function handleCallbackQuery(cb) {
 
   if (data.startsWith('briefquiet:')) {
     await handleBriefQuietCallback(chatId, linked, data.slice('briefquiet:'.length).trim()).catch(() => null);
+    return;
+  }
+
+  // "Next routine" under a brief: the Today card already shows the routine's next slot with its items.
+  if (data === 'briefnext:routine') {
+    await handleTodayCommand(chatId, linked).catch(() => null);
     return;
   }
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { dateInZone, shiftDate } from '@life-os/health-contracts';
+import { dayWindow } from './calendar-sync.js';
 import { cleanSpeechText, sendAlexaOutboundSpeech } from './alexa-bridge.js';
 import { selectTrackerEntries } from './store-adapter.js';
 import { listGoals, resolveEffectiveGoals, type TableGoal } from './table-goals.js';
@@ -1469,6 +1470,58 @@ export function isDuplicateReminder(
     && existing.timeOfDay === candidate.timeOfDay
     && (existing.onceDate ?? '') === (candidate.onceDate ?? '')
     && days(existing.daysOfWeek) === days(candidate.daysOfWeek);
+}
+
+export type OpenReminderToday = { id: string; title: string; dueTime: string };
+
+/** The 'HH:MM' a stored outbox row was due at, or the clock time it was written in the zone. */
+function dueTimeOf(row: Record<string, unknown>, timeZone: string): string {
+  const slot = /(\d{2}:\d{2})$/.exec(String(row.scheduled_for ?? '').trim());
+  if (slot) return slot[1]!;
+  const at = row.created_at instanceof Date ? row.created_at : new Date(String(row.created_at ?? ''));
+  if (!Number.isFinite(at.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+}
+
+/**
+ * Read-only. The reminders that went out on one local day and are still open: no row for that occurrence was
+ * acted on or dismissed. One occurrence is one reminder at one scheduled slot, so a nag or a later repeat of the
+ * same reminder is not closed by an earlier one. A reminder that has not fired yet is not listed.
+ * Sorted by due time, at most ten.
+ */
+export async function listOpenRemindersForDay(
+  pool: Pool,
+  workspace: string,
+  owner: string,
+  day: string,
+  timeZone: string
+): Promise<OpenReminderToday[]> {
+  await ensureNotificationTables(pool);
+  const { startMs, endMs } = dayWindow(day, timeZone);
+  const { rows } = await pool.query<Record<string, unknown>>(
+    `SELECT id, reminder_id, title, scheduled_for, status, created_at FROM notification_outbox
+      WHERE workspace = $1 AND owner = $2 AND kind = 'reminder' AND created_at >= $3 AND created_at < $4
+      ORDER BY created_at ASC`,
+    [workspace, owner, new Date(startMs).toISOString(), new Date(endMs).toISOString()]
+  );
+  const occurrences = new Map<string, { closed: boolean; latest: Record<string, unknown> }>();
+  for (const row of rows) {
+    const reminder = typeof row.reminder_id === 'string' && row.reminder_id ? row.reminder_id : String(row.id);
+    const key = `${reminder}|${String(row.scheduled_for ?? '')}`;
+    const closed = row.status === 'acted' || row.status === 'dismissed';
+    const seen = occurrences.get(key);
+    if (seen) {
+      seen.closed = seen.closed || closed;
+      seen.latest = row;
+    } else {
+      occurrences.set(key, { closed, latest: row });
+    }
+  }
+  return [...occurrences.values()]
+    .filter(o => !o.closed)
+    .map(o => ({ id: String(o.latest.id), title: String(o.latest.title ?? ''), dueTime: dueTimeOf(o.latest, timeZone) }))
+    .sort((a, b) => a.dueTime.localeCompare(b.dueTime))
+    .slice(0, 10);
 }
 
 export type DeliveryRecord = { at: string; title: string; summary: string; status: string };

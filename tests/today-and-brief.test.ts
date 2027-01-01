@@ -4,6 +4,8 @@ import {
   buildEveningBriefForUser, buildMorningBriefForUser, DAILY_SECTIONS, DEFAULT_DAILY_RHYTHM, normalizeDailyRhythm, readDailyRhythm,
   shouldTriggerBrief, updateDailyRhythm, type DailyRhythmConfig
 } from '../apps/health-web/src/daily-rhythm.js';
+import { automaticEodCardSuppressed, runScheduledDigestsAndWatchdog } from '../apps/health-web/src/date-watchdog.js';
+import { listOpenRemindersForDay } from '../apps/health-web/src/reminder-notifications.js';
 import { buildSessionRunnerState } from '../apps/health-web/src/session-runner.js';
 import { buildTodayHomeForUser, quickRepeatLast, readQuickRepeatChips, summarizeRow } from '../apps/health-web/src/today-home.js';
 
@@ -141,7 +143,7 @@ describe('daily rhythm: skipDate and mutedSections', () => {
 
   it('keeps only known section names, once each, in a fixed order', () => {
     expect(normalizeDailyRhythm({ mutedSections: ['goals', 'nonsense', 'goals', 'calendar', 7] }).mutedSections).toEqual(['calendar', 'goals']);
-    expect(DAILY_SECTIONS).toEqual(['calendar', 'watchdog', 'inbox', 'routines', 'goals', 'stale']);
+    expect(DAILY_SECTIONS).toEqual(['calendar', 'watchdog', 'inbox', 'routines', 'goals', 'stale', 'reminders', 'tomorrow']);
   });
 
   it('drops a malformed skipDate on read', () => {
@@ -167,9 +169,9 @@ describe('daily rhythm: skipDate and mutedSections', () => {
 describe('morning brief: the three new sections and mutes', () => {
   it('shows the next routine slot, the active goal and the table that has not been logged recently', async () => {
     const text = (await buildMorningBriefForUser({ pool: fakePool(fullFixture()), workspace: WORKSPACE, owner: OWNER, now: NOW })).text;
-    expect(text).toContain('🔁 Next in routine\n• Shelf cycle: next B · 1 item');
-    expect(text).toContain('🎯 Active goals\n• Reading · Pages: at least 20 pages per week');
-    expect(text).toContain('🕳️ Not logged recently\n• Reading: last entry 2026-03-05 (5 days ago)');
+    expect(text).toContain('🔁 Next up\n• Shelf cycle: next B · 1 item');
+    expect(text).toContain('🎯 Goals\n• ↓ Reading · Pages: 8 pages of at least 20 pages per week — 12 pages to go');
+    expect(text).toContain('🕳️ Not logged recently\n• Reading: last entry Thu 5 Mar (5 days ago)');
     // Garden was logged one day ago, so it is not listed.
     expect(text).not.toContain('Garden: last entry');
   });
@@ -179,9 +181,9 @@ describe('morning brief: the three new sections and mutes', () => {
     const text = (await buildMorningBriefForUser({ pool, workspace: WORKSPACE, owner: OWNER, now: NOW })).text;
     await updateDailyRhythm(pool, WORKSPACE, OWNER, { mutedSections: ['routines', 'goals', 'stale'] });
     const muted = (await buildMorningBriefForUser({ pool, workspace: WORKSPACE, owner: OWNER, now: NOW })).text;
-    expect(text).toContain('🔁 Next in routine');
-    expect(muted).not.toContain('🔁 Next in routine');
-    expect(muted).not.toContain('🎯 Active goals');
+    expect(text).toContain('🔁 Next up');
+    expect(muted).not.toContain('🔁 Next up');
+    expect(muted).not.toContain('🎯 Goals');
     expect(muted).not.toContain('🕳️ Not logged recently');
     // Calendar is not muted and nothing is connected, so the connect prompt is shown instead of the fallback.
     expect(muted).toContain('📅 Calendar: Not connected yet — send /cal connect');
@@ -192,7 +194,7 @@ describe('morning brief: the three new sections and mutes', () => {
     const pool = fakePool(fullFixture());
     await updateDailyRhythm(pool, WORKSPACE, OWNER, { mutedSections: [...DAILY_SECTIONS] });
     const text = (await buildMorningBriefForUser({ pool, workspace: WORKSPACE, owner: OWNER, now: NOW })).text;
-    expect(text).toBe('☀️ Good morning · 2026-03-10\n\nNothing connected or due yet. Connect a calendar or inbox, or add a date to a table.');
+    expect(text).toBe('☀️ Good morning · Tue 10 Mar\n\nNothing connected or due yet. Connect a calendar or inbox, or add a date to a table.');
   });
 
   it('asks which slot the person is on when the stored rows cannot tell', async () => {
@@ -342,5 +344,172 @@ describe('session runner: today\'s routine slot', () => {
     fixture.entries = { Reading: [] };
     const { active } = await buildSessionRunnerState(fakePool(fixture), WORKSPACE, OWNER, 'Reading', '2026-03-10');
     expect(active?.routineSlot).toBeNull();
+  });
+});
+
+describe('Telegram HTML: stored names are escaped; the plain text keeps them as typed', () => {
+  it('escapes a routine name in the html, and leaves the text as written', async () => {
+    const fixture = fullFixture();
+    const named = { ...routine, name: 'Shelf <i>&</i> cycle' };
+    fixture.profile = { ...profileWithRoutine, routinesByUser: { [OWNER]: [named] } };
+    const brief = await buildMorningBriefForUser({ pool: fakePool(fixture), workspace: WORKSPACE, owner: OWNER, now: NOW });
+    expect(brief.html).toContain('• Shelf &lt;i&gt;&amp;&lt;/i&gt; cycle: next B · 1 item');
+    expect(brief.html).not.toContain('<i>');
+    expect(brief.text).toContain('• Shelf <i>&</i> cycle: next B · 1 item');
+  });
+
+  it('bolds the heading words in the html, with the emoji outside the tag', async () => {
+    const brief = await buildMorningBriefForUser({ pool: fakePool(fullFixture()), workspace: WORKSPACE, owner: OWNER, now: NOW });
+    expect(brief.html.startsWith('☀️ <b>Good morning</b> · Tue 10 Mar')).toBe(true);
+    expect(brief.html).toContain('🔁 <b>Next up</b>\n• Shelf cycle');
+    expect(brief.html).toContain('🎯 <b>Goals</b>');
+    expect(brief.text).not.toContain('<b>');
+  });
+
+  it('offers Mute today on every morning brief, and Next routine when a routine was listed', async () => {
+    const brief = await buildMorningBriefForUser({ pool: fakePool(fullFixture()), workspace: WORKSPACE, owner: OWNER, now: NOW });
+    expect(brief.actions).toEqual([{ kind: 'next_routine', label: 'Next routine' }, { kind: 'mute_today', label: 'Mute today' }]);
+  });
+});
+
+describe('evening: still open reminders, read from what was sent today', () => {
+  // Outbox rows as stored. The fake does not filter by day: the day window is checked through the query parameters.
+  const outboxRow = (id: string, reminder: string, scheduled: string, status: string, at: string) => ({
+    id, reminder_id: reminder, title: `Title ${id}`, scheduled_for: scheduled, status, created_at: new Date(at)
+  });
+  function outboxPool(rows: Array<Record<string, unknown>>) {
+    const inner = fakePool();
+    const calls: unknown[][] = [];
+    return {
+      calls,
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM notification_outbox')) { calls.push(params); return { rows }; }
+        return inner.query(sql, params);
+      }
+    } as unknown as Pool;
+  }
+
+  it('lists the reminders that went out today and are not done or dismissed, by due time', async () => {
+    const pool = outboxPool([
+      outboxRow('o1', 'R-water', '18:00', 'delivered', '2026-03-10T12:30:00Z'),
+      outboxRow('o2', 'R-log', '09:00', 'acted', '2026-03-10T03:30:00Z'),
+      outboxRow('o3', 'R-stretch', '07:30', 'pending', '2026-03-10T02:00:00Z'),
+      outboxRow('o4', 'R-dismissed', '11:00', 'dismissed', '2026-03-10T05:30:00Z')
+    ]);
+    expect(await listOpenRemindersForDay(pool, WORKSPACE, OWNER, '2026-03-10', 'Asia/Kolkata')).toEqual([
+      { id: 'o3', title: 'Title o3', dueTime: '07:30' },
+      { id: 'o1', title: 'Title o1', dueTime: '18:00' }
+    ]);
+  });
+
+  it('reads only the local day: from local midnight to the next local midnight', async () => {
+    const seen: unknown[][] = [];
+    const pool = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM notification_outbox')) seen.push(params);
+        return { rows: [] };
+      }
+    } as unknown as Pool;
+    await listOpenRemindersForDay(pool, WORKSPACE, OWNER, '2026-03-10', 'Asia/Kolkata');
+    // Kolkata is UTC+5:30, so local midnight on 2026-03-10 is 18:30 UTC on 2026-03-09.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual([WORKSPACE, OWNER, '2026-03-09T18:30:00.000Z', '2026-03-10T18:30:00.000Z']);
+  });
+
+  it('keeps an open later repeat when an earlier repeat of the same reminder was acted on', async () => {
+    const pool = outboxPool([
+      outboxRow('early', 'R-drink', '09:00', 'acted', '2026-03-10T03:30:00Z'),
+      outboxRow('late', 'R-drink', '14:00', 'delivered', '2026-03-10T08:30:00Z')
+    ]);
+    expect(await listOpenRemindersForDay(pool, WORKSPACE, OWNER, '2026-03-10', 'Asia/Kolkata')).toEqual([
+      { id: 'late', title: 'Title late', dueTime: '14:00' }
+    ]);
+  });
+
+  it('gives an empty list when nothing was sent today', async () => {
+    expect(await listOpenRemindersForDay(outboxPool([]), WORKSPACE, OWNER, '2026-03-10', 'Asia/Kolkata')).toEqual([]);
+  });
+});
+
+describe('the automatic end-of-day card is left to the Evening wrap only when all five hold', () => {
+  const all = { enabled: true, explicit: true, linkedMessaging: true, goalsMuted: false, skippedToday: false };
+
+  it('is suppressed when all five hold', () => {
+    expect(automaticEodCardSuppressed(all)).toBe(true);
+  });
+  it('is not suppressed for a web-only user (no messaging channel linked)', () => {
+    expect(automaticEodCardSuppressed({ ...all, linkedMessaging: false })).toBe(false);
+  });
+  it('is not suppressed for the implicit default (rhythm never saved)', () => {
+    expect(automaticEodCardSuppressed({ ...all, explicit: false })).toBe(false);
+  });
+  it('is not suppressed when the goals section is muted', () => {
+    expect(automaticEodCardSuppressed({ ...all, goalsMuted: true })).toBe(false);
+  });
+  it('is not suppressed when the wrap is skipped today', () => {
+    expect(automaticEodCardSuppressed({ ...all, skippedToday: true })).toBe(false);
+  });
+  it('is not suppressed when the rhythm is off, and a missing config sends the card', () => {
+    expect(automaticEodCardSuppressed({ ...all, enabled: false })).toBe(false);
+    expect(automaticEodCardSuppressed(null)).toBe(false);
+    expect(automaticEodCardSuppressed(undefined)).toBe(false);
+  });
+
+  /**
+   * A pool for one owner whose only scheduled work is the evening window. Records every query.
+   * `messaging` controls whether the owner's notification preferences have a messaging channel linked.
+   */
+  function ownerPool(profile: Record<string, unknown>, messaging = true) {
+    const inner = fakePool({ profile });
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pool = {
+      calls,
+      query: async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('DISTINCT workspace, owner')) return { rows: [{ workspace: WORKSPACE, owner: OWNER }] };
+        if (sql.includes('FROM notification_preferences')) {
+          return { rows: [{ preferred_channels: messaging ? ['messaging'] : ['web'], time_zone: 'Asia/Kolkata' }] };
+        }
+        return inner.query(sql, params);
+      }
+    };
+    return pool as unknown as Pool & { calls: typeof calls };
+  }
+  // 21:10 on 2026-03-10 in Asia/Kolkata: inside the default evening window (21:00 to 22:00).
+  const EVENING = new Date('2026-03-10T15:40:00Z');
+  const fetchImpl = (async () => ({ ok: true, json: async () => ({}) })) as unknown as typeof fetch;
+  const eodClaims = (pool: { calls: Array<{ sql: string; params: unknown[] }> }) =>
+    pool.calls.filter(c => c.sql.includes('scheduled_digest_ledger') && c.params[2] === 'eod_summary|2026-03-10');
+
+  it('does not send the automatic card when the rhythm is on', async () => {
+    const pool = ownerPool({ dailyRhythmByUser: { [OWNER]: { enabled: true, timeZone: 'Asia/Kolkata' } } });
+    await runScheduledDigestsAndWatchdog(pool, EVENING, fetchImpl);
+    expect(eodClaims(pool)).toHaveLength(0);
+  });
+
+  it('still tries the automatic card when the rhythm is off (control)', async () => {
+    const pool = ownerPool({ dailyRhythmByUser: { [OWNER]: { enabled: false, timeZone: 'Asia/Kolkata' } } });
+    await runScheduledDigestsAndWatchdog(pool, EVENING, fetchImpl);
+    expect(eodClaims(pool)).toHaveLength(1);
+  });
+
+  it('still sends the card for a web-only user with the rhythm on', async () => {
+    const pool = ownerPool({ dailyRhythmByUser: { [OWNER]: { enabled: true, timeZone: 'Asia/Kolkata' } } }, false);
+    await runScheduledDigestsAndWatchdog(pool, EVENING, fetchImpl);
+    expect(eodClaims(pool)).toHaveLength(1);
+  });
+
+  it('still sends the card for the implicit default (rhythm never saved)', async () => {
+    const pool = ownerPool({});
+    await runScheduledDigestsAndWatchdog(pool, EVENING, fetchImpl);
+    expect(eodClaims(pool)).toHaveLength(1);
+  });
+});
+
+describe('the evening wrap is read-only', () => {
+  it('writes nothing to the rows it reads', async () => {
+    const pool = fakePool(fullFixture());
+    await buildEveningBriefForUser({ pool, workspace: WORKSPACE, owner: OWNER, now: NOW });
+    expect(pool.state.inserts).toHaveLength(0);
   });
 });

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isAlreadyDoneReply } from '../apps/health-web/src/assistant-config.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, CALENDAR_CONNECT_LINE, inboxHighlightLines } from '../apps/health-web/src/daily-rhythm.js';
 import {
-  classifyDigestMessages, generateEmailDigestForUser, readEmailSync, type DigestItem, type EmailDigest
+  classifyDigestMessages, countInbox, generateEmailDigestForUser, readEmailSync, type DigestItem, type EmailDigest
 } from '../apps/health-web/src/gmail-sync.js';
 import { listTrackers } from '../apps/health-web/src/trackers.js';
 import { selectTrackerEntriesBetween } from '../apps/health-web/src/store-adapter.js';
@@ -20,6 +20,7 @@ import {
 vi.mock('../apps/health-web/src/gmail-sync.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../apps/health-web/src/gmail-sync.js')>()),
   readEmailSync: vi.fn(),
+  countInbox: vi.fn(),
   generateEmailDigestForUser: vi.fn()
 }));
 vi.mock('../apps/health-web/src/trackers.js', async importOriginal => ({
@@ -358,25 +359,30 @@ describe('inboxHighlightLines', () => {
 
 /* ---------- morning and evening briefs ---------- */
 
-describe('morning brief: inbox highlights and calendar prompt', () => {
+describe('morning brief: counts only, and a review action only when mail needs attention', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(readEmailSync).mockResolvedValue({ enabled: true, googleEmail: OWN_EMAIL, processedCount: 0, rules: [] } as never);
-    vi.mocked(generateEmailDigestForUser).mockImplementation(async () => classifyDigestMessages([
-      { id: 'n1', labelIds: ['INBOX', 'UNREAD'], payload: { headers: [{ name: 'From', value: 'Priya Sharma <priya@example.test>' }, { name: 'Subject', value: 'Reading list for June' }] } },
-      { id: 'a1', labelIds: ['INBOX', 'STARRED'], payload: { headers: [{ name: 'From', value: 'Ravi <ravi@example.test>' }, { name: 'Subject', value: 'Signed lease' }] } },
-      { id: 'own', labelIds: ['INBOX', 'UNREAD'], payload: { headers: [{ name: 'From', value: `Me <${OWN_EMAIL}>` }, { name: 'Subject', value: 'Note to self' }] } },
-      { id: 'b1', labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'News <news@example.test>' }, { name: 'List-Unsubscribe', value: '<mailto:u@example.test>' }] } },
-      { id: 'b2', labelIds: ['INBOX', 'CATEGORY_UPDATES'], payload: { headers: [{ name: 'From', value: 'Notices <notices@example.test>' }] } }
-    ], new Date('2026-03-10T02:10:00Z'), { ownEmail: OWN_EMAIL, attachmentIds: new Set(['a1']) }));
   });
 
-  it('lists actionable Sender — Subject lines and one bulk line instead of a raw count', async () => {
+  it('shows the inbox as counts, and never a sender or a subject', async () => {
+    vi.mocked(countInbox).mockResolvedValue({ needsAttentionCount: 2, bulkCount: 2, total: 5 });
     const brief = await buildMorningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: MORNING });
-    expect(brief.text).toContain('📬 Inbox\n• ↩️ Priya Sharma — Reading list for June\n• ↩️ 📎 ⭐ Ravi — Signed lease\n+ 2 bulk/updates ready to archive');
-    expect(brief.text).not.toContain('direct,');
-    expect(brief.text).not.toContain('Note to self');
-    expect(brief.archivableMessageIds).toEqual(['b1', 'b2']);
+    expect(brief.text).toContain('📬 Inbox: 2 need attention · 2 bulk');
+    expect(brief.html).toContain('📬 <b>Inbox</b>: 2 need attention · 2 bulk');
+    for (const name of ['Priya Sharma', 'Ravi', 'Reading list for June', 'Signed lease', 'Note to self']) {
+      expect(brief.text).not.toContain(name);
+    }
+    expect(brief.archivableMessageIds).toEqual([]);
+  });
+
+  it('offers review only when something needs attention', async () => {
+    vi.mocked(countInbox).mockResolvedValue({ needsAttentionCount: 0, bulkCount: 3, total: 3 });
+    const quiet = await buildMorningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: MORNING });
+    expect(quiet.actions.map(a => a.kind)).not.toContain('review_email');
+    vi.mocked(countInbox).mockResolvedValue({ needsAttentionCount: 1, bulkCount: 0, total: 1 });
+    const busy = await buildMorningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: MORNING });
+    expect(busy.actions).toContainEqual({ kind: 'review_email', label: 'Review emails', count: 1 });
   });
 
   it('shows the calendar connect prompt when no calendar is connected', async () => {
@@ -396,25 +402,40 @@ describe('morning brief: inbox highlights and calendar prompt', () => {
   });
 });
 
-describe('evening brief: only tables with entries today', () => {
+describe('evening brief: the wrap, open reminders, and the review action', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(listTrackers).mockResolvedValue([{ name: 'Reading' }, { name: 'Garden' }] as never);
+    vi.mocked(listTrackers).mockResolvedValue([] as never);
+    vi.mocked(readEmailSync).mockResolvedValue({ enabled: false, processedCount: 0, rules: [] } as never);
   });
 
-  it('lists only the tables that have at least one entry today', async () => {
+  it('shows the heading and one quiet line when nothing is open, due or planned', async () => {
+    const brief = await buildEveningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: EVENING });
+    expect(brief.text).toBe('🌙 Evening wrap · Tue 10 Mar\n\nAll quiet. Nothing open, due or planned for tomorrow.');
+    expect(brief.html).toBe('🌙 <b>Evening wrap</b> · Tue 10 Mar\n\nAll quiet. Nothing open, due or planned for tomorrow.');
+    expect(brief.actions).toEqual([{ kind: 'full_card', label: 'Full card' }]);
+  });
+
+  it('does not list entry counts any more: the wrap shows targets', async () => {
     vi.mocked(selectTrackerEntriesBetween).mockImplementation(async (_pool, _ws, _owner, name) =>
       (name === 'Reading' ? [{}, {}] : []) as never);
     const brief = await buildEveningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: EVENING });
-    expect(brief.text).toContain('📝 Logged today\n• Reading: 2 entries today');
-    expect(brief.text).not.toContain('Garden');
+    expect(brief.text).not.toContain('Logged today');
+    expect(brief.text).not.toContain('entries today');
   });
 
-  it('shows one clean line when nothing was logged today', async () => {
-    vi.mocked(selectTrackerEntriesBetween).mockResolvedValue([] as never);
-    const brief = await buildEveningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: EVENING });
-    expect(brief.text).toContain('No entries logged yet today.');
-    expect(brief.text).not.toContain('Logged today');
-    expect(brief.text).not.toContain('Garden');
+  it('counts only when mail needs attention, and then offers review', async () => {
+    vi.mocked(readEmailSync).mockResolvedValue({ enabled: true, googleEmail: OWN_EMAIL, processedCount: 0, rules: [] } as never);
+    vi.mocked(countInbox).mockResolvedValue({ needsAttentionCount: 0, bulkCount: 4, total: 4 });
+    const quiet = await buildEveningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: EVENING });
+    expect(quiet.text).not.toContain('📬 Inbox');
+    expect(quiet.actions.map(a => a.kind)).toEqual(['full_card']);
+    vi.mocked(countInbox).mockResolvedValue({ needsAttentionCount: 3, bulkCount: 0, total: 3 });
+    const busy = await buildEveningBriefForUser({ pool: emptyPool(), workspace: WORKSPACE, owner: OWNER, now: EVENING });
+    expect(busy.text).toContain('📬 Inbox: 3 need attention');
+    expect(busy.actions).toEqual([
+      { kind: 'review_email', label: 'Review emails', count: 3 },
+      { kind: 'full_card', label: 'Full card' }
+    ]);
   });
 });

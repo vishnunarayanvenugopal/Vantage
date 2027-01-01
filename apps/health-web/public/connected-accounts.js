@@ -124,14 +124,16 @@ function browserTimeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
 }
 
-/** The six brief sections, by the names the server accepts. The labels are the copy shown to the person. */
+/** The brief sections, by the names the server accepts (DAILY_SECTIONS in daily-rhythm.ts). The labels are the copy shown to the person. */
 const RHYTHM_SECTIONS = [
   ['calendar', 'Calendar events'],
   ['watchdog', 'Watchdog: due items'],
   ['inbox', 'Inbox'],
   ['routines', 'Routines'],
   ['goals', 'Goals'],
-  ['stale', 'Stale tables']
+  ['stale', 'Stale tables'],
+  ['reminders', 'Reminders still open (evening)'],
+  ['tomorrow', 'Tomorrow preview (evening)']
 ];
 
 /** The stored zone the server dates the skip by. Set from each saved config. */

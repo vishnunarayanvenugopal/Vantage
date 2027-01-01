@@ -640,6 +640,31 @@
         <div id="connected-accounts-list" class="ca-list"></div>
         <p id="connected-accounts-status" class="hint" role="status"></p>
       </section>
+      <section id="connected-ai" class="qf-settings-group" aria-labelledby="connected-ai-title">
+        <h3 id="connected-ai-title">Connected AI (MCP)</h3>
+        <p class="hint">Let an AI app read your tables, and add rows only if you allow it. Each connection has its own token. Revoke it here at any time.</p>
+        <div id="connected-ai-list" class="ca-list"></div>
+        <form id="connected-ai-form" class="ca-row">
+          <label class="hint">Name this connection <input id="connected-ai-label" type="text" maxlength="80" autocomplete="off" required></label>
+          <fieldset class="ca-row">
+            <legend class="hint">What it may use</legend>
+            <label class="memory-learn"><input type="checkbox" data-mcp-scope="read:tables" checked> Read tables</label>
+            <label class="memory-learn"><input type="checkbox" data-mcp-scope="read:goals" checked> Read goals</label>
+            <label class="memory-learn"><input type="checkbox" data-mcp-scope="read:routines" checked> Read routines</label>
+            <label class="memory-learn"><input type="checkbox" data-mcp-scope="read:today" checked> Read today</label>
+            <label class="memory-learn"><input type="checkbox" data-mcp-scope="read:docs"> Read documents</label>
+            <label class="memory-learn"><input type="checkbox" data-mcp-scope="write:entries"> Add rows, and take back its own batches</label>
+          </fieldset>
+          <p id="connected-ai-warning" class="hint" role="alert" hidden></p>
+          <div class="setup-copy-actions"><button id="connected-ai-create" type="submit">Create connection</button></div>
+        </form>
+        <div id="connected-ai-result" class="ca-row" hidden>
+          <p class="hint">Copy this config now. The token is shown only once.</p>
+          <pre id="connected-ai-snippet" class="ca-snippet"></pre>
+          <div class="setup-copy-actions"><button id="connected-ai-copy" type="button" class="quiet">Copy config</button></div>
+        </div>
+        <p id="connected-ai-status" class="hint" role="status"></p>
+      </section>
       <section id="email-deck" hidden></section>
       <section id="rhythm-watchdog-routines" class="qf-settings-group" aria-labelledby="rhythm-watchdog-routines-title">
         <h3 id="rhythm-watchdog-routines-title">Daily Rhythm, Watchdog &amp; Routines</h3>

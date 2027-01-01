@@ -18,7 +18,7 @@ if ! gcloud compute addresses describe "${VM_NAME}-ip" --region="$REGION" >/dev/
 fi
 STATIC_IP="$(gcloud compute addresses describe "${VM_NAME}-ip" --region="$REGION" --format='get(address)')"
 echo "Static IP: $STATIC_IP"
-echo "Free HTTPS domain option (zero DNS setup): ${STATIC_IP//./-}.nip.io"
+echo "Next: create a DNS A record for your domain pointing at $STATIC_IP, then set VANTAGE_DOMAIN to that name."
 
 # 2. Firewall rules for HTTP (80, Let's Encrypt) & HTTPS (443)
 if ! gcloud compute firewall-rules describe vantage-allow-web >/dev/null 2>&1; then
@@ -53,5 +53,5 @@ echo ""
 echo "VM provisioned!"
 echo "  VM:        $VM_NAME ($ZONE)"
 echo "  Static IP: $STATIC_IP"
-echo "  Domain:    ${STATIC_IP//./-}.nip.io (or point your own A record to $STATIC_IP)"
+echo "  Domain:    (your own DNS name, with an A record pointing to $STATIC_IP)"
 echo "  Backups:   gs://${BUCKET_NAME}"

@@ -1,0 +1,6 @@
+# Install as /etc/cron.d/vantage-per-user-backup (mode 644, root-owned).
+# Nightly per-user folder export to GCS at 02:35 UTC (after the 02:30 database dump).
+# GCS_BUCKET is read from /etc/vantage/backup.env (mode 600), so no bucket name lives in git.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+35 2 * * * root set -a; . /etc/vantage/backup.env; set +a; cd /opt/vantage && /usr/bin/node --import tsx deploy/gcp/backup-per-user.mjs >> /var/log/vantage-user-backup.log 2>&1

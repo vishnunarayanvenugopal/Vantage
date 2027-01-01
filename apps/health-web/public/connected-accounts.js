@@ -110,7 +110,8 @@ async function load() {
     mail.status === 'fulfilled' ? gmailRow(mail.value) : failed('Gmail', mail),
     calendar.status === 'fulfilled' ? calendarRow(calendar.value) : failed('Google Calendar', calendar)
   );
-  await Promise.allSettled([loadToday(), loadRhythm(), loadWatchdog(), loadRoutines()]);
+  clearMcpSnippet();
+  await Promise.allSettled([loadToday(), loadRhythm(), loadWatchdog(), loadRoutines(), loadMcp()]);
 }
 
 // ---------------------------------------------------------------------------
@@ -349,6 +350,137 @@ if (skipTomorrow) skipTomorrow.addEventListener('click', () => { void setSkip(to
 const skipClear = get('rhythm-skip-clear');
 if (skipClear) skipClear.addEventListener('click', () => { void setSkip(null); });
 buildRhythmSections();
+
+// ---------------------------------------------------------------------------
+// Connected AI (MCP): one token per AI app, with only the permissions ticked. The token is shown once.
+// Every line is built with textContent. The token is never logged and never sent anywhere but the config the person copies.
+// ---------------------------------------------------------------------------
+
+/** How long a new connection works before it must be made again. */
+const MCP_EXPIRY_DAYS = 90;
+
+function mcpStatus() { return get('connected-ai-status'); }
+
+function mcpScopeBoxes() { return [...document.querySelectorAll('[data-mcp-scope]')]; }
+
+function mcpChosenScopes() { return mcpScopeBoxes().filter(box => box.checked).map(box => box.dataset.mcpScope); }
+
+/** Warns, without blocking, when a document can be read and a row written in the same connection. */
+function mcpWarn() {
+  const scopes = mcpChosenScopes();
+  const warning = get('connected-ai-warning');
+  const both = scopes.includes('read:docs') && scopes.includes('write:entries');
+  warning.textContent = both
+    ? 'Reading documents and adding rows together lets text inside a document try to steer a write. Allow both only if you trust every document stored.'
+    : '';
+  warning.hidden = !both;
+}
+
+function shortDate(value) {
+  const when = new Date(value);
+  return Number.isNaN(when.getTime()) ? '' : when.toLocaleDateString();
+}
+
+function mcpState(device) {
+  if (device.revokedAt) return 'Revoked';
+  if (device.expiresAt && Date.parse(device.expiresAt) <= Date.now()) return 'Expired';
+  return 'Active';
+}
+
+function mcpRow(device) {
+  const state = mcpState(device);
+  const detail = [
+    `Permissions: ${(device.scopes ?? []).join(', ')}`,
+    `Created ${shortDate(device.createdAt)}`,
+    device.expiresAt ? `Expires ${shortDate(device.expiresAt)}` : '',
+    device.lastSeenAt ? `Last used ${shortDate(device.lastSeenAt)}` : 'Not used yet',
+    state
+  ].filter(Boolean).join(' · ');
+  const actions = state === 'Active' ? [button('Revoke', () => revokeMcp(device.id, device.label), false)] : [];
+  return row(device.label, detail, actions);
+}
+
+async function revokeMcp(id, label) {
+  await call(`/api/core/v1/devices?id=${encodeURIComponent(id)}`, 'DELETE');
+  mcpStatus().textContent = `Revoked ${label}. It stops working at once.`;
+  await loadMcp();
+}
+
+async function loadMcp() {
+  const list = get('connected-ai-list');
+  if (!list) return;
+  try {
+    const data = await call('/api/core/v1/devices');
+    const connections = (Array.isArray(data.devices) ? data.devices : []).filter(device => device.kind === 'mcp');
+    if (!connections.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'No AI connections yet.';
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(...connections.map(mcpRow));
+  } catch (error) {
+    const failed = document.createElement('p');
+    failed.className = 'hint';
+    failed.textContent = `Unavailable: ${error.message}`;
+    list.replaceChildren(failed);
+  }
+}
+
+/** The config an AI app reads. Every common MCP client takes this shape: a URL and a bearer header. */
+function showMcpSnippet(token) {
+  const url = new URL('/mcp', globalThis.location.origin).href;
+  const config = { mcpServers: { vantage: { url, headers: { Authorization: `Bearer ${token}` } } } };
+  get('connected-ai-snippet').textContent = JSON.stringify(config, null, 2);
+  get('connected-ai-result').hidden = false;
+}
+
+/** Removes the token from the page. Called when the settings panel opens again. */
+function clearMcpSnippet() {
+  const snippet = get('connected-ai-snippet');
+  if (snippet) snippet.textContent = '';
+  const result = get('connected-ai-result');
+  if (result) result.hidden = true;
+}
+
+async function createMcp(event) {
+  event.preventDefault();
+  const label = get('connected-ai-label').value.trim();
+  const scopes = mcpChosenScopes();
+  const status = mcpStatus();
+  if (!label) { status.textContent = 'Give the connection a name.'; return; }
+  if (!scopes.length) { status.textContent = 'Tick at least one permission.'; return; }
+  status.textContent = 'Creating…';
+  try {
+    const expiresAt = new Date(Date.now() + MCP_EXPIRY_DAYS * 86_400_000).toISOString();
+    const created = await call('/api/core/v1/devices', 'POST', { label, scopes, kind: 'mcp', expiresAt });
+    showMcpSnippet(created.token);
+    get('connected-ai-label').value = '';
+    status.textContent = `Created ${label}. Copy its config now; the token is not shown again.`;
+    await loadMcp();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+const mcpForm = get('connected-ai-form');
+if (mcpForm) {
+  mcpForm.addEventListener('submit', event => { void createMcp(event); });
+  for (const box of mcpScopeBoxes()) box.addEventListener('change', mcpWarn);
+  mcpWarn();
+}
+const mcpCopy = get('connected-ai-copy');
+if (mcpCopy) {
+  mcpCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(get('connected-ai-snippet').textContent);
+      mcpStatus().textContent = 'Config copied.';
+    } catch {
+      mcpStatus().textContent = 'Could not copy. Select the config text and copy it.';
+    }
+  });
+}
 
 const dialog = get('settings-dialog');
 if (dialog) {

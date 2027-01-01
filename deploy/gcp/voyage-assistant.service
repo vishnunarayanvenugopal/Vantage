@@ -1,0 +1,27 @@
+# Install: sudo install -m 644 voyage-assistant.service /etc/systemd/system/ && sudo systemctl daemon-reload
+# Loopback-only chat gateway (127.0.0.1:4707). Secrets come from /etc/vantage/vantage.env.
+[Unit]
+Description=Voyage assistant (loopback chat gateway)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/vantage
+EnvironmentFile=/etc/vantage/vantage.env
+Environment=NODE_OPTIONS=--max-old-space-size=192
+Environment=VOYAGE_PORT=4707
+Environment=VOYAGE_STORE_PATH=/var/lib/voyage/voyage-store.json
+ExecStart=/usr/bin/node --import tsx apps/voyage/src/serve.ts
+Restart=always
+RestartSec=3
+DynamicUser=yes
+StateDirectory=voyage
+MemoryMax=256M
+MemorySwapMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

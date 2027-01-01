@@ -1194,14 +1194,23 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** Checks one row against a table's contract and returns the stored values. Writes nothing; throws when the row is not valid. */
+export function parsedEntryValues(contract: TrackerContract, values: Record<string, unknown>, occurredAt: string, timeZone: string) {
+  return parseEntryValues(contract, withStoredClock(contract, values, occurredAt, timeZone));
+}
+
+/**
+ * Saves one row. `batchId` tags the row so one undo can take back the rows of one write; omit it for an ordinary save.
+ */
 export async function saveEntry(
   pool: Pool, workspace: string, owner: string, writer: string,
-  trackerId: string, values: Record<string, unknown>, occurredAt: string, timeZone: string, retryKey: string
+  trackerId: string, values: Record<string, unknown>, occurredAt: string, timeZone: string, retryKey: string,
+  batchId?: string
 ) {
   const tracker = await selectTrackerContract(pool, workspace, owner, trackerId);
   if (!tracker) throw new Error('entry unavailable');
   const contract = trackerContract.parse({ name: tracker.name, timeField: tracker.timeField, fields: tracker.fields });
-  const parsed = parseEntryValues(contract, withStoredClock(contract, values, occurredAt, timeZone));
+  const parsed = parsedEntryValues(contract, values, occurredAt, timeZone);
   const existing = await selectTrackerRetry(pool, workspace, owner, retryKey);
   if (existing) {
     if (canonicalJson(existing.values) !== canonicalJson(parsed)) throw new Error('idempotency conflict');
@@ -1209,7 +1218,7 @@ export async function saveEntry(
   const id = existing?.id ?? randomUUID();
   if (!existing) {
     await insertTrackerEntry(pool, workspace, owner, {
-      id, writer, trackerId, version: tracker.version, occurredAt, timeZone, values: parsed, retryKey
+      id, writer, trackerId, version: tracker.version, occurredAt, timeZone, values: parsed, retryKey, batchId: batchId ?? null
     });
   }
   const limits = await limitComparisons(pool, workspace, owner, contract, {

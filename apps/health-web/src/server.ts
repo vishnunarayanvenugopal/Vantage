@@ -55,9 +55,11 @@ import { addIcsCalendar, buildCalendarAuthUrl, calendarRedirectUri, connectGoogl
 import { runExpiryWatchdogForUser } from './expiry-watchdog.js';
 import {
   CoreIngestError, createDeviceToken, createDeviceTokenInput, deviceIngestInput, ingestDeviceEvent,
-  listDeviceTokens, revokeDeviceToken, verifyDeviceToken
+  listDeviceTokens, recordDeviceSeen, revokeDeviceToken, verifyDeviceToken
 } from './core-ingest.js';
 import { isCoreReadRoute, runCoreRead } from './core-read.js';
+import { MCP_BODY_LIMIT_BYTES, MCP_PATH, handleMcpHttp, type McpHttpResponse } from './mcp-http.js';
+import { runMcpTool } from './mcp-ops.js';
 import { buildEveningBriefForUser, buildMorningBriefForUser, DAILY_SECTIONS, dueBriefKind, readDailyRhythm, updateDailyRhythm } from './daily-rhythm.js';
 import { buildTodayHomeForUser, quickRepeatLast } from './today-home.js';
 import { sanitizeConnectedIntegrations } from './chat-context.js';
@@ -556,6 +558,19 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     ['/views.js', ['views.js', 'text/javascript; charset=utf-8']]
   ]);
 
+  /** The body as text, or null when it is larger than the limit. Nothing is kept past the limit. */
+  async function readBoundedText(req: IncomingMessage, limit: number): Promise<string | null> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      const bytes = Buffer.from(chunk);
+      size += bytes.length;
+      if (size > limit) return null;
+      chunks.push(bytes);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+
   async function body(req: IncomingMessage, limit = 4096) {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new Error('invalid body type');
     const reader = req.iterator({ destroyOnReturn: false });
@@ -603,7 +618,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
     const bearerToken =
       (typeof authorization === 'string' ? /^Bearer ([a-f0-9]{64})$/.exec(authorization)?.[1] : undefined) ??
       querySiriToken;
-    const mobileClient = !cookieToken && (Boolean(bearerToken) || url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/api/core/v1/'));
+    const mobileClient = !cookieToken && (Boolean(bearerToken) || url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/api/core/v1/') || url.pathname === MCP_PATH);
     const requestOrigin = req.headers.origin;
     const isNativeOrigin = requestOrigin === 'capacitor://localhost' || requestOrigin === 'ionic://localhost';
     if (isNativeOrigin) {
@@ -1321,6 +1336,34 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
       if (error instanceof Error && error.message === 'entry unavailable') return json(404, { error: 'Table not found.' });
       return json(422, { error: error instanceof Error ? error.message : 'The row could not be saved.' });
     };
+    // Vantage MCP. Bearer device tokens only: it runs before the cookie session check and never reads a cookie.
+    if (mode === 'personal' && url.pathname === MCP_PATH) {
+      let response: McpHttpResponse;
+      try {
+        response = await handleMcpHttp({
+          method: req.method ?? '',
+          expectedOrigin,
+          origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+          authorization: typeof authorization === 'string' ? authorization : undefined,
+          contentType: typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined,
+          protocolVersion: typeof req.headers['mcp-protocol-version'] === 'string' ? req.headers['mcp-protocol-version'] : undefined,
+          body: req.method === 'POST' ? await readBoundedText(req, MCP_BODY_LIMIT_BYTES) : ''
+        }, {
+          verify: token => verifyDeviceToken(pool, token),
+          touch: identity => recordDeviceSeen(pool, identity),
+          runFor: identity => ({ scopes: identity.device.scopes, run: (name, args) => runMcpTool(pool, identity, name, args) }),
+          log: line => console.log(JSON.stringify(line))
+        });
+      } catch {
+        response = {
+          status: 500,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Vantage could not answer. Try again.' } })
+        };
+      }
+      res.writeHead(response.status, response.headers).end(response.body);
+      return;
+    }
     if (mode === 'personal' && req.method === 'POST' && url.pathname === '/api/core/v1/ingest') {
       const presented = /^Bearer (vnt_dev_[a-f0-9]{64})$/.exec(typeof authorization === 'string' ? authorization : '')?.[1];
       const verified = presented ? await verifyDeviceToken(pool, presented) : null;
@@ -1331,7 +1374,7 @@ export async function startWeb(connectionString: string, accountsInput: unknown,
         const result = await ingestDeviceEvent(pool, {
           workspace: verified.workspace, owner: verified.owner, device: verified.device, ...parsed.data
         });
-        return json(result.replayed ? 200 : 201, { ...result.saved, replayed: result.replayed });
+        return json(result.replayed ? 200 : 201, { ...result.saved, replayed: result.replayed, ...(result.batchId ? { batchId: result.batchId } : {}) });
       } catch (error) {
         return coreError(error);
       }

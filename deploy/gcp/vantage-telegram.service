@@ -1,0 +1,17 @@
+# Install: sudo install -m 644 vantage-telegram.service /etc/systemd/system/ && sudo systemctl daemon-reload
+# Secrets live in /etc/vantage/telegram.env (mode 600), never in this file.
+[Unit]
+Description=Vantage Isolated Telegram Channel Adapter
+After=network.target vantage.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/vantage
+EnvironmentFile=/etc/vantage/vantage.env
+EnvironmentFile=-/etc/vantage/telegram.env
+ExecStart=/usr/bin/node --dns-result-order=ipv4first /opt/vantage/tooling/telegram-adapter/index.mjs
+Restart=always
+RestartSec=4
+
+[Install]
+WantedBy=multi-user.target

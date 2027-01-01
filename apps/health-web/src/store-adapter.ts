@@ -771,14 +771,27 @@ export async function selectTrackerRetry(pool: Pool, workspace: string, owner: s
 
 export async function insertTrackerEntry(
   pool: Pool, workspace: string, owner: string,
-  entry: { id: string; writer: string; trackerId: string; version: number; occurredAt: string; timeZone: string; values: unknown; retryKey: string }
+  entry: { id: string; writer: string; trackerId: string; version: number; occurredAt: string; timeZone: string; values: unknown; retryKey: string; batchId?: string | null }
 ) {
   const scope = assertBoundOwner(workspace, owner);
   await pool.query(
-    `INSERT INTO tracker_entries(id, workspace, owner, writer, tracker_id, contract_version, occurred_at, time_zone, values, retry_key)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-    [entry.id, scope.workspace, scope.owner, entry.writer, entry.trackerId, entry.version, entry.occurredAt, entry.timeZone, JSON.stringify(entry.values), entry.retryKey]
+    `INSERT INTO tracker_entries(id, workspace, owner, writer, tracker_id, contract_version, occurred_at, time_zone, values, retry_key, batch_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid)`,
+    [entry.id, scope.workspace, scope.owner, entry.writer, entry.trackerId, entry.version, entry.occurredAt, entry.timeZone, JSON.stringify(entry.values), entry.retryKey, entry.batchId ?? null]
   );
+}
+
+/**
+ * Takes back the rows one write added. Only rows with this writer tag and this batch id are removed, so a token
+ * can undo only its own batch. Returns how many rows were removed.
+ */
+export async function deleteTrackerBatch(pool: Pool, workspace: string, owner: string, writer: string, batchId: string): Promise<number> {
+  const scope = assertBoundOwner(workspace, owner);
+  const result = await pool.query(
+    'DELETE FROM tracker_entries WHERE workspace=$1 AND owner=$2 AND writer=$3 AND batch_id=$4::uuid',
+    [scope.workspace, scope.owner, writer, batchId]
+  );
+  return result.rowCount ?? 0;
 }
 
 export type StoredTrackerEntry = { id: string; values: Record<string, unknown>; occurredAt: Date; timeZone: string };

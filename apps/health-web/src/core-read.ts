@@ -1,14 +1,14 @@
 import type { Pool } from 'pg';
 import { dateInZone } from '@life-os/health-contracts';
 import { z } from 'zod';
-import { canDeviceAccessTable, type DeviceTokenPublic } from './core-ingest.js';
+import { canDeviceAccessTable, hasDeviceScope, type DeviceScope, type DeviceTokenPublic } from './core-ingest.js';
 import { listGoals, resolveEffectiveGoals } from './table-goals.js';
 import { routineNext } from './routines.js';
 import { listEntries, listTrackers, type TrackerContract } from './trackers.js';
 
 /**
  * Core read-only REST: tables, recent rows, goals and the next routine slot.
- * Callers are either a scoped device token (needs the 'tables:read' scope) or a personal session.
+ * Callers are either a scoped device token (needs read:tables, read:goals or read:routines for the route) or a personal session.
  * A device token with allowedTables sees only those tables. Core knows shapes only; it imports no Layer 2 module.
  */
 
@@ -41,10 +41,17 @@ function denied(): CoreReadResult {
   return { status: 403, body: { error: 'This device may not read that table.' } };
 }
 
-/** A device token may read a table only with the 'tables:read' scope, and only a table on its allowedTables list. */
+/** A device token may read a table only with the read:tables scope, and only a table on its allowedTables list. */
 function readable(identity: CoreReadIdentity, tableName: string): boolean {
   if (!identity.device) return true;
-  return canDeviceAccessTable(identity.device, 'tables:read', tableName);
+  return canDeviceAccessTable(identity.device, 'read:tables', tableName);
+}
+
+/** The scope each read route needs from a device token. A personal session needs none. */
+export function coreReadScope(pathname: string): DeviceScope {
+  if (pathname === '/api/core/v1/goals') return 'read:goals';
+  if (pathname === '/api/core/v1/routines/next') return 'read:routines';
+  return 'read:tables';
 }
 
 function isoText(value: unknown): string {
@@ -130,8 +137,8 @@ export async function runCoreRead(
   request: { pathname: string; search: URLSearchParams; body: unknown }
 ): Promise<CoreReadResult> {
   const { pathname, search } = request;
-  if (identity.device && !identity.device.scopes.includes('tables:read')) {
-    return { status: 403, body: { error: 'This device has no tables:read scope.' } };
+  if (identity.device && (identity.device.revokedAt || !hasDeviceScope(identity.device.scopes, coreReadScope(pathname)))) {
+    return { status: 403, body: { error: `This device has no ${coreReadScope(pathname)} scope.` } };
   }
   if (pathname === '/api/core/v1/tables') return coreTables(pool, identity);
   if (pathname === '/api/core/v1/goals') return coreGoals(pool, identity);

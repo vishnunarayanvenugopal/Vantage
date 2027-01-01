@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Runs on the Ubuntu 24.04 GCP VM to install Node 22, pnpm, Postgres 16, Caddy,
 # configure Vantage as a systemd service on 127.0.0.1:4180, and schedule nightly GCS backups.
-: "${VANTAGE_DOMAIN:?Set VANTAGE_DOMAIN (e.g. 34-93-1-2.nip.io or vantage.yourdomain.com)}"
+: "${VANTAGE_DOMAIN:?Set VANTAGE_DOMAIN to the DNS name that points at this VM (e.g. vantage.example.com)}"
 : "${GCS_BUCKET:?Set GCS_BUCKET (e.g. gs://vantage-backups-myproject)}"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -24,17 +24,9 @@ if ! command -v caddy >/dev/null 2>&1; then
   sudo apt-get update && sudo apt-get install -y caddy
 fi
 
-# Configure Caddy
-sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
-${VANTAGE_DOMAIN} {
-  encode zstd gzip
-  reverse_proxy 127.0.0.1:4180 {
-    flush_interval -1
-    header_up X-Forwarded-Proto {scheme}
-    header_up X-Forwarded-Host {host}
-  }
-}
-EOF
+# Configure Caddy from the committed template: only the domain placeholder is filled in
+sed "s|{\$VANTAGE_DOMAIN}|${VANTAGE_DOMAIN}|g" /opt/vantage/deploy/gcp/Caddyfile | sudo tee /etc/caddy/Caddyfile >/dev/null
+sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl enable --now caddy
 sudo systemctl reload caddy
 

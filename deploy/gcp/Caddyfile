@@ -1,5 +1,23 @@
+# Installed by setup-server.sh, which replaces {$VANTAGE_DOMAIN} with the real domain.
 {$VANTAGE_DOMAIN} {
   encode zstd gzip
+  # Request headers can carry bearer tokens (for example the MCP token), so they are kept out of access logs.
+  log {
+    format filter {
+      wrap console
+      fields {
+        request>headers delete
+        resp_headers delete
+      }
+    }
+  }
+  # Telegram Mini App (127.0.0.1:4181). The prefix is stripped, so the app sees / and /api/...
+  handle_path /tg-miniapp* {
+    reverse_proxy 127.0.0.1:4181 {
+      flush_interval -1
+    }
+  }
+  # Web app and /mcp (127.0.0.1:4180)
   reverse_proxy 127.0.0.1:4180 {
     flush_interval -1
     header_up X-Forwarded-Proto {scheme}

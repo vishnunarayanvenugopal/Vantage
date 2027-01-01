@@ -11,10 +11,10 @@ vi.mock('../apps/health-web/src/table-goals.js', async importOriginal => {
   };
 });
 
-import type { DeviceTokenPublic } from '../apps/health-web/src/core-ingest.js';
+import type { DeviceScope, DeviceTokenPublic } from '../apps/health-web/src/core-ingest.js';
 import { runCoreRead } from '../apps/health-web/src/core-read.js';
 import { describeRoutineNext, routineNext, saveRoutine, type Routine, type RoutineRow } from '../apps/health-web/src/routines.js';
-import { handleMcpRequest, VANTAGE_MCP_TOOLS, type CoreCall } from '../apps/health-web/src/life-os-mcp.js';
+import { handleMcpRequest, VANTAGE_MCP_TOOLS, type McpDeps, type ToolOutcome } from '../apps/health-web/src/life-os-mcp.js';
 
 const workspace = 'personal-0123456789abcdef';
 const owner = 'owner-a';
@@ -146,32 +146,40 @@ describe('mid-session routine.next', () => {
 });
 
 describe('VANTAGE_MCP_TOOLS', () => {
-  it('exposes the five generic verbs with JSON object schemas', () => {
-    expect(VANTAGE_MCP_TOOLS.map(tool => tool.name)).toEqual(['tables.list', 'entries.query', 'entries.ingest', 'goals.evaluate', 'routines.next']);
+  it('exposes the generic tools, each with a JSON object schema, a scope and a description', () => {
+    expect(VANTAGE_MCP_TOOLS.map(tool => tool.name)).toEqual([
+      'tables.list', 'tables.describe', 'entries.query', 'calculations.run', 'workspace.snapshot', 'goals.evaluate',
+      'routines.next', 'today.get', 'docs.search', 'docs.get', 'entries.add', 'entries.undo'
+    ]);
     for (const tool of VANTAGE_MCP_TOOLS) {
       expect(tool.inputSchema).toMatchObject({ type: 'object' });
       expect(tool.description.length).toBeGreaterThan(20);
+      expect(tool.scope).toMatch(/^(read|write):/);
     }
   });
 
-  it('requires the table name for a query and a table name with values for an ingest', () => {
+  it('requires the table name for a query, and the table name with rows for an add', () => {
     const byName = Object.fromEntries(VANTAGE_MCP_TOOLS.map(tool => [tool.name, tool]));
     expect(byName['entries.query']!.inputSchema.required).toEqual(['tableName']);
-    expect(byName['entries.ingest']!.inputSchema.required).toEqual(['tableName', 'values']);
+    expect(byName['entries.add']!.inputSchema.required).toEqual(['tableName', 'rows']);
     expect(byName['tables.list']!.inputSchema).toMatchObject({ properties: {} });
   });
 });
 
 describe('handleMcpRequest', () => {
-  function recorder(status = 200, body: unknown = { ok: true }) {
-    const calls: CoreCall[] = [];
-    return { calls, deps: { callCore: async (call: CoreCall) => { calls.push(call); return { status, body }; } } };
+  const everything: DeviceScope[] = ['read:tables', 'read:goals', 'read:routines', 'read:today', 'read:docs', 'write:entries'];
+  const batchId = '6f1f5e4c-3d2b-4a1e-9c8b-7a6f5e4d3c2b';
+
+  function runner(result: ToolOutcome = { status: 200, body: { echoed: true } }) {
+    const calls: Array<{ name: string; args: unknown }> = [];
+    const deps: McpDeps = { scopes: everything, run: async (name, args) => { calls.push({ name, args }); return result; } };
+    return { calls, deps };
   }
 
   it('answers initialize and tools/list, and gives no reply to a notification', async () => {
-    const { deps } = recorder();
+    const { deps } = runner();
     const init = await handleMcpRequest({ id: 1, method: 'initialize', params: {} }, deps);
-    expect(init).toMatchObject({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} } } });
+    expect(init).toMatchObject({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: { tools: {}, resources: {} } } });
 
     const list = await handleMcpRequest({ id: 2, method: 'tools/list' }, deps);
     const tools = (list?.result as { tools: Array<{ name: string; inputSchema: unknown }> }).tools;
@@ -181,33 +189,42 @@ describe('handleMcpRequest', () => {
     expect(await handleMcpRequest({ method: 'notifications/initialized' }, deps)).toBeNull();
   });
 
-  it('maps each verb to its Core route, with the arguments passed through', async () => {
-    const cases: Array<{ name: string; args: Record<string, unknown>; call: CoreCall }> = [
-      { name: 'tables.list', args: {}, call: { method: 'GET', path: '/api/core/v1/tables' } },
-      { name: 'entries.query', args: { tableName: 'Reading', limit: 5 }, call: { method: 'POST', path: '/api/core/v1/entries/query', body: { tableName: 'Reading', limit: 5 } } },
-      {
-        name: 'entries.ingest',
-        args: { tableName: 'Reading', values: { on_date: '2026-01-03', pages: 12 }, idempotencyKey: 'read-0001' },
-        call: { method: 'POST', path: '/api/core/v1/ingest', body: { tableName: 'Reading', values: { on_date: '2026-01-03', pages: 12 }, idempotencyKey: 'read-0001' } }
-      },
-      { name: 'goals.evaluate', args: {}, call: { method: 'GET', path: '/api/core/v1/goals' } },
-      { name: 'routines.next', args: { routineName: 'Shelf cycle', day: '2026-01-03' }, call: { method: 'GET', path: '/api/core/v1/routines/next?routineName=Shelf+cycle&day=2026-01-03' } }
+  it('runs each tool with the arguments it checked', async () => {
+    const cases: Array<{ name: string; args: Record<string, unknown> }> = [
+      { name: 'tables.list', args: {} },
+      { name: 'entries.query', args: { tableName: 'Reading', limit: 5 } },
+      { name: 'entries.add', args: { tableName: 'Reading', rows: [{ values: { on_date: '2026-01-03', pages: 12 }, idempotencyKey: 'read-0001' }] } },
+      { name: 'entries.undo', args: { batchId } },
+      { name: 'goals.evaluate', args: {} },
+      { name: 'routines.next', args: { routineName: 'Shelf cycle', day: '2026-01-03' } }
     ];
     for (const item of cases) {
-      const { calls, deps } = recorder(200, { echoed: item.name });
+      const { calls, deps } = runner();
       const reply = await handleMcpRequest({ id: item.name, method: 'tools/call', params: { name: item.name, arguments: item.args } }, deps);
-      expect(calls).toEqual([item.call]);
+      expect(calls).toEqual([{ name: item.name, args: item.args }]);
       expect(reply?.result).toMatchObject({ isError: false, content: [{ type: 'text' }] });
-      expect((reply?.result as { content: Array<{ text: string }> }).content[0]!.text).toContain(item.name);
     }
   });
 
-  it('returns a tool error without calling Core when the arguments are wrong', async () => {
-    const { calls, deps } = recorder();
-    const bad = [
+  it('denies a tool the token holds no scope for, and does not run it', async () => {
+    const { calls, deps } = runner();
+    const reader: McpDeps = { ...deps, scopes: ['read:tables'] };
+    const reply = await handleMcpRequest({
+      id: 1, method: 'tools/call', params: { name: 'entries.add', arguments: { tableName: 'Reading', rows: [{ values: { on_date: '2026-01-03' } }] } }
+    }, reader);
+    expect(reply?.result).toMatchObject({ isError: true });
+    expect((reply?.result as { content: Array<{ text: string }> }).content[0]!.text).toContain('write:entries');
+    expect(calls).toEqual([]);
+  });
+
+  it('returns a tool error without running when the arguments are wrong', async () => {
+    const { calls, deps } = runner();
+    const bad: Array<{ name: string; args: Record<string, unknown> }> = [
       { name: 'entries.query', args: {} },
       { name: 'entries.query', args: { tableName: 'Reading', limit: 9999 } },
-      { name: 'entries.ingest', args: { tableName: 'Reading', values: ['not', 'an', 'object'] } },
+      { name: 'entries.add', args: { tableName: 'Reading', rows: [] } },
+      { name: 'entries.add', args: { tableName: 'Reading', rows: Array.from({ length: 41 }, () => ({ values: {} })) } },
+      { name: 'entries.undo', args: { batchId: 'not-a-uuid' } },
       { name: 'tables.list', args: { extra: true } }
     ];
     for (const item of bad) {
@@ -217,21 +234,22 @@ describe('handleMcpRequest', () => {
     expect(calls).toEqual([]);
   });
 
-  it('reports a refused or failed Core call as a tool error', async () => {
-    const refused = recorder(403, { error: 'This device may not read that table.' });
+  it('reports a refused or failed run as a tool error, with no internal detail', async () => {
+    const refused = runner({ status: 403, body: { error: 'This device may not read that table.' } });
     const refusedReply = await handleMcpRequest({ id: 3, method: 'tools/call', params: { name: 'entries.query', arguments: { tableName: 'Notebook' } } }, refused.deps);
     expect(refusedReply?.result).toMatchObject({ isError: true });
 
-    const broken = { callCore: async () => { throw new Error('connect ECONNREFUSED'); } };
+    const broken: McpDeps = { scopes: everything, run: async () => { throw new Error('connect ECONNREFUSED'); } };
     const brokenReply = await handleMcpRequest({ id: 4, method: 'tools/call', params: { name: 'tables.list', arguments: {} } }, broken);
     expect(brokenReply?.result).toMatchObject({ isError: true });
-    expect((brokenReply?.result as { content: Array<{ text: string }> }).content[0]!.text).toContain('ECONNREFUSED');
+    expect(JSON.stringify(brokenReply)).not.toContain('ECONNREFUSED');
   });
 
-  it('returns JSON-RPC errors for an unknown tool and an unknown method', async () => {
-    const { deps } = recorder();
+  it('returns JSON-RPC errors for an unknown tool, an unknown resource and an unknown method', async () => {
+    const { deps } = runner();
     expect((await handleMcpRequest({ id: 5, method: 'tools/call', params: { name: 'nope.nothing' } }, deps))?.error?.code).toBe(-32602);
-    expect((await handleMcpRequest({ id: 6, method: 'resources/list' }, deps))?.error?.code).toBe(-32601);
+    expect((await handleMcpRequest({ id: 6, method: 'resources/read', params: { uri: 'vantage://nothing' } }, deps))?.error?.code).toBe(-32002);
+    expect((await handleMcpRequest({ id: 7, method: 'sampling/createMessage' }, deps))?.error?.code).toBe(-32601);
   });
 });
 

@@ -1318,3 +1318,4 @@ body[data-chat-preset="contrast"] .qs-chip {
 .ca-list { display: grid; gap: 0.9rem; }
 .ca-row { display: grid; gap: 0.25rem; }
 .ca-row p { margin: 0; }
+.ca-snippet { white-space: pre-wrap; word-break: break-all; font-size: .8rem; margin: 0; }

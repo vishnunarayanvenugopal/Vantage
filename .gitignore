@@ -58,3 +58,9 @@ apps/health-web/public/Vantage-Quick-Capture.shortcut
 # Voyage runtime store: holds local state and any secrets a person enters. Created from voyage-seed.json.
 apps/voyage/data/voyage-store.json
 apps/voyage/data/*.tmp
+
+# Disaster-recovery dumps and backup archives: never commit database contents
+*.dump
+*.sql.gz
+*.backup
+backups/

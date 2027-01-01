@@ -5,21 +5,34 @@ import { selectTrackerRetry } from './store-adapter.js';
 import { listTrackers, saveEntry } from './trackers.js';
 
 /**
- * Core ingest: scoped device tokens that let a device or adapter write rows into one person's tables.
+ * Core ingest: scoped device tokens that let a device, an adapter or an external AI client (kind 'mcp') use one person's tables.
  * Core knows shapes only (a table, its rows, a token, its scopes). It imports no Layer 2 assistant or adapter module.
  * Tokens are stored per owner in personal_profile.value.deviceTokensByUser[owner]. Only sha256(token) is stored.
  */
 
-export const deviceScopes = ['ingest', 'tables:read', 'events:read'] as const;
+/**
+ * Granular scopes. The two older names stay valid: 'tables:read' grants read:tables, read:goals and read:routines
+ * (what it always gave), and 'ingest' grants write:entries.
+ */
+export const deviceScopes = [
+  'ingest', 'tables:read', 'events:read',
+  'read:tables', 'read:goals', 'read:routines', 'read:today', 'read:docs', 'write:entries'
+] as const;
 export type DeviceScope = (typeof deviceScopes)[number];
+export const deviceKinds = ['device', 'mcp'] as const;
+export type DeviceKind = (typeof deviceKinds)[number];
 
 export type DeviceTokenRecord = {
   id: string;
   label: string;
   scopes: DeviceScope[];
   allowedTables?: string[];
+  /** 'mcp' marks a token made for an external AI client. Absent on older device tokens. */
+  kind?: DeviceKind;
   tokenHash: string;
   createdAt: string;
+  /** When the token stops working. Absent means it does not expire. */
+  expiresAt?: string;
   lastSeenAt?: string;
   revokedAt?: string;
 };
@@ -30,11 +43,19 @@ export const DEVICE_TOKEN_PREFIX = 'vnt_dev_';
 const DEVICE_TOKEN_PATTERN = /^vnt_dev_[a-f0-9]{64}$/;
 const MAX_ACTIVE_DEVICES = 50;
 const MAX_ALLOWED_TABLES = 50;
+const MAX_TOKEN_DAYS = 366;
+/** How long a verified token is trusted without reading storage again. Revoking a token clears it here at once. */
+const VERIFY_CACHE_MS = 30_000;
+const VERIFY_CACHE_MAX = 500;
+/** lastSeenAt is written at most this often per device, so busy clients do not race on the profile row. */
+const SEEN_WRITE_MS = 60_000;
 
 export const createDeviceTokenInput = z.strictObject({
   label: z.string().trim().min(1).max(80),
   scopes: z.array(z.enum(deviceScopes)).min(1).max(deviceScopes.length),
-  allowedTables: z.array(z.string().trim().min(1).max(80)).max(MAX_ALLOWED_TABLES).optional()
+  allowedTables: z.array(z.string().trim().min(1).max(80)).max(MAX_ALLOWED_TABLES).optional(),
+  kind: z.enum(deviceKinds).optional(),
+  expiresAt: z.string().trim().min(10).max(40).optional()
 });
 
 export const deviceIngestInput = z.strictObject({
@@ -78,14 +99,49 @@ export function deviceRetryKey(deviceId: string, idempotencyKey: string): string
   return `dev:${deviceId}:${idempotencyKey}`;
 }
 
-/** Pure check: may this device use the scope on this table? */
+/** The source tag stored on every row an AI token writes. Stored in tracker_entries.writer. */
+export function mcpWriterTag(device: Pick<DeviceTokenPublic, 'id' | 'label'>): string {
+  return `mcp:${device.id}:${device.label}`;
+}
+
+/** Maps an older scope name to the granular one it means. Other names map to themselves. */
+function canonicalScope(scope: DeviceScope): DeviceScope {
+  if (scope === 'tables:read') return 'read:tables';
+  if (scope === 'ingest') return 'write:entries';
+  return scope;
+}
+
+/** The granular scopes a token holds. 'tables:read' also holds the goal and routine reads it always gave. */
+export function grantedScopes(scopes: readonly DeviceScope[]): Set<DeviceScope> {
+  const granted = new Set<DeviceScope>();
+  for (const scope of scopes) {
+    granted.add(canonicalScope(scope));
+    if (scope === 'tables:read') {
+      granted.add('read:goals');
+      granted.add('read:routines');
+    }
+  }
+  return granted;
+}
+
+/** True when the token holds the scope, counting the older names. */
+export function hasDeviceScope(scopes: readonly DeviceScope[], wanted: DeviceScope): boolean {
+  return grantedScopes(scopes).has(canonicalScope(wanted));
+}
+
+export function isDeviceExpired(device: Pick<DeviceTokenRecord, 'expiresAt'>, now = Date.now()): boolean {
+  return device.expiresAt !== undefined && Date.parse(device.expiresAt) <= now;
+}
+
+/** Pure check: may this device use the scope on this table? A revoked or expired device may use nothing. */
 export function canDeviceAccessTable(
-  device: Pick<DeviceTokenRecord, 'scopes' | 'allowedTables' | 'revokedAt'>,
+  device: Pick<DeviceTokenRecord, 'scopes' | 'allowedTables' | 'revokedAt' | 'expiresAt'>,
   scope: DeviceScope,
   tableName: string
 ): boolean {
   if (device.revokedAt) return false;
-  if (!device.scopes.includes(scope)) return false;
+  if (isDeviceExpired(device)) return false;
+  if (!hasDeviceScope(device.scopes, scope)) return false;
   if (!device.allowedTables?.length) return true;
   const wanted = tableName.trim().toLowerCase();
   return device.allowedTables.some(name => name.trim().toLowerCase() === wanted);
@@ -121,13 +177,23 @@ function normalizeTables(names: readonly string[] | undefined): string[] {
 
 export async function createDeviceToken(
   pool: Pool,
-  input: { workspace: string; owner: string; label: string; scopes: readonly DeviceScope[]; allowedTables?: readonly string[] | undefined }
+  input: {
+    workspace: string; owner: string; label: string; scopes: readonly DeviceScope[]; allowedTables?: readonly string[] | undefined;
+    kind?: DeviceKind | undefined; expiresAt?: string | undefined;
+  }
 ): Promise<{ device: DeviceTokenPublic; token: string }> {
   const label = input.label.trim();
   if (!label) throw new CoreIngestError(400, 'A device needs a label.');
   const scopes = [...new Set(input.scopes)];
   if (!scopes.length) throw new CoreIngestError(400, 'A device needs at least one scope.');
   const allowedTables = normalizeTables(input.allowedTables);
+  let expiresAt: string | undefined;
+  if (input.expiresAt !== undefined) {
+    const at = Date.parse(input.expiresAt);
+    if (Number.isNaN(at) || at <= Date.now()) throw new CoreIngestError(400, 'expiresAt must be a future date and time.');
+    if (at > Date.now() + MAX_TOKEN_DAYS * 86_400_000) throw new CoreIngestError(400, `A device token lasts at most ${MAX_TOKEN_DAYS} days.`);
+    expiresAt = new Date(at).toISOString();
+  }
   const profile = await readProfile(pool, input.workspace);
   const existing = devicesFor(profile.deviceTokensByUser, input.owner);
   if (existing.filter(device => !device.revokedAt).length >= MAX_ACTIVE_DEVICES) {
@@ -139,6 +205,8 @@ export async function createDeviceToken(
     label,
     scopes,
     ...(allowedTables.length ? { allowedTables } : {}),
+    ...(input.kind ? { kind: input.kind } : {}),
+    ...(expiresAt ? { expiresAt } : {}),
     tokenHash: hashDeviceToken(token),
     createdAt: new Date().toISOString()
   };
@@ -149,6 +217,15 @@ export async function createDeviceToken(
 export async function listDeviceTokens(pool: Pool, input: { workspace: string; owner: string }): Promise<DeviceTokenPublic[]> {
   const profile = await readProfile(pool, input.workspace);
   return devicesFor(profile.deviceTokensByUser, input.owner).map(sanitizeDevice);
+}
+
+type Verified = { workspace: string; owner: string; device: DeviceTokenPublic };
+const verifyCache = new Map<string, Verified & { at: number }>();
+const lastSeenWrite = new Map<string, number>();
+
+/** Drops every cached verification for one device, so a revoke takes effect at once in this process. */
+function evictDevice(deviceId: string): void {
+  for (const [digest, entry] of verifyCache) if (entry.device.id === deviceId) verifyCache.delete(digest);
 }
 
 export async function revokeDeviceToken(
@@ -163,6 +240,7 @@ export async function revokeDeviceToken(
   const next = current.revokedAt ? current : { ...current, revokedAt: new Date().toISOString() };
   list[at] = next;
   await writeProfile(pool, input.workspace, withDevices(profile, input.owner, list));
+  evictDevice(input.id);
   return sanitizeDevice(next);
 }
 
@@ -172,13 +250,21 @@ function sameDigest(stored: string, digest: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-/** Finds the active device that holds this raw token. Returns null for a malformed, unknown or revoked token. */
+/**
+ * Finds the active device that holds this raw token. Returns null for a malformed, unknown, revoked or expired token.
+ * A verified token is remembered for a short time, so a busy client does not read every profile on each call.
+ */
 export async function verifyDeviceToken(
   pool: Pool,
   rawToken: string
 ): Promise<{ workspace: string; owner: string; device: DeviceTokenPublic } | null> {
   if (typeof rawToken !== 'string' || !DEVICE_TOKEN_PATTERN.test(rawToken)) return null;
   const digest = hashDeviceToken(rawToken);
+  const cached = verifyCache.get(digest);
+  if (cached && Date.now() - cached.at < VERIFY_CACHE_MS && !isDeviceExpired(cached.device) && !cached.device.revokedAt) {
+    return { workspace: cached.workspace, owner: cached.owner, device: cached.device };
+  }
+  verifyCache.delete(digest);
   const { rows } = await pool.query<{ workspace: string; value: unknown }>(
     "SELECT workspace, value FROM personal_profile WHERE value->'deviceTokensByUser' IS NOT NULL"
   );
@@ -188,9 +274,12 @@ export async function verifyDeviceToken(
     if (!isRecord(byUser)) continue;
     for (const owner of Object.keys(byUser)) {
       for (const record of devicesFor(byUser, owner)) {
-        if (record.revokedAt) continue;
+        if (record.revokedAt || isDeviceExpired(record)) continue;
         if (sameDigest(record.tokenHash, digest)) {
-          return { workspace: row.workspace, owner, device: sanitizeDevice(record) };
+          const verified = { workspace: row.workspace, owner, device: sanitizeDevice(record) };
+          if (verifyCache.size >= VERIFY_CACHE_MAX) verifyCache.delete(verifyCache.keys().next().value as string);
+          verifyCache.set(digest, { ...verified, at: Date.now() });
+          return verified;
         }
       }
     }
@@ -207,13 +296,17 @@ function isValidTimeZone(zone: string): boolean {
   }
 }
 
-async function touchDevice(pool: Pool, workspace: string, owner: string, deviceId: string): Promise<void> {
-  const profile = await readProfile(pool, workspace);
-  const list = devicesFor(profile.deviceTokensByUser, owner);
-  const at = list.findIndex(device => device.id === deviceId);
+/** Records that a device was used. Written at most once a minute per device. */
+export async function recordDeviceSeen(pool: Pool, input: { workspace: string; owner: string; device: DeviceTokenPublic }): Promise<void> {
+  const last = lastSeenWrite.get(input.device.id) ?? Number.NEGATIVE_INFINITY;
+  if (Date.now() - last < SEEN_WRITE_MS) return;
+  const profile = await readProfile(pool, input.workspace);
+  const list = devicesFor(profile.deviceTokensByUser, input.owner);
+  const at = list.findIndex(device => device.id === input.device.id);
   if (at < 0) return;
   list[at] = { ...list[at]!, lastSeenAt: new Date().toISOString() };
-  await writeProfile(pool, workspace, withDevices(profile, owner, list));
+  await writeProfile(pool, input.workspace, withDevices(profile, input.owner, list));
+  lastSeenWrite.set(input.device.id, Date.now());
 }
 
 export async function ingestDeviceEvent(
@@ -228,7 +321,7 @@ export async function ingestDeviceEvent(
     timeZone?: string | undefined;
     idempotencyKey?: string | undefined;
   }
-): Promise<{ saved: Awaited<ReturnType<typeof saveEntry>>; replayed: boolean }> {
+): Promise<{ saved: Awaited<ReturnType<typeof saveEntry>>; replayed: boolean; batchId?: string }> {
   if (!canDeviceAccessTable(input.device, 'ingest', input.tableName)) {
     throw new CoreIngestError(403, 'This device may not write to that table.');
   }
@@ -245,7 +338,11 @@ export async function ingestDeviceEvent(
   const replayed = input.idempotencyKey
     ? Boolean(await selectTrackerRetry(pool, input.workspace, input.owner, retryKey))
     : false;
-  const saved = await saveEntry(pool, input.workspace, input.owner, input.owner, tracker.id, input.values, occurredAt, timeZone, retryKey);
-  await touchDevice(pool, input.workspace, input.owner, input.device.id);
-  return { saved, replayed };
+  // An AI token's row is tagged with its source and a batch id, so entries.undo can take it back. A device's row is not.
+  const isAi = input.device.kind === 'mcp';
+  const batchId = isAi ? randomUUID() : undefined;
+  const writer = isAi ? mcpWriterTag(input.device) : input.owner;
+  const saved = await saveEntry(pool, input.workspace, input.owner, writer, tracker.id, input.values, occurredAt, timeZone, retryKey, batchId);
+  await recordDeviceSeen(pool, input);
+  return { saved, replayed, ...(batchId ? { batchId } : {}) };
 }

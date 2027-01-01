@@ -38,6 +38,7 @@ import { calculationsReading, missingCalculationOffers, proposeProfileValue, pro
 import { pageFromFields, presentTracker, trackerPageType, type TrackerDetail } from './page-from-fields.js';
 import { addField, amendsTodayRow, clockAt, correctEntry, detectQuantityField, detectUnitField, fieldForModel, hasPositiveDerivedValues, isDiscreteCountUnit, listDeletedTrackers, misparsedRowReason, recoverDeletedTracker, scaledRowValues, fillBlankChoices, latestNamedRows, listEntries, listTrackers, matchStoredName, missingFromLatest, namesMatch, occurredOnDay, parseEntryValues, recentReadingWindowMs, recentSameReading, removeEntry, removeField, removeTracker, renameTracker, reviseTracker, saveEntry, saveTracker, scaleFromStored, setFieldChoices, setFieldLimit, softDeleteTracker, trackerChoiceChange, trackerContract, trackerField, trackerFieldConvert, trackerLimitChange, trackerSavedReply, type LimitComparison, type TrackerRevision } from './trackers.js';
 import { toolGuide, mcpAllowlist, mcpToolsForServer, allowedMcpUrl, builtinTools, toolLabels, type ToolSpec } from './tool-registry.js';
+import { runDocsSearch, runDocsSend } from './document-knowledge.js';
 import { applyRowChange, rememberInserted, undoLastChange } from './table-apply.js';
 import { previewChange, tableChangeRequest } from './table-change.js';
 import { applyFieldChange, previewFieldChange, fieldChangeRequest, undoFieldChange } from './table-field-change.js';
@@ -584,6 +585,7 @@ const toolInputSchema = z.object({
   limit: z.unknown().optional(),
   maxResults: z.number().int().min(1).max(25).optional(),
   previewId: z.string().trim().min(1).max(120).optional(),
+  documentId: z.string().trim().min(1).max(120).optional(),
   convert: z.strictObject({
     from: z.string().trim().min(1).max(80),
     to: z.string().trim().min(1).max(80)
@@ -1367,6 +1369,15 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
       return { summary: `${mail.length} recent message(s). Read only; nothing was changed.\n${mailSummaryText(mail)}` };
     } catch {
       return { summary: 'Recent mail could not be read just now. Nothing was changed. The person can send /email connect again if it keeps failing.' };
+    }
+  }
+  if (name === 'docs.search' || name === 'docs.send') {
+    // Read only. Document text is returned as untrusted facts and never reaches a tracker write from here.
+    try {
+      if (name === 'docs.search') return await runDocsSearch(input.pool, input.workspace, input.owner, { query: args.query, maxResults: args.maxResults });
+      return await runDocsSend(input.pool, input.workspace, input.owner, { documentId: args.documentId, query: args.query });
+    } catch {
+      return { summary: 'Stored documents could not be read just now. Read only; nothing was changed.' };
     }
   }
   if (name === 'document.commit_pending') {

@@ -17,7 +17,7 @@ vi.mock('../apps/health-web/src/drive-vault.js', () => ({
   archiveToDrive: vi.fn(async () => ({ remotePath: 'a/b.pdf', provider: 'local', fileUrl: '', driveFileId: '' })),
   upsertDocumentArchives: vi.fn(async () => undefined)
 }));
-vi.mock('../apps/health-web/src/statement-import.js', () => ({ parseDocumentForTracker: vi.fn() }));
+vi.mock('../apps/health-web/src/statement-import.js', () => ({ parseDocumentForTracker: vi.fn(), extractPdfText: vi.fn(async () => '') }));
 
 const saved = { ...process.env };
 beforeEach(() => {
@@ -97,6 +97,8 @@ function fakePool(initial: Record<string, unknown>) {
   return {
     get value() { return value; },
     query: vi.fn(async (sql: string, params?: unknown[]) => {
+      // The ingest ledger and the documents table are covered in tests/document-knowledge.test.ts. Here they hold no rows.
+      if (/\b(ingest_items|documents)\b/.test(sql)) return { rows: [] };
       if (/^SELECT/i.test(sql)) return { rows: [{ value }] };
       value = JSON.parse(String(params?.[1]));
       return { rows: [] };

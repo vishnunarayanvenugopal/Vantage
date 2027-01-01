@@ -3,7 +3,8 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { archiveToDrive, upsertDocumentArchives } from './drive-vault.js';
 import { decryptSecret, encryptSecret, refreshAccessToken } from './drive-oauth.js';
-import { parseDocumentForTracker, type DocumentGenerator, type DocumentVisionGenerator } from './statement-import.js';
+import { extractDocumentSummaryAndFacts, findDocumentBySha256, hasIngestItem, recordIngestItem, sha256Hex, upsertDocument, type FactsModel } from './document-knowledge.js';
+import { extractPdfText, parseDocumentForTracker, resolvePdfVaultSecrets, type DocumentGenerator, type DocumentVisionGenerator } from './statement-import.js';
 
 /**
  * Per-user, read-only Gmail sync driven by stored rules.
@@ -22,9 +23,10 @@ const GMAIL_FULL_ACCESS_SCOPE = 'https://mail.google.com/';
 export const GMAIL_OAUTH_SCOPES = `${GMAIL_MODIFY_SCOPE} https://www.googleapis.com/auth/userinfo.email`;
 export const GMAIL_SCOPES = GMAIL_OAUTH_SCOPES;
 export const GMAIL_CALLBACK_PATH = '/api/v1/email-sync/oauth/callback';
+/** Kept for the stored list the UI counts. Dedup no longer uses it: the ingest ledger decides what was handled. */
 export const MAX_PROCESSED_IDS = 500;
 export const MAX_RULES = 20;
-export const MAX_MESSAGES_PER_RUN = 5;
+export const MAX_MESSAGES_PER_RUN = 10;
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -81,6 +83,8 @@ export type EmailSyncSummary = {
   errors: string[];
   /** PDFs that need a password. Their messages stay unprocessed so a later sync can retry after a vault key is added. */
   lockedFiles: Array<{ fileName: string; messageId: string }>;
+  /** Files whose bytes were already stored for this person (same SHA-256). Nothing was stored again. */
+  duplicateFiles: string[];
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -459,16 +463,190 @@ export type EmailSyncDeps = {
   timeZone?: string;
   generate?: DocumentGenerator;
   generateWithImages?: DocumentVisionGenerator;
+  /** Optional model that writes the summary and facts of a document. Without it, a deterministic baseline is stored. */
+  factsModel?: FactsModel;
   maxResults?: number;
 };
 
+type AttachmentRef = ReturnType<typeof collectAttachments>[number];
+
+function messageOf(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 /**
- * Runs every enabled rule once for one person. Skips messages already seen.
+ * The text a document is read from. A PDF is opened the way the tracker reader opens it: without a password first,
+ * then with each saved vault key in turn. It is locked only when no key opens it. Plain text is read as text;
+ * anything else is found by name only.
+ */
+async function readAttachmentText(pool: Pool, workspace: string, owner: string, bytes: Buffer, ref: AttachmentRef): Promise<string> {
+  if (isPdfAttachment(ref)) {
+    try {
+      return await extractPdfText(bytes);
+    } catch (initialError) {
+      for (const secret of await resolvePdfVaultSecrets(pool, workspace, owner, ref.fileName)) {
+        try {
+          return await extractPdfText(bytes, secret);
+        } catch {
+          // Try the next saved key.
+        }
+      }
+      throw initialError;
+    }
+  }
+  if (/^text\//i.test(ref.mimeType ?? '')) return bytes.toString('utf8');
+  return '';
+}
+
+type IngestRun = {
+  pool: Pool;
+  workspace: string;
+  owner: string;
+  accessToken: string;
+  deps: EmailSyncDeps;
+  summary: EmailSyncSummary;
+};
+
+/**
+ * Handles one attachment end to end and records each step in the ingest ledger.
+ * Order: size, ledger 'queued', fetch, SHA-256 duplicate check, text, tracker preview (PDF rules), then archive and index.
+ * A locked file stops before anything is stored, so a retry after a key is saved starts clean.
+ */
+async function ingestAttachment(
+  run: IngestRun,
+  messageId: string,
+  attachmentId: string,
+  ref: AttachmentRef,
+  pdfOnly: boolean,
+  targetTable: string | undefined
+): Promise<'locked' | 'failed' | 'done'> {
+  const { pool, workspace, owner, accessToken, deps, summary } = run;
+  const ledger = { messageId, attachmentId };
+  if (ref.size > MAX_ATTACHMENT_BYTES) {
+    summary.errors.push(`${ref.fileName}: over 5 MB, skipped`);
+    await recordIngestItem(pool, workspace, owner, { ...ledger, status: 'skipped' });
+    return 'done';
+  }
+  await recordIngestItem(pool, workspace, owner, { ...ledger, status: 'queued' });
+
+  let bytes: Buffer;
+  try {
+    bytes = ref.attachmentId ? await getGmailAttachment(accessToken, messageId, ref.attachmentId) : decodeBase64Url(ref.inlineData ?? '');
+  } catch (error) {
+    summary.errors.push(`${ref.fileName}: ${messageOf(error, 'could not archive')}`);
+    await recordIngestItem(pool, workspace, owner, { ...ledger, status: 'failed', error });
+    return 'failed';
+  }
+  if (!bytes.length || bytes.length > MAX_ATTACHMENT_BYTES) {
+    summary.errors.push(`${ref.fileName}: empty or over 5 MB, skipped`);
+    await recordIngestItem(pool, workspace, owner, { ...ledger, status: 'skipped' });
+    return 'done';
+  }
+
+  const sha256 = sha256Hex(bytes);
+  const copy = await findDocumentBySha256(pool, workspace, owner, sha256);
+  if (copy) {
+    summary.duplicateFiles.push(ref.fileName);
+    await recordIngestItem(pool, workspace, owner, { ...ledger, sha256, documentId: copy.documentId, status: 'skipped' });
+    return 'done';
+  }
+
+  let text = '';
+  try {
+    text = await readAttachmentText(pool, workspace, owner, bytes, ref);
+  } catch (error) {
+    if (isLockedDocumentError(error)) {
+      summary.lockedFiles.push({ fileName: ref.fileName, messageId });
+      await recordIngestItem(pool, workspace, owner, { ...ledger, sha256, status: 'locked', error });
+      return 'locked';
+    }
+    // An unreadable file is still stored and found by its name.
+  }
+
+  let parseNote: string | undefined;
+  if (pdfOnly && deps.generate) {
+    try {
+      const preview = await parseDocumentForTracker({
+        pool, workspace, owner,
+        ...(targetTable ? { proposedTableName: targetTable } : {}),
+        autoProposeTable: true,
+        fileName: ref.fileName,
+        mimeType: ref.mimeType,
+        base64: bytes.toString('base64'),
+        archive: false,
+        ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
+        generate: deps.generate,
+        ...(deps.generateWithImages ? { generateWithImages: deps.generateWithImages } : {})
+      });
+      summary.queuedPreviews.push({ previewId: preview.previewId, fileName: ref.fileName, targetTable: preview.targetTable, newRowCount: preview.newRowCount });
+    } catch (error) {
+      if (isLockedDocumentError(error)) {
+        summary.lockedFiles.push({ fileName: ref.fileName, messageId });
+        await recordIngestItem(pool, workspace, owner, { ...ledger, sha256, status: 'locked', error });
+        return 'locked';
+      }
+      parseNote = `${ref.fileName}: archived, but not read (${messageOf(error, 'parse failed')})`;
+    }
+  }
+
+  try {
+    const kind = isPdfAttachment(ref) ? 'report' : 'scan';
+    const stored = await archiveToDrive({ pool, workspace, owner, kind, fileName: ref.fileName, buffer: bytes });
+    const archived = await upsertDocumentArchives(pool, workspace, owner, [{
+      name: ref.fileName,
+      mimeType: ref.mimeType,
+      folderPath: stored.remotePath.split('/').slice(0, -1).join('/'),
+      remotePath: stored.remotePath,
+      provider: stored.provider,
+      hasLocalCopy: stored.provider === 'local',
+      webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+      driveFileId: stored.driveFileId,
+      category: kind,
+      tags: ['email']
+    }]);
+    summary.archivedFiles.push(ref.fileName);
+    const facts = await extractDocumentSummaryAndFacts({
+      text,
+      fileName: ref.fileName,
+      mimeType: ref.mimeType,
+      ...(deps.factsModel ? { model: deps.factsModel } : {})
+    });
+    const { documentId } = await upsertDocument(pool, workspace, owner, {
+      title: ref.fileName,
+      fileName: ref.fileName,
+      mimeType: ref.mimeType,
+      documentDate: facts.documentDate,
+      dueDate: facts.dueDate,
+      expiryDate: facts.expiryDate,
+      driveFileId: stored.driveFileId,
+      webViewLink: stored.provider === 'gdrive' && /^https?:/.test(stored.fileUrl) ? stored.fileUrl : '',
+      archiveId: archived?.[0]?.archiveId ?? '',
+      sha256,
+      summary: facts.summary,
+      hints: facts.hints,
+      keyFacts: facts.keyFacts,
+      bodyExcerpt: facts.bodyExcerpt,
+      sourceKind: 'mail',
+      sourceRef: messageId
+    });
+    await recordIngestItem(pool, workspace, owner, { ...ledger, sha256, documentId, status: 'indexed' });
+  } catch (error) {
+    summary.errors.push(`${ref.fileName}: ${messageOf(error, 'could not archive')}`);
+    await recordIngestItem(pool, workspace, owner, { ...ledger, sha256, status: 'failed', error });
+    return 'failed';
+  }
+  if (parseNote) summary.errors.push(parseNote);
+  return 'done';
+}
+
+/**
+ * Runs every enabled rule once for one person. Messages and attachments already finished in the ingest ledger are skipped.
+ * One message at a time (concurrency 1), at most MAX_MESSAGES_PER_RUN messages per run.
  * Never throws for one bad message; the reason goes into `errors`.
  */
 export async function runEmailSyncForUser(deps: EmailSyncDeps): Promise<EmailSyncSummary> {
   const { pool, workspace, owner } = deps;
-  const summary: EmailSyncSummary = { syncedCount: 0, archivedFiles: [], queuedPreviews: [], errors: [], lockedFiles: [] };
+  const summary: EmailSyncSummary = { syncedCount: 0, archivedFiles: [], queuedPreviews: [], errors: [], lockedFiles: [], duplicateFiles: [] };
   const stored = readEmailSyncFrom(await readProfile(pool, workspace), owner);
   if (!stored.enabled || !stored.encryptedRefreshToken) {
     summary.errors.push('Gmail is not connected.');
@@ -482,8 +660,10 @@ export async function runEmailSyncForUser(deps: EmailSyncDeps): Promise<EmailSyn
     summary.errors.push(error instanceof Error ? error.message : 'Could not refresh Google access.');
     return summary;
   }
-  const seen = new Set(stored.processedMessageIds);
   const handled: string[] = [];
+  // Ids stored before the ledger existed still count as handled, so an upgrade does not archive them a second time.
+  // Every message handled from now on is decided by the ledger alone.
+  const handledBeforeLedger = new Set(stored.processedMessageIds);
   const limit = Math.max(1, Math.min(deps.maxResults ?? MAX_MESSAGES_PER_RUN, MAX_MESSAGES_PER_RUN));
   let listFailed = false;
 
@@ -496,65 +676,34 @@ export async function runEmailSyncForUser(deps: EmailSyncDeps): Promise<EmailSyn
       summary.errors.push(`${rule.label}: ${error instanceof Error ? error.message : 'search failed'}`);
       continue;
     }
+    const run: IngestRun = { pool, workspace, owner, accessToken, deps, summary };
     for (const messageId of ids) {
-      if (seen.has(messageId)) continue;
+      if (handledBeforeLedger.has(messageId) || await hasIngestItem(pool, workspace, owner, messageId)) continue;
       try {
         const message = await getGmailMessage(accessToken, messageId);
-        seen.add(messageId);
-        handled.push(messageId);
         summary.syncedCount += 1;
-        if (rule.action === 'notify_only') continue;
+        handled.push(messageId);
+        if (rule.action === 'notify_only') {
+          await recordIngestItem(pool, workspace, owner, { messageId, status: 'skipped' });
+          continue;
+        }
         const pdfOnly = rule.action === 'archive_and_parse_pdf';
         const refs = collectAttachments(message.payload).filter(ref => (pdfOnly ? isPdfAttachment(ref) : true));
-        for (const ref of refs) {
-          if (ref.size > MAX_ATTACHMENT_BYTES) { summary.errors.push(`${ref.fileName}: over 5 MB, skipped`); continue; }
-          try {
-            const bytes = ref.attachmentId ? await getGmailAttachment(accessToken, messageId, ref.attachmentId) : decodeBase64Url(ref.inlineData ?? '');
-            if (!bytes.length || bytes.length > MAX_ATTACHMENT_BYTES) { summary.errors.push(`${ref.fileName}: empty or over 5 MB, skipped`); continue; }
-            const kind = isPdfAttachment(ref) ? 'report' : 'scan';
-            const stored1 = await archiveToDrive({ pool, workspace, owner, kind, fileName: ref.fileName, buffer: bytes });
-            await upsertDocumentArchives(pool, workspace, owner, [{
-              name: ref.fileName,
-              mimeType: ref.mimeType,
-              folderPath: stored1.remotePath.split('/').slice(0, -1).join('/'),
-              remotePath: stored1.remotePath,
-              provider: stored1.provider,
-              hasLocalCopy: stored1.provider === 'local',
-              webViewLink: stored1.provider === 'gdrive' && /^https?:/.test(stored1.fileUrl) ? stored1.fileUrl : '',
-              driveFileId: stored1.driveFileId,
-              category: kind,
-              tags: ['email']
-            }]);
-            summary.archivedFiles.push(ref.fileName);
-            if (pdfOnly && deps.generate) {
-              try {
-                const preview = await parseDocumentForTracker({
-                  pool, workspace, owner,
-                  ...(rule.targetTable ? { proposedTableName: rule.targetTable } : {}),
-                  autoProposeTable: true,
-                  fileName: ref.fileName,
-                  mimeType: ref.mimeType,
-                  base64: bytes.toString('base64'),
-                  archive: false,
-                  ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
-                  generate: deps.generate,
-                  ...(deps.generateWithImages ? { generateWithImages: deps.generateWithImages } : {})
-                });
-                summary.queuedPreviews.push({ previewId: preview.previewId, fileName: ref.fileName, targetTable: preview.targetTable, newRowCount: preview.newRowCount });
-              } catch (error) {
-                if (isLockedDocumentError(error)) {
-                  summary.lockedFiles.push({ fileName: ref.fileName, messageId });
-                  continue;
-                }
-                summary.errors.push(`${ref.fileName}: archived, but not read (${error instanceof Error ? error.message : 'parse failed'})`);
-              }
-            }
-          } catch (error) {
-            summary.errors.push(`${ref.fileName}: ${error instanceof Error ? error.message : 'could not archive'}`);
-          }
+        let messageLocked = false;
+        let messageFailed = false;
+        for (const [index, ref] of refs.entries()) {
+          const attachmentId = ref.attachmentId || `inline-${index}`;
+          if (await hasIngestItem(pool, workspace, owner, messageId, attachmentId)) continue;
+          const outcome = await ingestAttachment(run, messageId, attachmentId, ref, pdfOnly, rule.targetTable);
+          if (outcome === 'locked') messageLocked = true;
+          if (outcome === 'failed') messageFailed = true;
+        }
+        // The message is final only when nothing in it is waiting for a key or a retry.
+        if (!messageLocked && !messageFailed) {
+          await recordIngestItem(pool, workspace, owner, { messageId, status: refs.length ? 'indexed' : 'skipped' });
         }
       } catch (error) {
-        summary.errors.push(`Message ${messageId}: ${error instanceof Error ? error.message : 'could not read'}`);
+        summary.errors.push(`Message ${messageId}: ${messageOf(error, 'could not read')}`);
       }
     }
   }

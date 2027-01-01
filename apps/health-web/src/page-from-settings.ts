@@ -422,7 +422,7 @@ export function pageFromSettings(input: SettingsPageInput): SettingsPage {
   const fields = new Map(contract.fields.map(field => [field.name, field]));
   const ownName = contract.name.toLowerCase();
   const chronologicalRows = [...rows].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
-  const ownSource: SourceRow[] = chronologicalRows.map(row => ({ day: rowDay(contract, row), values: row.values }));
+  const ownSource: SourceRow[] = chronologicalRows.map(row => ({ day: rowDay(contract, row), values: row.values, at: row.at }));
   const sources = {
     rows: (table: string) => table.toLowerCase() === ownName ? ownSource : input.otherRows?.[table.toLowerCase()] ?? [],
     profile: input.profile ?? {},
@@ -1000,7 +1000,7 @@ export async function loadSettingsPage(
     ...(entry.timeZone ? { timeZone: entry.timeZone } : {}),
     values: entry.values
   }));
-  const rows = toRows(await listEntries(pool, workspace, owner, contract.name, since, 500));
+  const rows = toRows(await listEntries(pool, workspace, owner, contract.name, since, 2000));
 
   const storedGoals = await listGoals(pool, workspace, owner, trackerId).catch(() => [] as TableGoal[]);
   if (stored.id !== trackerId) {
@@ -1026,8 +1026,8 @@ export async function loadSettingsPage(
       const other = trackers.find(tracker => tracker.name.toLowerCase() === name);
       if (!other) continue;
       const otherContract = trackerContract.parse({ name: other.name, timeField: other.timeField, fields: other.fields });
-      otherRows[name] = toRows([...await listEntries(pool, workspace, owner, other.name, since, 500)].reverse())
-        .map(row => ({ day: rowDay(otherContract, row), values: row.values }));
+      otherRows[name] = toRows([...await listEntries(pool, workspace, owner, other.name, since, 2000)].reverse())
+        .map(row => ({ day: rowDay(otherContract, row), values: row.values, at: row.at }));
     }
   }
 

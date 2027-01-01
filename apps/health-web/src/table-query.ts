@@ -107,6 +107,45 @@ function compareMinutes(left: number | null, right: number | null): number {
   return left - right;
 }
 
+function plainText(raw: unknown): string {
+  return String(raw ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** The words of a label in lower case, with a plural s dropped, so "Item" and "Items" are one word. */
+function labelWords(raw: unknown): string[] {
+  const words = String(raw ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return [...new Set(words.map(word => (word.length >= 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))];
+}
+
+/**
+ * Whether a stored label is the asked label: the same text in any case and spacing, or a label that carries every
+ * word of the asked one (the asked "Alpha Press" is carried by "Alpha Press Machine"). Blank text never matches.
+ */
+export function labelMatchesLoosely(stored: unknown, asked: unknown): boolean {
+  if (stored === null || stored === undefined || stored === '') return false;
+  const wanted = labelWords(asked);
+  if (!plainText(asked) || wanted.length === 0) return false;
+  if (plainText(stored) === plainText(asked)) return true;
+  const carried = new Set(labelWords(stored));
+  return wanted.every(word => carried.has(word));
+}
+
+/**
+ * The rows whose text passes every condition loosely. A "contains" condition also keeps every row it keeps exactly,
+ * so the loose set always includes the exact one.
+ */
+export function rowsWithLabelsLike(
+  rows: readonly TableRow[],
+  conditions: ReadonlyArray<{ field: string; value: unknown; comparison: 'equals' | 'contains' }>
+): TableRow[] {
+  return rows.filter(row => conditions.every(cond => {
+    const stored = row.values[cond.field];
+    if (labelMatchesLoosely(stored, cond.value)) return true;
+    return cond.comparison === 'contains' && stored !== null && stored !== undefined
+      && plainText(stored).includes(plainText(cond.value));
+  }));
+}
+
 function asNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

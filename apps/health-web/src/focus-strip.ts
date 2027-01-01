@@ -138,7 +138,7 @@ export async function readTodayFocusStrip(
       return entriesCache.get(key)!;
     }
     const since = fullHistory ? '1970-01-01T00:00:00.000Z' : `${shiftDate(today, -35)}T00:00:00.000Z`;
-    const limit = fullHistory ? 500 : 350;
+    const limit = 2000;
     const loaded = await listEntries(pool, workspace, owner, tableName, since, limit).catch(() => []);
     entriesCache.set(key, loaded);
     if (fullHistory) fullHistoryLoaded.add(key);
@@ -151,7 +151,8 @@ export async function readTodayFocusStrip(
     const entries = await getEntries(target.name, true);
     return entries.map(entry => ({
       day: sourceDay(target.timeField, entry),
-      values: entry.values ?? {}
+      values: entry.values ?? {},
+      at: entry.occurredAt instanceof Date ? entry.occurredAt.toISOString() : String(entry.occurredAt)
     }));
   };
 

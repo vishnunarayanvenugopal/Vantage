@@ -263,9 +263,11 @@ export async function buildAndSendEodSummary(
         ? 'Achieved ✓'
         : fc.etaDate
           ? `ETA ${shortDate(fc.etaDate)} (${fc.daysRemaining}d)`
-          : fc.status === 'steady'
-            ? 'Holding steady'
-            : 'Adjust pace';
+          : fc.plateau
+            ? 'Progress has stalled'
+            : fc.status === 'steady'
+              ? 'Holding steady'
+              : 'Adjust pace';
     const sign = fc.velocityPerWeek > 0 ? '+' : '';
     return {
       label: fc.label,

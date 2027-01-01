@@ -43,6 +43,8 @@ export type GoalForecastResult = {
   rSquared: number;
   observedDays: number;
   status: GoalForecastStatus;
+  /** True when the last 14 days have stalled next to the 28 days before, so no single date is given. */
+  plateau?: boolean;
   etaDate: string | null;
   daysRemaining: number | null;
   coneEarlyDate: string | null;
@@ -124,7 +126,7 @@ export function buildDailySeriesForField(
   field: TrackerField,
   aggregateMode: 'sum' | 'latest' | 'average'
 ): DailyPoint[] {
-  const byDay = new Map<string, number[]>();
+  const byDay = new Map<string, Array<{ num: number; at: number }>>();
   for (const r of rows) {
     const day = String(r.values?.[timeField] ?? '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
@@ -132,26 +134,47 @@ export function buildDailySeriesForField(
     if (raw === undefined || raw === null || raw === '') continue;
     const num = Number(raw);
     if (!Number.isFinite(num)) continue;
+    const at = r.at ? Date.parse(r.at) : Number.NaN;
+    const item = { num, at: Number.isFinite(at) ? at : 0 };
     const arr = byDay.get(day);
-    if (arr) arr.push(num);
-    else byDay.set(day, [num]);
+    if (arr) arr.push(item);
+    else byDay.set(day, [item]);
   }
 
   const out: DailyPoint[] = [];
   for (const [day, vals] of [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     if (!vals.length) continue;
-    let v = vals[0]!;
+    let v = vals[0]!.num;
     if (aggregateMode === 'sum') {
-      v = vals.reduce((a, b) => a + b, 0);
+      v = vals.reduce((a, b) => a + b.num, 0);
     } else if (aggregateMode === 'average') {
-      v = vals.reduce((a, b) => a + b, 0) / vals.length;
+      v = vals.reduce((a, b) => a + b.num, 0) / vals.length;
     } else {
-      // Stored rows from selectTrackerEntries are newest-first, so vals[0] is latest on that day
-      v = vals[0]!;
+      // "latest" is the reading that happened last on that day, whatever order the rows came in.
+      let last = vals[0]!;
+      for (const item of vals) if (item.at > last.at) last = item;
+      v = last.num;
     }
     out.push({ day, value: round3(v) });
   }
   return out;
+}
+
+/**
+ * The last 14 days have stalled next to the 28 days before them, or the 14-day line explains almost nothing
+ * while the 28-day line does. A single date would then claim more than the recent days show.
+ */
+function recentlyPlateaued(
+  tr14: { slopePerDay: number; rSquared: number } | null,
+  points14: number,
+  tr28: { slopePerDay: number; rSquared: number } | null,
+  points28: number
+): boolean {
+  if (!tr14 || !tr28 || points14 < 4 || points28 < 6) return false;
+  if (Math.abs(tr28.slopePerDay) <= 1e-4) return false;
+  const stalled = Math.abs(tr14.slopePerDay) < 0.25 * Math.abs(tr28.slopePerDay);
+  const unexplained = tr14.rSquared < 0.1 && tr28.rSquared >= MIN_TREND_R2;
+  return stalled || unexplained;
 }
 
 /** Compute a deterministic goal trajectory & projected ETA date from a daily series. */
@@ -378,6 +401,35 @@ export function computeForecastFromSeries(input: {
     };
   }
 
+  if (recentlyPlateaued(tr14, pts14.length, tr28, pts28.length)) {
+    return {
+      tableName: input.tableName,
+      label: input.label,
+      fieldOrFormula: input.fieldOrFormula,
+      unit: input.unit,
+      comparator: input.comparator,
+      period: input.period,
+      currentValue,
+      targetValue: input.targetValue,
+      targetHigh,
+      remainingAbs,
+      velocityPerDay: round3(velocityPerDay),
+      velocityPerWeek,
+      velocity14dPerWeek: v14Wk,
+      velocity28dPerWeek: v28Wk,
+      rSquared,
+      observedDays: cleanPoints.length,
+      status: 'steady',
+      plateau: true,
+      etaDate: null,
+      daysRemaining: null,
+      coneEarlyDate: null,
+      coneLateDate: null,
+      progressRatio: round2(progressRatio),
+      points: cleanPoints.slice(-30)
+    };
+  }
+
   const rawDays = Math.ceil(remainingAbs / Math.abs(velocityPerDay));
   if (rawDays > 1460) {
     return {
@@ -478,7 +530,8 @@ export async function computeWorkspaceGoalForecasts(
       timeField: tracker.timeField,
       fields: tracker.fields
     });
-    const stored = await selectTrackerEntries(pool, workspace, owner, tracker.name, '1970-01-01T00:00:00.000Z', 400).catch(
+    // 60 days of a table with ~30 rows a day is about 1,800 rows, so the cap covers the whole window.
+    const stored = await selectTrackerEntries(pool, workspace, owner, tracker.name, '1970-01-01T00:00:00.000Z', 2000).catch(
       () => []
     );
     const rows: TableRow[] = stored.map(e => ({
@@ -488,7 +541,8 @@ export async function computeWorkspaceGoalForecasts(
     }));
     const sourceRows: SourceRow[] = stored.map(e => ({
       day: String(e.values?.[contract.timeField] ?? '').slice(0, 10),
-      values: e.values
+      values: e.values,
+      at: e.occurredAt instanceof Date ? e.occurredAt.toISOString() : String(e.occurredAt)
     }));
     rowsByTable.set(tracker.name.toLowerCase(), {
       contract,

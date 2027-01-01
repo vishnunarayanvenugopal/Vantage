@@ -64,7 +64,7 @@ export type EvaluateResult =
   | { ok: false; missing: string[] }
   | { ok: false; error: string };
 
-export type SourceRow = { day: string; values: Record<string, unknown> };
+export type SourceRow = { day: string; values: Record<string, unknown>; /** When the row happened, as an ISO instant. Orders rows that share a day. */ at?: string };
 
 export type CalculationSources = {
   rows: (table: string) => SourceRow[];
@@ -80,7 +80,7 @@ export type CalculationRun =
   | { ok: false; name: string; unit: string; missing: string[] }
   | { ok: false; name: string; unit: string; error: string };
 
-export type DatedValue = { day: string; value: number };
+export type DatedValue = { day: string; value: number; /** When the value happened, as an ISO instant. Orders values that share a day. */ at?: string };
 
 /**
  * One line any screen can draw. The points are already worked out.
@@ -355,13 +355,20 @@ function numberIn(raw: unknown): number | undefined {
   return undefined;
 }
 
+function instantOf(at: string | undefined): number {
+  const time = at ? Date.parse(at) : Number.NaN;
+  return Number.isFinite(time) ? time : 0;
+}
+
 /**
  * Turns dated values into one number. Returns undefined when there is not enough to work it out.
- * Values are taken in day order; values on the same day keep the order they were given in.
+ * Values are taken in day order. Values on the same day are taken in the order they happened (`at`, oldest first),
+ * so "latest" is the latest of that day whatever order the rows came in. Without `at`, they keep the order given.
  */
 export function aggregateValues(points: readonly DatedValue[], aggregate: CalculationAggregate, last?: number): number | undefined {
   let ordered = points.map((point, index) => ({ point, index }))
-    .sort((a, b) => a.point.day < b.point.day ? -1 : a.point.day > b.point.day ? 1 : a.index - b.index)
+    .sort((a, b) => a.point.day < b.point.day ? -1 : a.point.day > b.point.day ? 1
+      : (instantOf(a.point.at) - instantOf(b.point.at)) || a.index - b.index)
     .map(item => item.point);
   if (last !== undefined) {
     if (!Number.isInteger(last) || last < 1 || ordered.length < last) return undefined;
@@ -392,7 +399,7 @@ function tableValue(input: TableInput, sources: CalculationSources): number | un
   const all: DatedValue[] = [];
   for (const row of sources.rows(input.table)) {
     const value = Object.hasOwn(row.values, input.field) ? numberIn(row.values[input.field]) : undefined;
-    if (value !== undefined) all.push({ day: row.day, value });
+    if (value !== undefined) all.push({ day: row.day, value, ...(row.at ? { at: row.at } : {}) });
   }
   // A field with no number in any row is missing, even for a sum or a count. An empty period of a field that has numbers is a true 0.
   if (all.length === 0) return undefined;
@@ -549,7 +556,7 @@ function tableValueAcrossDays(
   const all: DatedValue[] = [];
   for (const row of sources.rows(input.table)) {
     const value = Object.hasOwn(row.values, input.field) ? numberIn(row.values[input.field]) : undefined;
-    if (value !== undefined) all.push({ day: row.day, value });
+    if (value !== undefined) all.push({ day: row.day, value, ...(row.at ? { at: row.at } : {}) });
   }
   if (all.length === 0) return { value: undefined, observedDays: 0 };
   const dailyValues: number[] = [];

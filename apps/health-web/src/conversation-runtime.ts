@@ -44,7 +44,7 @@ import { applyFieldChange, previewFieldChange, fieldChangeRequest, undoFieldChan
 import { weekContaining } from './chart-window.js';
 import { roomReply } from './room-left.js';
 import { columnForPhrase, splitAcrossTables } from './split-across-tables.js';
-import { runTableQuery, tableQueryRequest, type TableRow } from './table-query.js';
+import { rowsWithLabelsLike, runTableQuery, tableQueryRequest, type TableRow } from './table-query.js';
 import { describeRoutineNext, type RoutineNextResult } from './routines.js';
 import { evaluateGoal, listGoals, resolveEffectiveGoals, type TableGoal } from './table-goals.js';
 import { calculationStarters, formulaLibrary, runFormula } from './table-formulas.js';
@@ -1013,8 +1013,8 @@ async function proposeEntry(input: ConversationTurnInput, args: ToolInput, _memo
             skipFill = true;
           }
         } else {
-          extra += ` The stored unit differs, so its numbers were not copied.`;
-          warnings += ' The stored unit differs, so its numbers were not copied.';
+          extra += ` That last entry used a different unit, so its numbers were not copied.`;
+          warnings += ' That last entry used a different unit, so its numbers were not copied.';
         }
       }
     } else if (hit.kind === 'near' && primaryQtyGiven) {
@@ -1438,7 +1438,23 @@ async function runTool(input: ConversationTurnInput, name: string, args: ToolInp
     const result = runTableQuery(loaded.contract, loaded.rows, request);
     let effectiveResult = result;
     let fuzzyNotice = '';
-    if (result.total === 0 && request.where?.length && !request.groupBy?.length && !request.measures?.length) {
+    // The same label in another case or spacing, or a longer label that carries all its words, is the same session.
+    // The widened set is wider than the exact one, so the newest row of all of them is returned, not an older exact match.
+    const where = request.where ?? [];
+    const labelConds = where.filter(cond => (cond.comparison === 'equals' || cond.comparison === 'contains')
+      && typeof cond.value === 'string' && cond.value.trim().length > 0
+      && loaded.contract.fields.some(field => field.name === cond.field && field.type === 'text'));
+    if (labelConds.length > 0 && !request.groupBy?.length && !request.measures?.length) {
+      const labelled = rowsWithLabelsLike(loaded.rows, labelConds.map(cond => ({ field: cond.field, value: cond.value, comparison: cond.comparison as 'equals' | 'contains' })));
+      const rest = where.filter(cond => !labelConds.includes(cond));
+      const { where: _exactWhere, ...base } = request;
+      const widened = runTableQuery(loaded.contract, labelled, rest.length ? { ...base, where: rest } : base);
+      if (widened.total !== result.total) {
+        effectiveResult = widened;
+        fuzzyNotice = `${result.total} exact ${result.total === 1 ? 'match' : 'matches'} for that spelling, and ${widened.total} with the same words in the label. `;
+      }
+    }
+    if (effectiveResult.total === 0 && request.where?.length && !request.groupBy?.length && !request.measures?.length) {
       const textConds = request.where.filter(cond => {
         const meta = loaded.contract.fields.find(f => f.name === cond.field);
         return meta && (meta.type === 'text' || meta.type === 'choice')

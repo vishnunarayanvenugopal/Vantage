@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { readTableSettings, saveTableSettings, settingsConnector, type SettingsConnector } from './table-settings.js';
 import { notifySyncedTableEntry } from './reminder-notifications.js';
 import { listTrackers, reviseTracker, saveEntry, saveTracker, trackerContract, trackerField } from './trackers.js';
+import { utcInstantForWallClock } from './zoned-instant.js';
 
 /**
  * Generic optional connector sync engine.
@@ -719,14 +720,16 @@ export async function syncConnectorSamples(
       ...group.fieldValues
     };
     const candidateKeys = [group.rowRetryKey, ...group.legacyRetryKeys];
+    // The row's instant is the day and clock on the sample's own zone, so a late-day sync is not stored as noon UTC.
+    const occurredAt = utcInstantForWallClock(group.onDate, clockValue ?? group.atTime ?? '12:00', group.timeZone);
     const existing = await pool.query<{ id: string }>(
       'SELECT id FROM tracker_entries WHERE workspace=$1 AND owner=$2 AND tracker_id=$3 AND retry_key = ANY($4::text[]) ORDER BY occurred_at DESC LIMIT 1',
       [workspace, owner, tracker.id, candidateKeys]
     );
     if (existing.rows[0]) {
       await pool.query(
-        'UPDATE tracker_entries SET values = values || $1::jsonb, retry_key = $2 WHERE id=$3',
-        [JSON.stringify(values), group.rowRetryKey, existing.rows[0].id]
+        'UPDATE tracker_entries SET values = values || $1::jsonb, retry_key = $2, occurred_at = $3::timestamptz, time_zone = $4 WHERE id=$5',
+        [JSON.stringify(values), group.rowRetryKey, occurredAt, group.timeZone, existing.rows[0].id]
       );
       updated += group.sampleCount;
       affectedTrackers.set(tracker.id, { entryId: existing.rows[0].id, source: group.source });
@@ -739,7 +742,7 @@ export async function syncConnectorSamples(
           owner,
           tracker.id,
           values,
-          `${group.onDate}T${group.atTime ?? '12:00'}:00.000Z`,
+          occurredAt,
           group.timeZone,
           group.rowRetryKey
         );

@@ -192,13 +192,79 @@ function tgHttpsGetBuffer(urlStr, timeoutMs) {
   });
 }
 
+/**
+ * One log line per turn event, for journalctl. Never logs message text, chat ids, callback payloads or tokens.
+ * Example: [vantage-telegram] turn in update_id=12 type=callback_query cb=em data_len=22
+ */
+function logTurn(stage, fields) {
+  const parts = Object.entries(fields)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${String(typeof v === 'boolean' ? Number(v) : v).replace(/[^\w.:/@-]+/g, '_').slice(0, 120)}`);
+  console.log(`[vantage-telegram] turn ${stage} ${parts.join(' ')}`.trimEnd());
+}
+
+/** A callback's kind: the word before the first colon. Anything that is not a plain lowercase word is "opaque", so tokens never reach the log. */
+function callbackKind(data) {
+  const s = String(data ?? '');
+  const head = s.includes(':') ? s.split(':')[0] : s;
+  return /^[a-z_]{1,12}$/.test(head) ? head : 'opaque';
+}
+
+/** A command's name only, without its arguments (a command can carry a pairing code or a secret). */
+function commandWord(text) {
+  const word = text.split(/\s+/)[0].toLowerCase().split('@')[0];
+  return /^\/[a-z_]{1,24}$/.test(word) ? word : 'other';
+}
+
+const MEDIA_KEYS = ['photo', 'document', 'voice', 'audio', 'video', 'location', 'contact', 'sticker'];
+
+function logIncomingUpdate(upd) {
+  const id = upd.update_id;
+  if (upd.callback_query) {
+    const data = String(upd.callback_query.data ?? '');
+    return logTurn('in', { update_id: id, type: 'callback_query', cb: callbackKind(data), data_len: data.length });
+  }
+  if (upd.message) {
+    const msg = upd.message;
+    if (typeof msg.text === 'string') {
+      const text = msg.text.trim();
+      const isCommand = text.startsWith('/');
+      return logTurn('in', {
+        update_id: id,
+        type: 'message',
+        input: isCommand ? 'command' : 'text',
+        cmd: isCommand ? commandWord(text) : undefined,
+        text_len: text.length,
+        undo: /^\/?undo$/i.test(text) || undefined
+      });
+    }
+    return logTurn('in', { update_id: id, type: 'message', input: MEDIA_KEYS.find(k => msg[k]) ?? 'other' });
+  }
+  if (upd.edited_message?.location) return logTurn('in', { update_id: id, type: 'edited_location' });
+  const kind = Object.keys(upd).find(k => k !== 'update_id') ?? 'empty';
+  return logTurn('in', { update_id: id, type: kind, handled: false });
+}
+
+function logOutbound(method, res, err) {
+  if (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return logTurn('out', { method, ok: false, error: msg });
+  }
+  if (res?.ok) return logTurn('out', { method, ok: true });
+  // Telegram's error_code carries the HTTP status of the call.
+  return logTurn('out', { method, ok: false, code: res?.error_code, desc: String(res?.description ?? '').slice(0, 120) });
+}
+
 async function tgCall(method, bodyObj = {}, timeoutMs = 35_000) {
   const urlStr = `https://api.telegram.org/bot${BOT_TOKEN}/${method}`;
   const maxAttempts = method === 'getUpdates' ? 2 : 3;
+  const logged = method !== 'getUpdates';
   let lastErr = null;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      return await tgHttpsPostJson(urlStr, bodyObj, timeoutMs);
+      const res = await tgHttpsPostJson(urlStr, bodyObj, timeoutMs);
+      if (logged) logOutbound(method, res);
+      return res;
     } catch (err) {
       lastErr = err;
       if (attempt + 1 < maxAttempts) {
@@ -206,6 +272,7 @@ async function tgCall(method, bodyObj = {}, timeoutMs = 35_000) {
       }
     }
   }
+  if (logged) logOutbound(method, null, lastErr || new Error('failed'));
   throw lastErr || new Error(`Telegram ${method} failed`);
 }
 
@@ -5382,6 +5449,7 @@ async function startPollingLoop() {
       if (updates?.ok && Array.isArray(updates.result)) {
         for (const upd of updates.result) {
           offset = Math.max(offset, Number(upd.update_id) + 1);
+          logIncomingUpdate(upd);
           if (upd.callback_query) {
             void handleCallbackQuery(upd.callback_query).catch(err =>
               console.error('[vantage-telegram] callback error:', err)
